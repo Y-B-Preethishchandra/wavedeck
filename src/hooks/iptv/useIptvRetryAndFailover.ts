@@ -1,0 +1,492 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { Platform } from 'react-native';
+
+import {
+  MAX_RETRIES_PER_STREAM,
+  QUALITY_LIMITS,
+  REQUEST_TIMEOUT_MS,
+  RETRY_BASE_DELAY_MS,
+} from '../../constants/iptv';
+import type {
+  PlaybackOverride,
+  UseIptvRetryAndFailoverParams,
+} from '../../types/iptvPlayback';
+import {
+  type Channel,
+  classifyWebPlaybackError,
+  getUnsupportedPlaybackOptionError,
+} from '../../utils/iptv/playlist';
+import { buildVideoSource, isNativePlayerUrl } from '../../utils/iptv/videoSource';
+
+export type { PlaybackOverride };
+
+export function useIptvRetryAndFailover({
+  active,
+  isOffline,
+  isCasting,
+  isUsingVlc,
+  selectedChannel,
+  status,
+  playbackErrorMessage,
+  playbackOverride,
+  setPlaybackOverride,
+  playerRef,
+  nativeStatusRef,
+  vlcDesiredPlayingRef,
+  nativeDesiredPlayingRef,
+  systemPausedNativeRef,
+  setVlcError,
+  setVlcIsPlaying,
+  setVlcIsLoading,
+  setIsRetrying,
+  setRecoveryMessage,
+  activateVlcCandidate,
+}: UseIptvRetryAndFailoverParams) {
+  const retryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const retryAttemptRef = useRef(0);
+  const streamIndexRef = useRef(0);
+  const qualityLimitIndexRef = useRef(0);
+  const nativeLoadingTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const activeStreamUrlRef = useRef<string | null>(null);
+  const sourceLoadingRef = useRef(false);
+
+  const [diagnostics, setDiagnostics] = useState<{
+    activeStreamUrl: string | null;
+    qualityLimitIndex: number;
+    streamIndex: number;
+    retryAttempt: number;
+  }>({
+    activeStreamUrl: null,
+    qualityLimitIndex: 0,
+    streamIndex: 0,
+    retryAttempt: 0,
+  });
+
+  const syncDiagnostics = useCallback(() => {
+    setDiagnostics({
+      activeStreamUrl: activeStreamUrlRef.current,
+      qualityLimitIndex: qualityLimitIndexRef.current,
+      streamIndex: streamIndexRef.current,
+      retryAttempt: retryAttemptRef.current,
+    });
+  }, []);
+
+  const clearTimers = useCallback(() => {
+    if (retryTimerRef.current) clearTimeout(retryTimerRef.current);
+    retryTimerRef.current = null;
+    if (nativeLoadingTimerRef.current) clearTimeout(nativeLoadingTimerRef.current);
+    nativeLoadingTimerRef.current = null;
+  }, []);
+
+  const clearRetryTimer = useCallback(() => {
+    if (retryTimerRef.current) clearTimeout(retryTimerRef.current);
+    retryTimerRef.current = null;
+  }, []);
+
+  const resetRetryState = useCallback(
+    (initialUrl: string | null, markLoading = false) => {
+      clearTimers();
+      retryAttemptRef.current = 0;
+      streamIndexRef.current = 0;
+      qualityLimitIndexRef.current = 0;
+      activeStreamUrlRef.current = initialUrl;
+      sourceLoadingRef.current = markLoading;
+      queueMicrotask(syncDiagnostics);
+    },
+    [clearTimers, syncDiagnostics],
+  );
+
+  const switchToNativeUrl = useCallback(
+    (
+      channel: Channel,
+      nextUrl: string,
+      candidateIndex: number,
+      message: string,
+      {
+        resetVlc = false,
+        retrying = false,
+        syncSourceLoadingFromStatus = false,
+      }: {
+        resetVlc?: boolean;
+        retrying?: boolean;
+        syncSourceLoadingFromStatus?: boolean;
+      } = {},
+    ): { supported: boolean; error?: string } => {
+      const nativeError = getUnsupportedPlaybackOptionError(
+        channel,
+        Platform.OS === 'web' ? 'web' : 'native',
+      );
+      if (nativeError) {
+        systemPausedNativeRef.current = true;
+        nativeDesiredPlayingRef.current = false;
+        playerRef.current.pause();
+        return { supported: false, error: nativeError };
+      }
+      if (Platform.OS !== 'web') playerRef.current.maxResolution = null;
+      if (resetVlc) {
+        vlcDesiredPlayingRef.current = false;
+      }
+      if (syncSourceLoadingFromStatus) {
+        sourceLoadingRef.current = nativeStatusRef.current !== 'error';
+      }
+      systemPausedNativeRef.current = false;
+      nativeDesiredPlayingRef.current = true;
+      playerRef.current.replace(buildVideoSource(channel, nextUrl));
+      playerRef.current.play();
+      setPlaybackOverride({
+        channelId: channel.id,
+        mode: 'native',
+        url: nextUrl,
+        candidateIndex,
+      });
+      setRecoveryMessage(message);
+      if (retrying) setIsRetrying(true);
+      return { supported: true };
+    },
+    [
+      nativeDesiredPlayingRef,
+      nativeStatusRef,
+      playerRef,
+      setIsRetrying,
+      setPlaybackOverride,
+      setRecoveryMessage,
+      systemPausedNativeRef,
+      vlcDesiredPlayingRef,
+    ],
+  );
+
+  useEffect(() => {
+    if (!active || isCasting || !selectedChannel || isUsingVlc) return;
+
+    if (status === 'idle' || status === 'loading' || status === 'readyToPlay') {
+      sourceLoadingRef.current = true;
+    }
+
+    if (status === 'loading') {
+      sourceLoadingRef.current = true;
+      if (nativeLoadingTimerRef.current) clearTimeout(nativeLoadingTimerRef.current);
+      nativeLoadingTimerRef.current = setTimeout(() => {
+        nativeLoadingTimerRef.current = null;
+        setIsRetrying(false);
+        const streamUrls = [selectedChannel.url, ...(selectedChannel.fallbackUrls ?? [])];
+        const nextIndex = Math.min(streamIndexRef.current + 1, streamUrls.length - 1);
+        if (nextIndex > streamIndexRef.current && nextIndex < streamUrls.length) {
+          const nextUrl = streamUrls[nextIndex];
+          streamIndexRef.current = nextIndex;
+          activeStreamUrlRef.current = nextUrl;
+          syncDiagnostics();
+          if (!isNativePlayerUrl(nextUrl)) {
+            activateVlcCandidate(
+              selectedChannel,
+              nextUrl,
+              nextIndex,
+              'The stream did not respond. Trying another source with VLC…',
+            );
+            return;
+          }
+          const result = switchToNativeUrl(
+            selectedChannel,
+            nextUrl,
+            nextIndex,
+            'The stream did not respond. Trying another source…',
+          );
+          if (!result.supported && result.error) {
+            setVlcError(result.error);
+            setRecoveryMessage(result.error);
+          }
+        } else {
+          activateVlcCandidate(
+            selectedChannel,
+            activeStreamUrlRef.current ?? selectedChannel.url,
+            streamIndexRef.current,
+            Platform.OS === 'web'
+              ? 'The stream did not respond in time. Check the source or try again.'
+              : 'The stream did not respond. Trying this stream with VLC…',
+          );
+        }
+      }, REQUEST_TIMEOUT_MS);
+      return () => {
+        if (nativeLoadingTimerRef.current) {
+          clearTimeout(nativeLoadingTimerRef.current);
+          nativeLoadingTimerRef.current = null;
+        }
+      };
+    }
+
+    if (nativeLoadingTimerRef.current) {
+      clearTimeout(nativeLoadingTimerRef.current);
+      nativeLoadingTimerRef.current = null;
+    }
+
+    if (status === 'readyToPlay') {
+      sourceLoadingRef.current = true;
+      if (retryTimerRef.current) clearTimeout(retryTimerRef.current);
+      retryTimerRef.current = null;
+      retryAttemptRef.current = 0;
+      queueMicrotask(() => {
+        setRecoveryMessage('');
+        setIsRetrying(false);
+        syncDiagnostics();
+      });
+      return;
+    }
+
+    if (status !== 'error' || !sourceLoadingRef.current) return;
+
+    queueMicrotask(() => setIsRetrying(false));
+    if (retryTimerRef.current) {
+      if (isOffline) {
+        clearTimeout(retryTimerRef.current);
+        retryTimerRef.current = null;
+      } else {
+        return;
+      }
+    }
+
+    if (isOffline) {
+      queueMicrotask(() => {
+        setRecoveryMessage('No internet connection. Playback will retry when you reconnect.');
+      });
+      return;
+    }
+
+    if (retryAttemptRef.current < MAX_RETRIES_PER_STREAM) {
+      retryAttemptRef.current += 1;
+      const nextQualityIndex = Math.min(qualityLimitIndexRef.current + 1, QUALITY_LIMITS.length - 1);
+      const qualityLimit = QUALITY_LIMITS[nextQualityIndex];
+      const delay = RETRY_BASE_DELAY_MS * 2 ** (retryAttemptRef.current - 1);
+      const qualityMessage = Platform.OS === 'web'
+        ? ' Quality limits are managed by the browser.'
+        : qualityLimit ? ` Limiting adaptive quality to ${qualityLimit.height}p.` : '';
+      const msg = `Stream interrupted. Retry ${retryAttemptRef.current}/${MAX_RETRIES_PER_STREAM} in ${Math.ceil(delay / 1000)}s.${qualityMessage}`;
+      queueMicrotask(() => {
+        setRecoveryMessage(msg);
+        syncDiagnostics();
+      });
+      retryTimerRef.current = setTimeout(() => {
+        retryTimerRef.current = null;
+        qualityLimitIndexRef.current = nextQualityIndex;
+        syncDiagnostics();
+        if (Platform.OS !== 'web') playerRef.current.maxResolution = QUALITY_LIMITS[nextQualityIndex];
+        setIsRetrying(true);
+        if (activeStreamUrlRef.current) {
+          playerRef.current.replace(buildVideoSource(selectedChannel, activeStreamUrlRef.current));
+          playerRef.current.play();
+        }
+      }, delay);
+      return;
+    }
+
+    const streamUrls = [selectedChannel.url, ...(selectedChannel.fallbackUrls ?? [])];
+    const nextStreamIndex = streamIndexRef.current + 1;
+    if (nextStreamIndex < streamUrls.length) {
+      const nextUrl = streamUrls[nextStreamIndex];
+      streamIndexRef.current = nextStreamIndex;
+      activeStreamUrlRef.current = nextUrl;
+      retryAttemptRef.current = 0;
+      qualityLimitIndexRef.current = 0;
+      if (!isNativePlayerUrl(nextUrl)) {
+        queueMicrotask(() => {
+          syncDiagnostics();
+          activateVlcCandidate(selectedChannel, nextUrl, nextStreamIndex, 'Trying this backup stream with VLC…');
+        });
+        return;
+      }
+      queueMicrotask(() => {
+        syncDiagnostics();
+        const result = switchToNativeUrl(
+          selectedChannel,
+          nextUrl,
+          nextStreamIndex,
+          `Primary stream unavailable. Trying backup stream ${nextStreamIndex} of ${streamUrls.length - 1}…`,
+          { retrying: true },
+        );
+        if (!result.supported && result.error) {
+          setIsRetrying(false);
+          setVlcError(result.error);
+          setRecoveryMessage(result.error);
+        }
+      });
+      return;
+    }
+
+    if (Platform.OS !== 'web') {
+      queueMicrotask(() => {
+        syncDiagnostics();
+        activateVlcCandidate(
+          selectedChannel,
+          activeStreamUrlRef.current ?? selectedChannel.url,
+          streamIndexRef.current,
+          'Trying this stream with VLC…',
+        );
+      });
+      return;
+    }
+
+    const webMessage = classifyWebPlaybackError(activeStreamUrlRef.current ?? selectedChannel.url, {
+      pageProtocol:
+        typeof globalThis.location?.protocol === 'string'
+          ? globalThis.location.protocol
+          : undefined,
+      playerErrorMessage: playbackErrorMessage,
+    });
+    queueMicrotask(() => setRecoveryMessage(webMessage));
+  }, [
+    activateVlcCandidate,
+    active,
+    isCasting,
+    isOffline,
+    isUsingVlc,
+    playbackErrorMessage,
+    playerRef,
+    selectedChannel,
+    setIsRetrying,
+    setRecoveryMessage,
+    setVlcError,
+    status,
+    switchToNativeUrl,
+    syncDiagnostics,
+  ]);
+
+  const retryPlayback = useCallback(() => {
+    if (!selectedChannel || isCasting) return;
+    clearTimers();
+    retryAttemptRef.current = 0;
+    streamIndexRef.current = 0;
+    qualityLimitIndexRef.current = 0;
+    activeStreamUrlRef.current = selectedChannel.url;
+    sourceLoadingRef.current = false;
+
+    if (!isNativePlayerUrl(selectedChannel.url)) {
+      syncDiagnostics();
+      if (
+        activateVlcCandidate(
+          selectedChannel,
+          selectedChannel.url,
+          0,
+          'Retrying the primary stream with VLC…',
+          { bumpRetryKey: true },
+        )
+      ) {
+        setIsRetrying(true);
+      }
+      return;
+    }
+
+    setVlcError('');
+    setVlcIsPlaying(false);
+    setVlcIsLoading(false);
+    const result = switchToNativeUrl(
+      selectedChannel,
+      selectedChannel.url,
+      0,
+      'Retrying the primary stream…',
+      { resetVlc: true, retrying: true, syncSourceLoadingFromStatus: true },
+    );
+    setPlaybackOverride(null);
+    if (!result.supported && result.error) {
+      vlcDesiredPlayingRef.current = false;
+      setVlcError(result.error);
+      setIsRetrying(false);
+      setRecoveryMessage(result.error);
+    }
+    syncDiagnostics();
+  }, [
+    activateVlcCandidate,
+    clearTimers,
+    isCasting,
+    selectedChannel,
+    setIsRetrying,
+    setPlaybackOverride,
+    setRecoveryMessage,
+    setVlcError,
+    setVlcIsLoading,
+    setVlcIsPlaying,
+    switchToNativeUrl,
+    syncDiagnostics,
+    vlcDesiredPlayingRef,
+  ]);
+
+  const onVlcError = useCallback(
+    (message: string) => {
+      if (!selectedChannel) {
+        setVlcError(message);
+        setRecoveryMessage(message);
+        setVlcIsPlaying(false);
+        setVlcIsLoading(false);
+        setIsRetrying(false);
+        return;
+      }
+      const candidates = [selectedChannel.url, ...(selectedChannel.fallbackUrls ?? [])];
+      const currentIndex =
+        playbackOverride?.channelId === selectedChannel.id
+          ? playbackOverride.candidateIndex
+          : streamIndexRef.current;
+      const nextIndex = Math.max(0, currentIndex) + 1;
+      if (nextIndex < candidates.length) {
+        const nextUrl = candidates[nextIndex];
+        streamIndexRef.current = nextIndex;
+        activeStreamUrlRef.current = nextUrl;
+        if (isNativePlayerUrl(nextUrl)) {
+          retryAttemptRef.current = 0;
+          qualityLimitIndexRef.current = 0;
+          const result = switchToNativeUrl(
+            selectedChannel,
+            nextUrl,
+            nextIndex,
+            `Trying backup stream ${nextIndex + 1} of ${candidates.length}…`,
+            { resetVlc: true, retrying: true, syncSourceLoadingFromStatus: true },
+          );
+          if (result.supported) {
+            setVlcError('');
+            setVlcIsPlaying(false);
+            setVlcIsLoading(false);
+            syncDiagnostics();
+            return;
+          }
+        }
+        syncDiagnostics();
+        if (
+          activateVlcCandidate(
+            selectedChannel,
+            nextUrl,
+            nextIndex,
+            `Trying backup stream ${nextIndex + 1} of ${candidates.length} with VLC…`,
+            { bumpRetryKey: true },
+          )
+        ) {
+          setIsRetrying(true);
+        }
+        return;
+      }
+      setVlcError(message);
+      setRecoveryMessage(message);
+      vlcDesiredPlayingRef.current = false;
+      setVlcIsPlaying(false);
+      setVlcIsLoading(false);
+      setIsRetrying(false);
+    },
+    [
+      activateVlcCandidate,
+      playbackOverride,
+      selectedChannel,
+      setIsRetrying,
+      setRecoveryMessage,
+      setVlcError,
+      setVlcIsLoading,
+      setVlcIsPlaying,
+      switchToNativeUrl,
+      syncDiagnostics,
+      vlcDesiredPlayingRef,
+    ],
+  );
+
+  return {
+    diagnostics,
+    clearTimers,
+    clearRetryTimer,
+    resetRetryState,
+    retryPlayback,
+    onVlcError,
+  };
+}

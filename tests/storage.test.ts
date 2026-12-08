@@ -15,12 +15,12 @@ import {
   parsePlayerSettings,
   reorderIds,
   validateSerializedStorageSize,
-} from "../src/storage";
+} from "../src/services/storage/iptvStorage";
 import {
   cleanupOrphanPersistentChunks,
   readPersistentValue,
   writePersistentValue,
-} from "../src/persistentStorage";
+} from "../src/services/storage/persistentStorage";
 
 class MemoryStorage {
   readonly values = new Map<string, string>();

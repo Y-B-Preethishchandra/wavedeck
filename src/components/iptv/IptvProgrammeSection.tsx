@@ -1,0 +1,174 @@
+import { ActivityIndicator, Platform, Text, View } from "react-native";
+
+import type { IPTVColors } from "../../constants/iptv";
+import type { ProgrammeReminder } from "../../services/storage/iptvStorage";
+import type { IPTVStyles } from "../../styles/iptv/iptvStyles";
+import type { GuideSource, Programme } from "../../utils/iptv/guide";
+import type { Channel } from "../../utils/iptv/playlist";
+import Pressable from "../common/TVFocusablePressable";
+
+export function IptvProgrammeSection({
+  colors,
+  styles,
+  nowMs,
+  selectedChannel,
+  isRetrying,
+  isUsingVlc,
+  vlcIsLoading,
+  vlcError,
+  status,
+  playbackErrorMessage,
+  recoveryMessage,
+  isOffline,
+  onRetryPlayback,
+  guideSources,
+  guideMatchAmbiguous,
+  programmeGuide,
+  reminders,
+  onToggleReminder,
+}: {
+  colors: IPTVColors;
+  styles: IPTVStyles;
+  nowMs: number;
+  selectedChannel: Channel | null;
+  isRetrying: boolean;
+  isUsingVlc: boolean;
+  vlcIsLoading: boolean;
+  vlcError: string;
+  status: string;
+  playbackErrorMessage?: string;
+  recoveryMessage: string;
+  isOffline: boolean;
+  onRetryPlayback: () => void;
+  guideSources: GuideSource[];
+  guideMatchAmbiguous: boolean;
+  programmeGuide: Programme[];
+  reminders: ProgrammeReminder[];
+  onToggleReminder: (programme: Programme, channel: Channel) => void;
+}) {
+  return (
+    <>
+      <View accessibilityLiveRegion="polite" style={styles.nowPlaying}>
+        <View style={styles.nowPlayingText}>
+          <Text style={styles.sectionEyebrow}>
+            {selectedChannel ? "NOW PLAYING" : "READY WHEN YOU ARE"}
+          </Text>
+          <Text style={styles.nowTitle} numberOfLines={1}>
+            {selectedChannel?.name ?? "Your IPTV player"}
+          </Text>
+          {selectedChannel?.group ? (
+            <Text style={styles.mutedText}>{selectedChannel.group}</Text>
+          ) : null}
+        </View>
+        {selectedChannel &&
+        !selectedChannel.streamError &&
+        (isRetrying || (isUsingVlc ? vlcIsLoading : status === "loading")) ? (
+          <ActivityIndicator accessibilityLabel="Loading stream" color={colors.accent} />
+        ) : null}
+      </View>
+
+      {selectedChannel &&
+      (selectedChannel.streamError || (isUsingVlc ? vlcError : playbackErrorMessage)) ? (
+        <Text
+          accessibilityRole="alert"
+          accessibilityLiveRegion="polite"
+          style={styles.errorBanner}
+        >
+          Channel error:{" "}
+          {selectedChannel.streamError ?? (isUsingVlc ? vlcError : playbackErrorMessage)}
+        </Text>
+      ) : null}
+
+      {selectedChannel && !selectedChannel.streamError && (recoveryMessage || isOffline) ? (
+        <View accessibilityLiveRegion="polite" style={styles.recoveryPanel}>
+          <Text style={styles.recoveryText}>
+            {isOffline
+              ? "No internet connection. Playback will retry when you reconnect."
+              : recoveryMessage}
+          </Text>
+          {(status === "error" || Boolean(vlcError)) && !isOffline && Platform.OS !== "web" ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Retry channel stream now"
+              accessibilityHint="Attempts to reconnect the current live stream."
+              onPress={onRetryPlayback}
+              style={styles.retryButton}
+            >
+              <Text style={styles.retryButtonText}>Retry now</Text>
+            </Pressable>
+          ) : null}
+        </View>
+      ) : null}
+
+      <View style={styles.guideHeader}>
+        <View>
+          <Text style={styles.sectionEyebrow}>ON THIS CHANNEL</Text>
+          <Text style={styles.sectionTitle}>Programme guide</Text>
+        </View>
+        <Text style={styles.countText}>
+          {guideSources.length} {guideSources.length === 1 ? "guide" : "guides"}
+        </Text>
+      </View>
+      {guideMatchAmbiguous ? (
+        <Text style={styles.mutedText}>
+          Matched by channel name across multiple guide entries. Add a matching tvg-id in your playlist for exact listings.
+        </Text>
+      ) : null}
+      {programmeGuide.length > 0 ? (
+        <View style={styles.programmeList}>
+          {programmeGuide.map((programme) => {
+            const current = programme.start <= nowMs && programme.stop > nowMs;
+            const isReminded = reminders.some((r) => r.programmeId === programme.id);
+            return (
+              <View key={programme.id} style={styles.programmeRow}>
+                <View style={styles.programmeTime}>
+                  <Text style={styles.programmeStatus}>{current ? "NOW" : "UP NEXT"}</Text>
+                  <Text style={styles.programmeClock}>
+                    {new Date(programme.start).toLocaleTimeString([], {
+                      hour: "2-digit",
+                      minute: "2-digit",
+                    })}
+                  </Text>
+                </View>
+                <View style={styles.programmeInfo}>
+                  <Text style={styles.programmeTitle} numberOfLines={1}>
+                    {programme.title}
+                  </Text>
+                  {programme.description ? (
+                    <Text style={styles.programmeDescription} numberOfLines={2}>
+                      {programme.description}
+                    </Text>
+                  ) : null}
+                </View>
+                {!current && selectedChannel ? (
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={
+                      isReminded
+                        ? `Remove reminder for ${programme.title}`
+                        : `Set reminder for ${programme.title}`
+                    }
+                    accessibilityHint="Schedules or cancels a reminder before this programme starts."
+                    accessibilityState={{ selected: isReminded }}
+                    onPress={() => onToggleReminder(programme, selectedChannel)}
+                    style={[styles.remindButton, isReminded && styles.remindButtonActive]}
+                  >
+                    <Text style={styles.remindButtonText}>
+                      {isReminded ? "✓ Reminded" : "Remind"}
+                    </Text>
+                  </Pressable>
+                ) : null}
+              </View>
+            );
+          })}
+        </View>
+      ) : (
+        <Text style={styles.guideEmpty}>
+          {guideSources.length === 0
+            ? "Add an XMLTV guide source to see this channel’s schedule."
+            : "No upcoming listings match this channel. Check its tvg-id or guide channel ID."}
+        </Text>
+      )}
+    </>
+  );
+}

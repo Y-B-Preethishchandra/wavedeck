@@ -12,8 +12,8 @@ import {
   resolveNotificationNavigationFlags,
   resolveSessionRestore,
   shouldDeferZeroStatusDuringRestore,
-} from '../src/playbackState';
-import type { Track } from '../src/musicTypes';
+} from '../src/utils/music/playbackState';
+import type { Track } from '../src/types/music';
 
 const makeTrack = (
   id: string,

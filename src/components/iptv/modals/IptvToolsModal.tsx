@@ -1,0 +1,494 @@
+import type { MutableRefObject } from "react";
+import { Modal, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+
+import type { IPTVColors } from "../../../constants/iptv";
+import {
+  type AutoRefreshIntervalHours,
+  hashParentalPin,
+  type PlayerSettings,
+  type ProgrammeReminder,
+  type ReminderLeadMinutes,
+} from "../../../services/storage/iptvStorage";
+import type { IPTVStyles } from "../../../styles/iptv/iptvStyles";
+import type { Channel, PlaylistSource } from "../../../utils/iptv/playlist";
+import Pressable from "../../common/TVFocusablePressable";
+
+export function IptvToolsModal({
+  visible,
+  colors,
+  styles,
+  isTvDevice,
+  isAndroidTv,
+  settings,
+  updateSettings,
+  keepPlayingAcrossTabs,
+  setKeepPlayingAcrossTabs,
+  recentChannels,
+  reminders,
+  remindersRef,
+  saveReminders,
+  isCheckingStreams,
+  surfChannelCount,
+  onCheckDeadStreams,
+  allGroupOptions,
+  sources,
+  isParentalLocked,
+  setParentalUnlocked,
+  pinInput,
+  setPinInput,
+  pinFormError,
+  setPinFormError,
+  onSelectChannel,
+  setNotice,
+  onClose,
+}: {
+  visible: boolean;
+  colors: IPTVColors;
+  styles: IPTVStyles;
+  isTvDevice: boolean;
+  isAndroidTv: boolean;
+  settings: PlayerSettings;
+  updateSettings: (patch: Partial<PlayerSettings>) => void;
+  keepPlayingAcrossTabs: boolean;
+  setKeepPlayingAcrossTabs: React.Dispatch<React.SetStateAction<boolean>>;
+  recentChannels: Channel[];
+  reminders: ProgrammeReminder[];
+  remindersRef: MutableRefObject<ProgrammeReminder[]>;
+  saveReminders: (next: ProgrammeReminder[]) => void;
+  isCheckingStreams: boolean;
+  surfChannelCount: number;
+  onCheckDeadStreams: () => void;
+  allGroupOptions: string[];
+  sources: PlaylistSource[];
+  isParentalLocked: boolean;
+  setParentalUnlocked: (unlocked: boolean) => void;
+  pinInput: string;
+  setPinInput: (pin: string) => void;
+  pinFormError: string;
+  setPinFormError: (message: string) => void;
+  onSelectChannel: (channelId: string) => void;
+  setNotice: (message: string) => void;
+  onClose: () => void;
+}) {
+  if (!visible) return null;
+
+  return (
+    <Modal visible transparent animationType="fade" onRequestClose={onClose}>
+      <View style={styles.filterModalBackdrop}>
+        <Pressable
+          accessible={!isTvDevice}
+          focusable={!isTvDevice}
+          importantForAccessibility={isTvDevice ? "no" : "auto"}
+          accessibilityRole="button"
+          accessibilityLabel="Close IPTV panel"
+          onPress={onClose}
+          style={StyleSheet.absoluteFill}
+        />
+        <View accessibilityViewIsModal style={styles.filterModalCard}>
+          <View style={styles.modalHeading}>
+            <View>
+              <Text style={styles.sectionEyebrow}>IPTV SETTINGS & TOOLS</Text>
+              <Text style={styles.modalTitle}>Tools & Controls</Text>
+            </View>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Close tools and controls"
+              hasTVPreferredFocus={isAndroidTv}
+              onPress={onClose}
+              style={styles.closeButton}
+            >
+              <Text style={styles.closeText}>×</Text>
+            </Pressable>
+          </View>
+          <ScrollView style={styles.filterOptionList} keyboardShouldPersistTaps="handled">
+            <Text style={styles.toolSectionTitle}>BACKGROUND PLAYBACK ACROSS TABS</Text>
+            <Pressable
+              accessibilityRole="switch"
+              accessibilityLabel="Keep IPTV playing when switching to Settings or Music"
+              accessibilityHint="Allows current IPTV stream audio to continue when leaving the IPTV view."
+              accessibilityState={{ checked: keepPlayingAcrossTabs }}
+              onPress={() => setKeepPlayingAcrossTabs((value) => !value)}
+              style={[
+                styles.toolActionButton,
+                keepPlayingAcrossTabs && styles.toolChipActive,
+              ]}
+            >
+              <Text
+                style={[
+                  styles.toolActionButtonText,
+                  keepPlayingAcrossTabs && styles.toolChipTextActive,
+                ]}
+              >
+                {keepPlayingAcrossTabs
+                  ? "✓ Keep playing when leaving IPTV"
+                  : "Pause when leaving IPTV (tap to keep playing)"}
+              </Text>
+            </Pressable>
+
+            <Text style={styles.toolSectionTitle}>RECENTLY WATCHED</Text>
+            {recentChannels.length > 0 ? (
+              <View style={styles.toolChipRow}>
+                {recentChannels.map((channel) => (
+                  <Pressable
+                    key={channel.id}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Watch recent channel ${channel.name}`}
+                    accessibilityState={{
+                      selected: settings.selectedChannelId === channel.id,
+                    }}
+                    onPress={() => {
+                      onSelectChannel(channel.id);
+                      onClose();
+                    }}
+                    style={[
+                      styles.toolChip,
+                      settings.selectedChannelId === channel.id && styles.toolChipActive,
+                    ]}
+                  >
+                    <Text
+                      numberOfLines={1}
+                      style={[
+                        styles.toolChipText,
+                        settings.selectedChannelId === channel.id && styles.toolChipTextActive,
+                      ]}
+                    >
+                      {channel.name}
+                    </Text>
+                  </Pressable>
+                ))}
+              </View>
+            ) : (
+              <Text style={styles.channelMeta}>
+                Channels you play will appear here for quick recall.
+              </Text>
+            )}
+
+            <Text style={styles.toolSectionTitle}>SCHEDULED REMINDERS</Text>
+            <View style={styles.toolChipRow}>
+              {([
+                [0, "At start"],
+                [5, "5m early"],
+                [10, "10m early"],
+                [15, "15m early"],
+              ] as [ReminderLeadMinutes, string][]).map(([minutes, label]) => {
+                const selected = (settings.reminderLeadMinutes ?? 0) === minutes;
+                return (
+                  <Pressable
+                    key={minutes}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Remind ${label}`}
+                    accessibilityState={{ selected }}
+                    onPress={() => updateSettings({ reminderLeadMinutes: minutes })}
+                    style={[styles.toolChip, selected && styles.toolChipActive]}
+                  >
+                    <Text style={[styles.toolChipText, selected && styles.toolChipTextActive]}>
+                      {label}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+            {reminders.length > 0 ? (
+              <View style={styles.toolChipRow}>
+                {reminders.map((reminder) => (
+                  <Pressable
+                    key={reminder.id}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Cancel reminder for ${reminder.title} on ${reminder.channelName}`}
+                    onPress={() => {
+                      saveReminders(
+                        remindersRef.current.filter((item) => item.id !== reminder.id),
+                      );
+                      setNotice(`Canceled reminder for "${reminder.title}".`);
+                    }}
+                    style={styles.toolChip}
+                  >
+                    <Text numberOfLines={1} style={styles.toolChipText}>
+                      × {reminder.title} ({reminder.channelName}) ·{" "}
+                      {new Date(reminder.start).toLocaleTimeString([], {
+                        hour: "2-digit",
+                        minute: "2-digit",
+                      })}
+                    </Text>
+                  </Pressable>
+                ))}
+              </View>
+            ) : (
+              <Text style={styles.channelMeta}>
+                Upcoming programme reminders you set will appear here.
+              </Text>
+            )}
+
+            <Text style={styles.toolSectionTitle}>STREAM HEALTH CHECKER</Text>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={
+                isCheckingStreams
+                  ? "Stop stream health check"
+                  : `Check stream health in current view, ${surfChannelCount} channels`
+              }
+              accessibilityState={{ busy: isCheckingStreams }}
+              onPress={onCheckDeadStreams}
+              style={({ pressed }) => [styles.toolActionButton, pressed && styles.pressed]}
+            >
+              <Text style={styles.toolActionButtonText}>
+                {isCheckingStreams
+                  ? "Checking HTTP streams… (tap to stop)"
+                  : `Check streams in current view (${surfChannelCount})`}
+              </Text>
+            </Pressable>
+
+            <Text style={styles.toolSectionTitle}>AUTO-REFRESH SCHEDULE</Text>
+            <View style={styles.toolChipRow}>
+              {([
+                [0, "Every launch"],
+                [6, "Every 6h"],
+                [24, "Every 24h"],
+                [-1, "Manual only"],
+              ] as [AutoRefreshIntervalHours, string][]).map(([hours, label]) => {
+                const selected = (settings.autoRefreshIntervalHours ?? 0) === hours;
+                return (
+                  <Pressable
+                    key={hours}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Auto refresh schedule ${label}`}
+                    accessibilityState={{ selected }}
+                    onPress={() => updateSettings({ autoRefreshIntervalHours: hours })}
+                    style={[styles.toolChip, selected && styles.toolChipActive]}
+                  >
+                    <Text style={[styles.toolChipText, selected && styles.toolChipTextActive]}>
+                      {label}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+
+            <Text style={styles.toolSectionTitle}>HIDDEN GROUPS (TAP TO HIDE/SHOW)</Text>
+            {allGroupOptions.length > 0 ? (
+              <View style={styles.toolChipRow}>
+                {allGroupOptions.map((groupName) => {
+                  const hidden = (settings.hiddenGroups ?? []).some(
+                    (item) => item.toLocaleLowerCase() === groupName.toLocaleLowerCase(),
+                  );
+                  return (
+                    <Pressable
+                      key={groupName}
+                      accessibilityRole="checkbox"
+                      accessibilityLabel={`${hidden ? "Show" : "Hide"} group ${groupName}`}
+                      accessibilityState={{ checked: hidden }}
+                      onPress={() => {
+                        const existing = settings.hiddenGroups ?? [];
+                        const next = hidden
+                          ? existing.filter(
+                              (item) =>
+                                item.toLocaleLowerCase() !== groupName.toLocaleLowerCase(),
+                            )
+                          : [...existing, groupName];
+                        updateSettings({ hiddenGroups: next });
+                      }}
+                      style={[styles.toolChip, hidden && styles.toolChipActive]}
+                    >
+                      <Text style={[styles.toolChipText, hidden && styles.toolChipTextActive]}>
+                        {hidden ? `Hidden · ${groupName}` : groupName}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+            ) : (
+              <Text style={styles.channelMeta}>
+                No playlist group categories found yet.
+              </Text>
+            )}
+
+            <Text style={styles.toolSectionTitle}>PARENTAL LOCK</Text>
+            {!settings.parentalPinHash ? (
+              <View style={styles.pinInputRow}>
+                <TextInput
+                  accessibilityLabel="Create parental PIN"
+                  value={pinInput}
+                  onChangeText={(value) => {
+                    setPinInput(value);
+                    setPinFormError("");
+                  }}
+                  placeholder="Enter new 4+ digit PIN"
+                  placeholderTextColor={colors.subtle}
+                  secureTextEntry
+                  keyboardType="number-pad"
+                  maxLength={12}
+                  style={[styles.textInput, styles.pinInput]}
+                />
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Save parental PIN"
+                  onPress={() => {
+                    const trimmed = pinInput.trim();
+                    if (trimmed.length < 4) {
+                      setPinFormError("Enter at least 4 digits for the PIN.");
+                      return;
+                    }
+                    updateSettings({ parentalPinHash: hashParentalPin(trimmed) });
+                    setParentalUnlocked(true);
+                    setPinInput("");
+                    setPinFormError("");
+                    setNotice("Parental PIN saved and unlocked for this session.");
+                  }}
+                  style={styles.channelJumpButton}
+                >
+                  <Text style={styles.channelJumpButtonText}>SET PIN</Text>
+                </Pressable>
+              </View>
+            ) : isParentalLocked ? (
+              <View style={styles.pinInputRow}>
+                <TextInput
+                  accessibilityLabel="Enter parental PIN to unlock"
+                  value={pinInput}
+                  onChangeText={(value) => {
+                    setPinInput(value);
+                    setPinFormError("");
+                  }}
+                  placeholder="Enter PIN to unlock"
+                  placeholderTextColor={colors.subtle}
+                  secureTextEntry
+                  keyboardType="number-pad"
+                  maxLength={12}
+                  style={[styles.textInput, styles.pinInput]}
+                />
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Unlock parental controls"
+                  onPress={() => {
+                    if (hashParentalPin(pinInput.trim()) === settings.parentalPinHash) {
+                      setParentalUnlocked(true);
+                      setPinInput("");
+                      setPinFormError("");
+                    } else {
+                      setPinFormError("Incorrect PIN.");
+                    }
+                  }}
+                  style={styles.channelJumpButton}
+                >
+                  <Text style={styles.channelJumpButtonText}>UNLOCK</Text>
+                </Pressable>
+              </View>
+            ) : (
+              <>
+                <View style={styles.toolChipRow}>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="Lock parental session now"
+                    onPress={() => setParentalUnlocked(false)}
+                    style={styles.toolChip}
+                  >
+                    <Text style={styles.toolChipText}>Lock session now</Text>
+                  </Pressable>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="Clear parental PIN and unlock all playlists and groups"
+                    onPress={() => {
+                      updateSettings({
+                        parentalPinHash: undefined,
+                        lockedSourceIds: [],
+                        lockedGroupKeys: [],
+                      });
+                      setParentalUnlocked(false);
+                      setPinFormError("");
+                      setNotice("Parental lock disabled.");
+                    }}
+                    style={styles.toolChip}
+                  >
+                    <Text style={styles.toolChipText}>Clear PIN</Text>
+                  </Pressable>
+                </View>
+                {sources.length > 0 ? (
+                  <>
+                    <Text style={styles.channelMeta}>Lock playlists:</Text>
+                    <View style={styles.toolChipRow}>
+                      {sources.map((source) => {
+                        const locked = (settings.lockedSourceIds ?? []).includes(source.id);
+                        return (
+                          <Pressable
+                            key={source.id}
+                            accessibilityRole="checkbox"
+                            accessibilityLabel={`${locked ? "Unlock" : "Lock"} playlist ${source.name}`}
+                            accessibilityState={{ checked: locked }}
+                            onPress={() => {
+                              const existing = settings.lockedSourceIds ?? [];
+                              updateSettings({
+                                lockedSourceIds: locked
+                                  ? existing.filter((id) => id !== source.id)
+                                  : [...existing, source.id],
+                              });
+                            }}
+                            style={[styles.toolChip, locked && styles.toolChipActive]}
+                          >
+                            <Text
+                              style={[
+                                styles.toolChipText,
+                                locked && styles.toolChipTextActive,
+                              ]}
+                            >
+                              {locked ? `🔒 ${source.name}` : source.name}
+                            </Text>
+                          </Pressable>
+                        );
+                      })}
+                    </View>
+                  </>
+                ) : null}
+                {allGroupOptions.length > 0 ? (
+                  <>
+                    <Text style={styles.channelMeta}>Lock channel groups:</Text>
+                    <View style={styles.toolChipRow}>
+                      {allGroupOptions.map((groupName) => {
+                        const locked = (settings.lockedGroupKeys ?? []).some(
+                          (g) => g.toLocaleLowerCase() === groupName.toLocaleLowerCase(),
+                        );
+                        return (
+                          <Pressable
+                            key={groupName}
+                            accessibilityRole="checkbox"
+                            accessibilityLabel={`${locked ? "Unlock" : "Lock"} group ${groupName}`}
+                            accessibilityState={{ checked: locked }}
+                            onPress={() => {
+                              const existing = settings.lockedGroupKeys ?? [];
+                              updateSettings({
+                                lockedGroupKeys: locked
+                                  ? existing.filter(
+                                      (g) =>
+                                        g.toLocaleLowerCase() !==
+                                        groupName.toLocaleLowerCase(),
+                                    )
+                                  : [...existing, groupName],
+                              });
+                            }}
+                            style={[styles.toolChip, locked && styles.toolChipActive]}
+                          >
+                            <Text
+                              style={[
+                                styles.toolChipText,
+                                locked && styles.toolChipTextActive,
+                              ]}
+                            >
+                              {locked ? `🔒 ${groupName}` : groupName}
+                            </Text>
+                          </Pressable>
+                        );
+                      })}
+                    </View>
+                  </>
+                ) : null}
+              </>
+            )}
+            {pinFormError ? (
+              <Text accessibilityRole="alert" style={styles.modalError}>
+                {pinFormError}
+              </Text>
+            ) : null}
+          </ScrollView>
+        </View>
+      </View>
+    </Modal>
+  );
+}

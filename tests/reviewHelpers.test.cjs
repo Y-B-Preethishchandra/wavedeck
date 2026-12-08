@@ -15,7 +15,7 @@ const {
   mergeDuplicateStatistics,
   classifyAudioError,
   repeatAllPreviousIndex,
-} = require('../reviewHelpers.cjs');
+} = require('../src/utils/reviewHelpers.cjs');
 
 test('filters unavailable tracks from playback surfaces', () => {
   const queue = [

@@ -1,0 +1,102 @@
+import React from 'react';
+import { Modal, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { type MusicStyles } from '../../../styles/music/musicStyles';
+import { type Track } from '../../../types/music';
+import { pickBestDuplicateKeeper } from '../../../utils/music/smartPlaylists';
+import Pressable from '../../common/TVFocusablePressable';
+
+interface DuplicateReviewModalProps {
+  groups: Track[][];
+  resolvingGroupKeys: Set<string>;
+  styles: MusicStyles;
+  onClose: () => void;
+  onAutoPrune: () => void;
+  onKeepTrack: (keeper: Track, group: Track[]) => void;
+}
+
+export function DuplicateReviewModal({
+  groups,
+  resolvingGroupKeys,
+  styles,
+  onClose,
+  onAutoPrune,
+  onKeepTrack,
+}: DuplicateReviewModalProps) {
+  return (
+    <Modal
+      animationType="slide"
+      onRequestClose={onClose}
+      transparent
+      visible={groups.length > 0}
+    >
+      <View style={styles.detailsBackdrop}>
+        <Pressable
+          accessible={false}
+          onPress={onClose}
+          style={StyleSheet.absoluteFill}
+        />
+        <SafeAreaView style={[styles.detailsSheet, styles.queueSheet]}>
+          <View style={styles.detailsHeader}>
+            <View style={styles.detailsHeading}>
+              <Text style={styles.eyebrow}>DUPLICATE REVIEW</Text>
+              <Text style={styles.detailsTitle}>
+                {groups.length} groups
+              </Text>
+            </View>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Auto-keep best version across all duplicate groups"
+              onPress={onAutoPrune}
+              style={[styles.batchButton, { marginRight: 10 }]}
+            >
+              <Text style={styles.batchButtonText}>AUTO-KEEP BEST</Text>
+            </Pressable>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Close duplicate review"
+              onPress={onClose}
+            >
+              <Text style={styles.detailsClose}>×</Text>
+            </Pressable>
+          </View>
+          <ScrollView contentContainerStyle={styles.queueList}>
+            {groups.map((group) => {
+              const groupKey = group.map((track) => track.id).join('|');
+              const isResolving = resolvingGroupKeys.has(groupKey);
+              const recommended = pickBestDuplicateKeeper(group);
+              return (
+                <View key={groupKey} style={styles.trackCard}>
+                  {group.map((track) => (
+                    <View key={track.id} style={styles.trackRow}>
+                      <View style={styles.trackInfo}>
+                        <Text numberOfLines={1} style={styles.trackTitle}>
+                          {track.id === recommended.id ? '★ ' : ''}
+                          {track.title}
+                        </Text>
+                        <Text numberOfLines={1} style={styles.trackArtist}>
+                          {track.artist} · {track.album ? `${track.album} · ` : ''}
+                          {track.playCount ?? 0} plays · {track.fileName}
+                        </Text>
+                      </View>
+                      <Pressable
+                        accessibilityRole="button"
+                        accessibilityLabel={`Keep ${track.title}`}
+                        accessibilityState={{ disabled: isResolving }}
+                        disabled={isResolving}
+                        onPress={() => onKeepTrack(track, group)}
+                        style={isResolving ? [styles.trackOption, { opacity: 0.5 }] : styles.trackOption}
+                      >
+                        <Text style={styles.trackOptionText}>KEEP</Text>
+                      </Pressable>
+                    </View>
+                  ))}
+                </View>
+              );
+            })}
+          </ScrollView>
+        </SafeAreaView>
+      </View>
+    </Modal>
+  );
+}

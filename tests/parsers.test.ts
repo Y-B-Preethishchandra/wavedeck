@@ -6,15 +6,15 @@ import {
   filterAndSortChannels,
   getChannelMetadataOptions,
   matchesChannelQuery,
-} from "../src/channelFilters";
+} from "../src/utils/iptv/channelFilters";
 import {
   findGuideChannelMatches,
   getLiveProgrammesNow,
   guideChannelMatches,
   normalizeGuideIdentity,
   parseXmltv,
-} from "../src/guide";
-import { decompressGzipToText, isGzipBytes } from "../src/gzip";
+} from "../src/utils/iptv/guide";
+import { decompressGzipToText, isGzipBytes } from "../src/utils/gzip";
 import {
   classifyWebPlaybackError,
   finalizeM3uEntries,
@@ -23,8 +23,8 @@ import {
   parseM3uEntries,
   parseM3uWithDiagnostics,
   resolveDrmType,
-} from "../src/playlist";
-import { splitM3uIntoChunks } from "../src/playlistChunks";
+} from "../src/utils/iptv/playlist";
+import { splitM3uIntoChunks } from "../src/utils/iptv/playlistChunks";
 
 test("M3U parsing handles BOM, CRLF, relative URLs, and stable identities", () => {
   const contents = "\uFEFF#EXTM3U\r\n" +

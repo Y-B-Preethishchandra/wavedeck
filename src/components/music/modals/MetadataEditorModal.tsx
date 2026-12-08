@@ -1,0 +1,137 @@
+import React from 'react';
+import { Modal, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { type ThemeColors } from '../../../constants/theme';
+import { type MusicStyles } from '../../../styles/music/musicStyles';
+import Pressable from '../../common/TVFocusablePressable';
+
+export interface MetadataEditorFields {
+  title: string;
+  artist: string;
+  album: string;
+  albumArtist: string;
+  composer: string;
+  genre: string;
+  year: string;
+  bpm: string;
+  trackNumber: string;
+  discNumber: string;
+  comments: string;
+}
+
+interface MetadataEditorModalProps {
+  visible: boolean;
+  fields: MetadataEditorFields;
+  colors: Pick<ThemeColors, 'muted' | 'accent'>;
+  styles: MusicStyles;
+  onClose: () => void;
+  onFieldsChange: (updater: (current: MetadataEditorFields) => MetadataEditorFields) => void;
+  onSave: () => void;
+}
+
+const METADATA_FIELD_DEFS = [
+  ['title', 'Title'],
+  ['artist', 'Artist'],
+  ['album', 'Album'],
+  ['albumArtist', 'Album artist'],
+  ['composer', 'Composer'],
+  ['genre', 'Genre'],
+  ['year', 'Year'],
+  ['bpm', 'BPM'],
+  ['trackNumber', 'Track number'],
+  ['discNumber', 'Disc number'],
+  ['comments', 'Comments'],
+] as const;
+
+export function MetadataEditorModal({
+  visible,
+  fields,
+  colors,
+  styles,
+  onClose,
+  onFieldsChange,
+  onSave,
+}: MetadataEditorModalProps) {
+  return (
+    <Modal
+      animationType="fade"
+      onRequestClose={onClose}
+      transparent
+      visible={visible}
+    >
+      <View style={styles.detailsBackdrop}>
+        <Pressable
+          accessible={false}
+          onPress={onClose}
+          style={StyleSheet.absoluteFill}
+        />
+        <SafeAreaView style={[styles.detailsSheet, styles.playlistEditorSheet]}>
+          <View style={styles.detailsHeader}>
+            <View style={styles.detailsHeading}>
+              <Text style={styles.eyebrow}>TRACK METADATA</Text>
+              <Text numberOfLines={1} style={styles.detailsTitle}>Library metadata</Text>
+            </View>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Cancel metadata editing"
+              onPress={onClose}
+              hitSlop={10}
+            >
+              <Text style={styles.detailsClose}>×</Text>
+            </Pressable>
+          </View>
+          <ScrollView contentContainerStyle={styles.playlistEditorContent}>
+            {METADATA_FIELD_DEFS.map(([field, label]) => (
+              <TextInput
+                accessibilityLabel={label}
+                key={field}
+                keyboardType={
+                  field === 'year' ||
+                  field === 'bpm' ||
+                  field === 'trackNumber' ||
+                  field === 'discNumber'
+                    ? 'number-pad'
+                    : 'default'
+                }
+                maxLength={
+                  field === 'title' || field === 'artist'
+                    ? 120
+                    : field === 'comments'
+                      ? 500
+                      : 180
+                }
+                onChangeText={(value) =>
+                  onFieldsChange((current) => ({ ...current, [field]: value }))
+                }
+                placeholder={label}
+                placeholderTextColor={colors.muted}
+                selectionColor={colors.accent}
+                style={[styles.playlistNameInput, { marginBottom: 10 }]}
+                value={fields[field]}
+              />
+            ))}
+            <Text style={styles.settingsNote}>
+              Changes are library-only overrides. Source embedded tags are preserved and are not rewritten by this app.
+            </Text>
+            <View style={styles.playlistEditorActions}>
+              <Pressable
+                accessibilityRole="button"
+                onPress={onClose}
+                style={styles.playlistCancelButton}
+              >
+                <Text style={styles.playlistCancelText}>CANCEL</Text>
+              </Pressable>
+              <Pressable
+                accessibilityRole="button"
+                onPress={onSave}
+                style={styles.playlistSaveButton}
+              >
+                <Text style={styles.playlistSaveText}>SAVE</Text>
+              </Pressable>
+            </View>
+          </ScrollView>
+        </SafeAreaView>
+      </View>
+    </Modal>
+  );
+}

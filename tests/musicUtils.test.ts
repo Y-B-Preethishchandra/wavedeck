@@ -23,7 +23,7 @@ import {
   replayGainToLinear,
   sanitizeMetadataOverrides,
   trackDetails,
-} from '../src/musicUtils';
+} from '../src/utils/music/musicUtils';
 
 test('detects audio assets by MIME type or supported filename', () => {
   assert.equal(isAudioAsset({ name: 'song.bin', mimeType: 'audio/mpeg' }), true);

@@ -1,0 +1,413 @@
+import React from 'react';
+import { BlurTargetView } from 'expo-blur';
+import { View } from 'react-native';
+import { BROWSE_MENU_MODES } from '../../constants/music';
+import { type MusicAppController } from '../../hooks/music/useMusicAppController';
+import { BottomDock } from '../common/BottomDock';
+import IPTVScreen from '../iptv/IPTVScreen';
+import { AudioHost } from './AudioHost';
+import { IptvMiniPlayerBar } from './IptvMiniPlayerBar';
+import { LibraryView } from './LibraryView';
+import { MusicSettingsView } from './MusicSettingsView';
+
+interface MusicWorkspaceProps {
+  c: MusicAppController;
+}
+
+export function MusicWorkspace({ c }: MusicWorkspaceProps) {
+  const {
+    insets,
+    isTvDevice,
+    libraryBlurTarget,
+    notice,
+    setNotice,
+    isSettingsOpen,
+    setIsSettingsOpen,
+    isIptvTab,
+    setIsIptvTab,
+    hasVisitedIptvTab,
+    setHasVisitedIptvTab,
+    isBrowseMenuOpen,
+    setIsBrowseMenuOpen,
+    setTrackOptionsTrack,
+    iptvRestoreVersion,
+    iptvMiniState,
+    setIptvMiniState,
+    iptvMiniControlRef,
+    toggleIptvPlayPause,
+    toggleIptvKeepAcrossTabs,
+    stopIptvPlayback,
+    isLightTheme,
+    colors,
+    styles,
+    audioGraph,
+    persistence,
+    prefs,
+    engine,
+    libraryView,
+    queueActions,
+    musicImport,
+    dropFolder,
+    aiSync,
+    trackCrud,
+    playlistsAndBatch,
+    backupAndAnalytics,
+    openPlayer,
+  } = c;
+
+  return (
+    <>
+      {engine.currentTrack && (
+        <AudioHost
+          track={engine.currentTrack}
+          incomingTrack={engine.incomingTrack}
+          activeSlot={engine.activeAudioSlot}
+          audioContext={audioGraph.audioContext}
+          isRepeating={prefs.isRepeating}
+          playbackSpeed={prefs.playbackSpeed}
+          gaplessPlayback={prefs.gaplessPlayback}
+          refA={audioGraph.audioRefA}
+          refB={audioGraph.audioRefB}
+          onEnded={engine.onAudioEnded}
+          onError={engine.onAudioError}
+          onLoad={engine.onAudioLoad}
+          onPause={engine.onAudioPause}
+          onPlay={engine.onAudioPlay}
+          onStatus={engine.onAudioStatus}
+          style={styles.audioHost}
+        />
+      )}
+      {hasVisitedIptvTab && (
+        <View
+          style={[
+            styles.libraryBlurTarget,
+            !isIptvTab &&
+              (iptvMiniState?.keepPlayingAcrossTabs
+                ? styles.backgroundActiveTab
+                : styles.hiddenTab),
+          ]}
+        >
+          <IPTVScreen
+            active={isIptvTab}
+            restoreVersion={iptvRestoreVersion}
+            bottomInset={
+              isTvDevice
+                ? Math.max(insets.bottom, 20)
+                : (engine.currentTrack ? 196 : 128) + insets.bottom
+            }
+            settings={persistence.iptvSettings}
+            onSettingsChange={persistence.updateIptvSettings}
+            theme={persistence.theme}
+            sleepTimerRemainingMinutes={prefs.sleepTimerRemainingMinutes}
+            sleepTimerPauseVersion={prefs.iptvSleepPauseVersion}
+            onOpenSleepTimer={() => prefs.setIsSleepTimerOpen(true)}
+            onMiniPlayerStateChange={setIptvMiniState}
+            miniControlRef={iptvMiniControlRef}
+            onOpenSettings={
+              isTvDevice
+                ? () => {
+                    setIsIptvTab(false);
+                    setIsSettingsOpen(true);
+                  }
+                : undefined
+            }
+            onActivateTab={() => {
+              setIsIptvTab(true);
+              setIsSettingsOpen(false);
+            }}
+          />
+        </View>
+      )}
+      {(!isTvDevice || isSettingsOpen) && (
+        <BlurTargetView
+          ref={libraryBlurTarget}
+          style={[styles.libraryBlurTarget, isIptvTab && styles.hiddenTab]}
+        >
+          {isSettingsOpen ? (
+            <MusicSettingsView
+              theme={persistence.theme}
+              isLightTheme={isLightTheme}
+              themeReady={persistence.themeReady}
+              isTvDevice={isTvDevice}
+              bottomPadding={
+                isTvDevice
+                  ? Math.max(insets.bottom, 24)
+                  : (engine.currentTrack ? 196 : 128) + insets.bottom
+              }
+              colors={colors}
+              styles={styles}
+              notice={notice}
+              iptvMiniState={iptvMiniState}
+              gaplessPlayback={prefs.gaplessPlayback}
+              replayGainEnabled={prefs.replayGainEnabled}
+              visualizerEnabled={prefs.visualizerEnabled}
+              skipIntervalSeconds={prefs.skipIntervalSeconds}
+              crossfadeSeconds={prefs.crossfadeSeconds}
+              playerTheme={prefs.playerTheme}
+              audioRouteName={prefs.audioRouteName}
+              audioRoutePreference={prefs.audioRoutePreference}
+              tracks={persistence.tracks}
+              analyticsTracks={backupAndAnalytics.analyticsTracks}
+              listeningHistorySummary={backupAndAnalytics.listeningHistorySummary}
+              analyticsRange={backupAndAnalytics.analyticsRange}
+              duplicateGroupCount={trackCrud.findDuplicateGroups().length}
+              aiEnabled={aiSync.aiEnabled}
+              aiSettingsReady={aiSync.aiSettingsReady}
+              aiAnalyzedCount={aiSync.aiAnalyzedCount}
+              aiFailedCount={aiSync.aiFailedCount}
+              isAiAnalyzing={aiSync.isAiAnalyzing}
+              isAiReanalyzingAll={aiSync.isAiReanalyzingAll}
+              isImporting={musicImport.isImporting}
+              isLoading={persistence.isLoading}
+              isScanningDropFolder={dropFolder.isScanningDropFolder}
+              importProgress={musicImport.importProgress}
+              dropFolderUri={dropFolder.dropFolderUri}
+              dropFolderScanProgress={dropFolder.dropFolderScanProgress}
+              ignoredDropSourcesCount={dropFolder.ignoredDropSources.length}
+              onBackFromSettings={() => {
+                setIsSettingsOpen(false);
+                if (isTvDevice) setIsIptvTab(true);
+              }}
+              onReturnToIptvFromTv={() => {
+                setIsSettingsOpen(false);
+                setIsIptvTab(true);
+              }}
+              onIptvTogglePlayPause={toggleIptvPlayPause}
+              onIptvToggleKeepAcrossTabs={toggleIptvKeepAcrossTabs}
+              onIptvStopPlayback={stopIptvPlayback}
+              onClearNotice={() => setNotice('')}
+              onToggleTheme={() => persistence.setTheme(isLightTheme ? 'dark' : 'light')}
+              onToggleGaplessPlayback={() => prefs.setGaplessPlayback((value) => !value)}
+              onToggleReplayGain={() => prefs.setReplayGainEnabled((value) => !value)}
+              onToggleVisualizer={() => prefs.setVisualizerEnabled((value) => !value)}
+              onSkipIntervalChange={prefs.setSkipIntervalSeconds}
+              onCrossfadeSecondsChange={prefs.setCrossfadeSeconds}
+              onPlayerThemeChange={prefs.setPlayerTheme}
+              onAudioRoutePreferenceChange={prefs.setAudioRoutePreference}
+              onAnalyticsRangeChange={backupAndAnalytics.setAnalyticsRange}
+              onExportAnalytics={() => void backupAndAnalytics.exportAnalytics()}
+              onResetAnalytics={backupAndAnalytics.resetAnalytics}
+              onExportM3u8={() => void backupAndAnalytics.exportM3u8()}
+              onImportM3u8={() => void backupAndAnalytics.importM3u8()}
+              onExportLibraryBackup={() => void backupAndAnalytics.exportLibraryBackup()}
+              onImportLibraryBackup={() => void backupAndAnalytics.importLibraryBackup()}
+              onOpenDuplicateReview={trackCrud.openDuplicateReview}
+              onToggleAiFeatures={() => void aiSync.toggleAiFeatures()}
+              onRetryFailedAiAnalysis={() => void aiSync.retryFailedAiAnalysis()}
+              onReanalyzeAllTracks={() => void aiSync.reanalyzeAllTracks()}
+              onImportSongs={() => void musicImport.importSongs()}
+              onImportMusicFolder={() => void musicImport.importMusicFolder()}
+              onCancelMusicImport={musicImport.cancelMusicImport}
+              onScanExistingMusicFolder={() => void dropFolder.scanExistingMusicFolder()}
+              onCancelMusicFolderScan={dropFolder.cancelMusicFolderScan}
+              onChooseDropFolder={() => void dropFolder.chooseDropFolder()}
+              onTriggerManualDropFolderScan={dropFolder.triggerManualDropFolderScan}
+              onResetIgnoredDropSources={dropFolder.resetIgnoredDropSources}
+            />
+          ) : (
+            <LibraryView
+              libraryItems={libraryView.libraryItems}
+              tracks={persistence.tracks}
+              visibleTracks={libraryView.visibleTracks}
+              tracksById={libraryView.tracksById}
+              playlists={persistence.playlists}
+              allSmartPlaylists={libraryView.allSmartPlaylists}
+              sortedTracks={libraryView.sortedTracks}
+              currentTrack={engine.currentTrack}
+              isPlaying={engine.playback.playing}
+              browseMode={libraryView.browseMode}
+              selectedGroup={libraryView.selectedGroup}
+              selectedPlaylist={libraryView.selectedPlaylist}
+              selectedSmartPlaylist={libraryView.selectedSmartPlaylist}
+              activeModeLabel={libraryView.activeModeLabel}
+              listingPlaylists={libraryView.listingPlaylists}
+              listingGroups={libraryView.listingGroups}
+              currentCount={libraryView.currentCount}
+              fixedHistoryView={libraryView.fixedHistoryView}
+              sortOptionsForView={libraryView.sortOptionsForView}
+              sortMode={libraryView.sortMode}
+              sortDirection={libraryView.sortDirection}
+              search={libraryView.search}
+              advancedFilter={libraryView.advancedFilter}
+              playlistsReady={persistence.playlistsReady}
+              isLoading={persistence.isLoading}
+              isBrowseMenuOpen={isBrowseMenuOpen}
+              bottomPadding={
+                (engine.currentTrack ? 196 : 128) +
+                (isBrowseMenuOpen ? 260 : 0) +
+                insets.bottom
+              }
+              notice={notice}
+              colors={{ muted: colors.muted, accent: colors.accent }}
+              isLightTheme={isLightTheme}
+              styles={styles}
+              selectionMode={playlistsAndBatch.selectionMode}
+              selectedTrackIds={playlistsAndBatch.selectedTrackIds}
+              onSelectAllVisible={() =>
+                playlistsAndBatch.setSelectedTrackIds(
+                  new Set(libraryView.sortedTracks.map((t) => t.id)),
+                )
+              }
+              onBatchEnqueue={playlistsAndBatch.batchEnqueueSelected}
+              onBatchFavorite={() => playlistsAndBatch.batchFavoriteSelected(true)}
+              onOpenBatchPlaylistModal={() => playlistsAndBatch.setBatchPlaylistModalOpen(true)}
+              onOpenBatchMetadataModal={() => playlistsAndBatch.setBatchMetadataModalOpen(true)}
+              onBatchRemove={playlistsAndBatch.batchRemoveSelected}
+              onToggleSelectionMode={playlistsAndBatch.toggleSelectionMode}
+              onOpenSmartPlaylistBuilder={() => playlistsAndBatch.setIsSmartBuilderOpen(true)}
+              onSelectSmartPlaylist={(id) => {
+                libraryView.setSelectedSmartPlaylistId(id);
+                libraryView.setSelectedPlaylistId(null);
+                libraryView.setSelectedGroup(null);
+              }}
+              onDeleteSmartPlaylist={(id) =>
+                persistence.setSmartPlaylists((prev) => prev.filter((item) => item.id !== id))
+              }
+              onBackFromSelection={() => {
+                libraryView.setSelectedGroup(null);
+                libraryView.setSelectedPlaylistId(null);
+                libraryView.setSelectedSmartPlaylistId(null);
+                playlistsAndBatch.clearSelection();
+              }}
+              onOpenPlaylistEditor={(playlist) => playlistsAndBatch.openPlaylistEditor(playlist)}
+              onShuffle={() => queueActions.startShuffle(libraryView.sortedTracks)}
+              onSortModeChange={libraryView.setSortMode}
+              onSortDirectionChange={() =>
+                libraryView.setSortDirection((direction) =>
+                  direction === 'ascending' ? 'descending' : 'ascending',
+                )
+              }
+              onSearchChange={libraryView.setSearch}
+              onAdvancedFilterChange={libraryView.setAdvancedFilter}
+              onClearNotice={() => setNotice('')}
+              onStartSelection={playlistsAndBatch.startSelectionForTrack}
+              onToggleTrackSelected={playlistsAndBatch.toggleTrackSelected}
+              onPlayTrack={(track) => engine.playTrack(track, libraryView.sortedTracks)}
+              onToggleFavorite={trackCrud.toggleTrackFavorite}
+              onOpenTrackOptions={setTrackOptionsTrack}
+              onSelectGroup={libraryView.setSelectedGroup}
+              onAddGroupToQueue={(group) => queueActions.addTracksToQueue(group.tracks, group.title)}
+              onSelectPlaylist={(playlist) => {
+                libraryView.setSelectedPlaylistId(playlist.id);
+                libraryView.setSelectedGroup(null);
+              }}
+              onExportM3u8={(playlist) => void backupAndAnalytics.exportM3u8(playlist)}
+              onDeletePlaylist={playlistsAndBatch.deletePlaylist}
+            />
+          )}
+        </BlurTargetView>
+      )}
+
+      {!isTvDevice && iptvMiniState && !isIptvTab && (
+        <IptvMiniPlayerBar
+          miniState={iptvMiniState}
+          isLightTheme={isLightTheme}
+          accentColor={colors.accent}
+          styles={styles}
+          blurTarget={libraryBlurTarget}
+          variant="dock"
+          bottomOffset={(engine.currentTrack ? 148 : 84) + Math.max(insets.bottom, 14)}
+          onReturnToIptv={() => {
+            setIsIptvTab(true);
+            setHasVisitedIptvTab(true);
+            setIsSettingsOpen(false);
+          }}
+          onTogglePlayPause={toggleIptvPlayPause}
+          onToggleKeepAcrossTabs={toggleIptvKeepAcrossTabs}
+          onStopPlayback={stopIptvPlayback}
+        />
+      )}
+
+      {!isTvDevice && (
+        <BottomDock
+          bottomInset={insets.bottom}
+          currentTrack={engine.currentTrack}
+          playback={engine.playback}
+          isLight={isLightTheme}
+          colors={{
+            ink: colors.ink,
+            accent: colors.accent,
+            secondaryText: colors.secondaryText,
+            dockText: colors.dockText,
+            dockSelectedText: colors.dockSelectedText,
+          }}
+          styles={styles}
+          blurTarget={libraryBlurTarget}
+          browseMenuOpen={isBrowseMenuOpen}
+          browseModes={BROWSE_MENU_MODES}
+          browseMode={libraryView.browseMode}
+          activeBrowseMode={libraryView.activeBrowseMode}
+          isIptvTab={isIptvTab}
+          isSettingsOpen={isSettingsOpen}
+          onOpenPlayer={openPlayer}
+          onSeek={engine.seekTo}
+          onPrevious={(event) => {
+            event.stopPropagation();
+            engine.handleSkipPress(-1);
+          }}
+          onPreviousPressIn={(event) => {
+            event.stopPropagation();
+            engine.handleSkipPressIn();
+          }}
+          onPreviousLongPress={(event) => {
+            event.stopPropagation();
+            engine.startSeeking(-1);
+          }}
+          onPreviousPressOut={engine.stopSeeking}
+          onTogglePlayback={(event) => {
+            event.stopPropagation();
+            engine.togglePlayback();
+          }}
+          onStopPlayback={(event) => {
+            event.stopPropagation();
+            engine.stopPlayback();
+          }}
+          onNext={(event) => {
+            event.stopPropagation();
+            engine.handleSkipPress(1);
+          }}
+          onNextPressIn={(event) => {
+            event.stopPropagation();
+            engine.handleSkipPressIn();
+          }}
+          onNextLongPress={(event) => {
+            event.stopPropagation();
+            engine.startSeeking(1);
+          }}
+          onNextPressOut={engine.stopSeeking}
+          onSelectBrowseMode={(mode) => {
+            libraryView.setBrowseMode(mode);
+            libraryView.setSelectedGroup(null);
+            libraryView.setSelectedPlaylistId(null);
+            setIsBrowseMenuOpen(false);
+            setIsSettingsOpen(false);
+          }}
+          onOpenPlaylists={() => {
+            setIsIptvTab(false);
+            setIsBrowseMenuOpen(false);
+            setIsSettingsOpen(false);
+            libraryView.setBrowseMode('playlists');
+            libraryView.setSelectedGroup(null);
+            libraryView.setSelectedPlaylistId(null);
+            libraryView.setSelectedSmartPlaylistId(null);
+          }}
+          onOpenSettings={() => {
+            setIsIptvTab(false);
+            setIsBrowseMenuOpen(false);
+            setIsSettingsOpen(true);
+          }}
+          onOpenIptv={() => {
+            setIsIptvTab(true);
+            setHasVisitedIptvTab(true);
+            setIsBrowseMenuOpen(false);
+            setIsSettingsOpen(false);
+          }}
+          onToggleBrowseMenu={() => {
+            setIsIptvTab(false);
+            setIsBrowseMenuOpen((isOpen) => (isIptvTab ? false : !isOpen));
+          }}
+        />
+      )}
+    </>
+  );
+}

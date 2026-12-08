@@ -10,7 +10,7 @@ import {
   saveWebArtwork,
   saveWebAudio,
   saveWebCustomArtwork,
-} from '../webAudioLibrary';
+} from '../src/services/storage/webAudioLibrary';
 
 function installFakeIndexedDb(initialEntries: Record<string, unknown> = {}) {
   const entries = new Map<string, unknown>(Object.entries(initialEntries));

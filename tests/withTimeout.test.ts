@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { withTimeout } from '../src/withTimeout';
+import { withTimeout } from '../src/utils/withTimeout';
 
 test('withTimeout rejects stuck operations and runs timeout cleanup', async () => {
   let cleanedUp = false;

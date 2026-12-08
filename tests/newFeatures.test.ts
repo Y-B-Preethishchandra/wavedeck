@@ -6,24 +6,24 @@ import {
   evaluateSmartPlaylist,
   isSmartPlaylist,
   pickBestDuplicateKeeper,
-} from '../src/smartPlaylists';
-import { isTrack } from '../src/musicUtils';
-import { parseM3u } from '../src/playlist';
+} from '../src/utils/music/smartPlaylists';
+import { isTrack } from '../src/utils/music/musicUtils';
+import { parseM3u } from '../src/utils/iptv/playlist';
 import {
   buildCatchupUrl,
   buildXtreamChannels,
   buildXtreamXmltvUrl,
   fetchXtreamPlaylistSource,
   fetchXtreamSeriesEpisodes,
-} from '../src/xtream';
-import { parseM3uParallel } from '../src/playlistProcessing';
+} from '../src/utils/iptv/xtream';
+import { parseM3uParallel } from '../src/utils/iptv/playlistProcessing';
 import {
   BACKUP_SCHEMA_VERSION,
   buildUnifiedBackupPayload,
   parseUnifiedBackupPayload,
-} from '../src/backup';
-import { migrateStoredData, SETTINGS_KEY } from '../src/storage';
-import type { Track } from '../src/musicTypes';
+} from '../src/utils/backup';
+import { migrateStoredData, SETTINGS_KEY } from '../src/services/storage/iptvStorage';
+import type { Track } from '../src/types/music';
 
 const makeTrack = (overrides: Partial<Track> = {}): Track => ({
   id: 't1',

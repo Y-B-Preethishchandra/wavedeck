@@ -100,6 +100,10 @@ export function LibraryHeader({
   onSearchChange,
   onAdvancedFilterChange,
   onClearNotice,
+  selectionMode = false,
+  selectedCount = 0,
+  onToggleSelectionMode,
+  onOpenSmartPlaylistBuilder,
 }: {
   browseMode: string;
   selectedGroupTitle?: string;
@@ -130,6 +134,10 @@ export function LibraryHeader({
   onSearchChange: (value: string) => void;
   onAdvancedFilterChange: (filter: AdvancedFilter) => void;
   onClearNotice: () => void;
+  selectionMode?: boolean;
+  selectedCount?: number;
+  onToggleSelectionMode?: () => void;
+  onOpenSmartPlaylistBuilder?: () => void;
 }) {
   const hasSelection = Boolean(selectedGroupTitle || selectedPlaylistName);
   const title =
@@ -169,14 +177,48 @@ export function LibraryHeader({
         </View>
         <View style={styles.libraryHeadingActions}>
           {browseMode === 'playlists' && !selectedPlaylistName && (
+            <>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityState={{ disabled: !playlistsReady }}
+                disabled={!playlistsReady}
+                onPress={onOpenPlaylistEditor}
+                style={styles.newPlaylistButton}
+              >
+                <Text style={styles.newPlaylistButtonText}>＋ NEW</Text>
+              </Pressable>
+              {onOpenSmartPlaylistBuilder && (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Create rule-based smart playlist"
+                  onPress={onOpenSmartPlaylistBuilder}
+                  style={styles.newPlaylistButton}
+                >
+                  <Text style={styles.newPlaylistButtonText}>⚡ SMART</Text>
+                </Pressable>
+              )}
+            </>
+          )}
+          {!listingPlaylists && !listingGroups && tracksExist && onToggleSelectionMode && (
             <Pressable
               accessibilityRole="button"
-              accessibilityState={{ disabled: !playlistsReady }}
-              disabled={!playlistsReady}
-              onPress={onOpenPlaylistEditor}
-              style={styles.newPlaylistButton}
+              accessibilityLabel={
+                selectionMode
+                  ? `Done selecting (${selectedCount} selected)`
+                  : 'Select multiple songs'
+              }
+              accessibilityState={{ selected: selectionMode }}
+              onPress={onToggleSelectionMode}
+              style={[styles.shuffleButton, selectionMode && styles.sortChipSelected]}
             >
-              <Text style={styles.newPlaylistButtonText}>＋ NEW</Text>
+              <Text
+                style={[
+                  styles.shuffleButtonText,
+                  selectionMode && styles.sortChipTextSelected,
+                ]}
+              >
+                {selectionMode ? `✓ ${selectedCount}` : '☑ SELECT'}
+              </Text>
             </Pressable>
           )}
           {(browseMode === 'songs' || selectedPlaylistName !== undefined) && (

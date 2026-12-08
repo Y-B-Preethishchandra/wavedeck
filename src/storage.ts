@@ -76,6 +76,8 @@ export type PlayerSettings = {
   parentalPinHash?: string;
   lockedGroupKeys?: string[];
   lockedSourceIds?: string[];
+  vodResumePositions?: Record<string, number>;
+  showStreamDiagnostics?: boolean;
 };
 
 export const DEFAULT_SETTINGS: PlayerSettings = {
@@ -90,6 +92,8 @@ export const DEFAULT_SETTINGS: PlayerSettings = {
   reminderLeadMinutes: 0,
   lockedGroupKeys: [],
   lockedSourceIds: [],
+  vodResumePositions: {},
+  showStreamDiagnostics: false,
 };
 
 export type MigratedStorage = {
@@ -128,6 +132,17 @@ function isOptionalTimestamp(value: unknown): value is number | undefined {
     (typeof value === "number" && Number.isFinite(value) && value >= 0);
 }
 
+function validXtream(value: unknown): boolean {
+  if (value === undefined) return true;
+  if (!isRecord(value)) return false;
+  return (
+    isNonEmptyString(value.serverUrl) &&
+    isOptionalHttpUrl(value.serverUrl) &&
+    isNonEmptyString(value.username) &&
+    typeof value.password === "string"
+  );
+}
+
 function validSource(value: unknown): value is PlaylistSource {
   if (!isRecord(value) ||
     !isNonEmptyString(value.id) ||
@@ -135,7 +150,8 @@ function validSource(value: unknown): value is PlaylistSource {
     !isOptionalHttpUrl(value.url) ||
     !isOptionalString(value.contents) ||
     !isOptionalString(value.cachedContents) ||
-    !isOptionalTimestamp(value.cachedAt)) return false;
+    !isOptionalTimestamp(value.cachedAt) ||
+    !validXtream(value.xtream)) return false;
   // Legacy URL sources may contain both fields; URL/cache precedence is
   // normalized at load time instead of discarding the whole source.
   return true;
@@ -246,6 +262,17 @@ function readSettings(raw: string | null): {
       : {}),
     lockedGroupKeys: optionalStringList(saved.lockedGroupKeys),
     lockedSourceIds: optionalStringList(saved.lockedSourceIds),
+    vodResumePositions: (() => {
+      if (!isRecord(saved.vodResumePositions)) return {};
+      const cleaned: Record<string, number> = {};
+      for (const [key, pos] of Object.entries(saved.vodResumePositions).slice(-300)) {
+        if (isNonEmptyString(key) && typeof pos === "number" && Number.isFinite(pos) && pos >= 0) {
+          cleaned[key] = pos;
+        }
+      }
+      return cleaned;
+    })(),
+    showStreamDiagnostics: saved.showStreamDiagnostics === true,
   };
   const canonical = JSON.stringify(value);
   return { value, canonical, changed: raw !== canonical };

@@ -9,6 +9,7 @@ import { THEME_COLORS } from './theme';
 export type EqualizerSettings = {
   enabled: boolean;
   bands: number[];
+  preampDb?: number;
 };
 
 export const EQUALIZER_BANDS = [
@@ -39,7 +40,12 @@ export function isEqualizerSettings(value: unknown): value is EqualizerSettings 
     settings.bands.length === EQUALIZER_BANDS.length &&
     settings.bands.every(
       (band) => typeof band === 'number' && Number.isFinite(band) && band >= -12 && band <= 12,
-    )
+    ) &&
+    (settings.preampDb === undefined ||
+      (typeof settings.preampDb === 'number' &&
+        Number.isFinite(settings.preampDb) &&
+        settings.preampDb >= -12 &&
+        settings.preampDb <= 12))
   );
 }
 
@@ -315,6 +321,31 @@ export default function EqualizerSheet({
           )}
 
           <View style={[styles.bandList, !settings.enabled && styles.disabled]}>
+            <View style={styles.bandRow}>
+              <View style={styles.bandLabel}>
+                <Text style={styles.bandName}>PREAMP</Text>
+                <Text style={styles.bandFrequency}>GAIN DB</Text>
+              </View>
+              <Slider
+                accessibilityLabel="Preamp gain decibels"
+                disabled={!settings.enabled}
+                maximumTrackTintColor={COLORS.border}
+                maximumValue={12}
+                minimumTrackTintColor={COLORS.accent}
+                minimumValue={-12}
+                onValueChange={(value) => {
+                  onChange({ ...settings, preampDb: Math.round(value) });
+                }}
+                step={1}
+                style={styles.slider}
+                thumbTintColor={COLORS.accent}
+                value={settings.preampDb ?? 0}
+              />
+              <Text style={styles.bandValue}>
+                {(settings.preampDb ?? 0) > 0 ? '+' : ''}
+                {settings.preampDb ?? 0}
+              </Text>
+            </View>
             {EQUALIZER_BANDS.map((band, index) => (
               <View key={band.name} style={styles.bandRow}>
                 <View style={styles.bandLabel}>

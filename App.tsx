@@ -10,6 +10,7 @@ import {
   AudioManager,
   AudioContext,
   PlaybackNotificationManager,
+  type AnalyserNode,
   type AudioTagHandle,
   type BiquadFilterNode,
   type GainNode,
@@ -59,10 +60,25 @@ import IPTVScreen from './IPTVScreen';
 import Pressable from './src/TVFocusablePressable';
 import {
   DEFAULT_SETTINGS as DEFAULT_IPTV_SETTINGS,
+  FAVORITES_KEY as IPTV_FAVORITES_KEY,
+  GUIDES_KEY as IPTV_GUIDES_KEY,
+  PLAYLISTS_KEY as IPTV_PLAYLISTS_KEY,
+  REMINDERS_KEY as IPTV_REMINDERS_KEY,
   parsePlayerSettings,
   SETTINGS_KEY as IPTV_SETTINGS_KEY,
+  isProgrammeReminder,
   type PlayerSettings,
+  type ProgrammeReminder,
 } from './src/storage';
+import { readPersistentValue, writePersistentValue } from './src/persistentStorage';
+import {
+  DEFAULT_SMART_PLAYLISTS,
+  SMART_PLAYLIST_FIELDS,
+  evaluateSmartPlaylist,
+  isSmartPlaylist,
+  pickBestDuplicateKeeper,
+} from './src/smartPlaylists';
+import { buildUnifiedBackupPayload, parseUnifiedBackupPayload } from './src/backup';
 import {
   MUSIC_AI_ENABLED_KEY,
   MUSIC_LIBRARY_KEY,
@@ -86,6 +102,9 @@ import {
   type LibraryGroup,
   type LibraryListItem,
   type Playlist,
+  type SmartPlaylist,
+  type SmartPlaylistRule,
+  type SmartPlaylistRuleField,
   type SortMode,
   type Track,
   type TrackBookmark,
@@ -363,7 +382,21 @@ const PLAYER_THEMES = {
 const DEFAULT_EQUALIZER: EqualizerSettings = {
   enabled: true,
   bands: [0, 0, 0, 0, 0],
+  preampDb: 0,
 };
+
+const SMART_PLAYLISTS_KEY = 'soundroom.smart-playlists.v1';
+
+function computeCombinedPreampGain(
+  track: Track | null | undefined,
+  replayGainEnabled: boolean,
+  eqSettings: EqualizerSettings,
+): number {
+  const replayFactor = replayGainEnabled ? replayGainToLinear(track?.replayGainDb) : 1;
+  const manualPreampDb = eqSettings.enabled ? (eqSettings.preampDb ?? 0) : 0;
+  const manualFactor = manualPreampDb !== 0 ? replayGainToLinear(manualPreampDb) : 1;
+  return Math.max(0.05, Math.min(4, replayFactor * manualFactor));
+}
 
 function pickWebAudioFolder(): Promise<ImportAudioAsset[] | null> {
   return new Promise((resolve, reject) => {
@@ -482,10 +515,45 @@ function MusicPlayer() {
   const equalizerElementB = useRef<AudioTagHandle | null>(null);
   const equalizerPreampGainRef = useRef<GainNode | null>(null);
   const equalizerFilters = useRef<BiquadFilterNode[]>([]);
+  const analyserNodeRef = useRef<AnalyserNode | null>(null);
+  const analyserDataRef = useRef<Uint8Array<ArrayBuffer> | null>(null);
   const [tracks, setTracks] = useState<Track[]>([]);
   const [playlists, setPlaylists] = useState<Playlist[]>([]);
   const playlistsRef = useRef<Playlist[]>([]);
   const [playlistsReady, setPlaylistsReady] = useState(false);
+  const [smartPlaylists, setSmartPlaylists] = useState<SmartPlaylist[]>([]);
+  const [smartPlaylistsLoaded, setSmartPlaylistsLoaded] = useState(false);
+  const [selectedSmartPlaylistId, setSelectedSmartPlaylistId] = useState<string | null>(null);
+  const [isSmartBuilderOpen, setIsSmartBuilderOpen] = useState(false);
+  const [smartBuilderName, setSmartBuilderName] = useState('');
+  const [smartBuilderMatchAll, setSmartBuilderMatchAll] = useState(true);
+  const [smartBuilderRules, setSmartBuilderRules] = useState<SmartPlaylistRule[]>([
+    { field: 'genre', value: '' },
+  ]);
+  const [selectionMode, setSelectionMode] = useState(false);
+  const [selectedTrackIds, setSelectedTrackIds] = useState<Set<string>>(() => new Set());
+  const [batchPlaylistModalOpen, setBatchPlaylistModalOpen] = useState(false);
+  const [batchMetadataModalOpen, setBatchMetadataModalOpen] = useState(false);
+  const [batchTagDraft, setBatchTagDraft] = useState({
+    artist: '',
+    album: '',
+    genre: '',
+    year: '',
+  });
+  const [iptvRestoreVersion, setIptvRestoreVersion] = useState(0);
+  const [iptvMiniState, setIptvMiniState] = useState<{
+    channelName: string;
+    group?: string;
+    programmeTitle?: string;
+    isPlaying: boolean;
+    mediaType?: string;
+    keepPlayingAcrossTabs: boolean;
+  } | null>(null);
+  const iptvMiniControlRef = useRef<{
+    togglePlayPause: () => void;
+    stopPlayback: () => void;
+    toggleKeepAcrossTabs: () => void;
+  } | null>(null);
   const [currentTrack, setCurrentTrack] = useState<Track | null>(null);
   const [playbackQueue, setPlaybackQueue] = useState<Track[]>([]);
   const playbackQueueRef = useRef<Track[]>([]);
@@ -584,6 +652,9 @@ function MusicPlayer() {
   const [gaplessPlayback, setGaplessPlayback] = useState(true);
   const [replayGainEnabled, setReplayGainEnabled] = useState(true);
   const replayGainEnabledRef = useRef(true);
+  const [skipIntervalSeconds, setSkipIntervalSeconds] = useState<15 | 30>(15);
+  const skipIntervalRef = useRef<15 | 30>(15);
+  const [visualizerEnabled, setVisualizerEnabled] = useState(false);
   const [crossfadeSeconds, setCrossfadeSeconds] = useState(0);
   const [abLoop, setAbLoop] = useState<{ a: number | null; b: number | null }>({
     a: null,
@@ -1259,8 +1330,8 @@ function MusicPlayer() {
             await PlaybackNotificationManager.enableControl('pause', true);
             await PlaybackNotificationManager.enableControl('stop', true);
             await PlaybackNotificationManager.enableControl('seekTo', true);
-            await PlaybackNotificationManager.enableControl('skipForward', false);
-            await PlaybackNotificationManager.enableControl('skipBackward', false);
+            await PlaybackNotificationManager.enableControl('skipForward', true);
+            await PlaybackNotificationManager.enableControl('skipBackward', true);
             await PlaybackNotificationManager.enableControl('nextTrack', hasNext);
             await PlaybackNotificationManager.enableControl('previousTrack', hasPrevious);
             if (showGeneration === notificationGenerationRef.current) {
@@ -1532,6 +1603,13 @@ function MusicPlayer() {
                 ? settings.crossfadeSeconds
                 : 0);
             }
+            if (settings.skipIntervalSeconds === 15 || settings.skipIntervalSeconds === 30) {
+              skipIntervalRef.current = settings.skipIntervalSeconds;
+              setSkipIntervalSeconds(settings.skipIntervalSeconds);
+            }
+            if (typeof settings.visualizerEnabled === 'boolean') {
+              setVisualizerEnabled(settings.visualizerEnabled);
+            }
           }
         }
         if (savedTheme === 'lime' || savedTheme === 'violet' || savedTheme === 'sunset' || savedTheme === 'ocean') {
@@ -1613,13 +1691,46 @@ function MusicPlayer() {
   }, []);
 
   useEffect(() => {
+    skipIntervalRef.current = skipIntervalSeconds;
     void AsyncStorage.setItem(
       PLAYBACK_SETTINGS_KEY,
-      JSON.stringify({ gaplessPlayback, crossfadeSeconds, replayGainEnabled }),
+      JSON.stringify({
+        gaplessPlayback,
+        crossfadeSeconds,
+        replayGainEnabled,
+        skipIntervalSeconds,
+        visualizerEnabled,
+      }),
     ).catch((error: unknown) => {
       setNotice(`Could not save playback preferences: ${errorMessage(error)}`);
     });
-  }, [crossfadeSeconds, gaplessPlayback, replayGainEnabled]);
+  }, [crossfadeSeconds, gaplessPlayback, replayGainEnabled, skipIntervalSeconds, visualizerEnabled]);
+
+  useEffect(() => {
+    let active = true;
+    void AsyncStorage.getItem(SMART_PLAYLISTS_KEY)
+      .then((saved) => {
+        if (!active || !saved) return;
+        const parsed: unknown = JSON.parse(saved);
+        if (Array.isArray(parsed)) {
+          setSmartPlaylists(parsed.filter(isSmartPlaylist));
+        }
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        if (active) setSmartPlaylistsLoaded(true);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!smartPlaylistsLoaded) return;
+    void AsyncStorage.setItem(SMART_PLAYLISTS_KEY, JSON.stringify(smartPlaylists)).catch(
+      () => undefined,
+    );
+  }, [smartPlaylists, smartPlaylistsLoaded]);
 
   useEffect(() => {
     replayGainEnabledRef.current = replayGainEnabled;
@@ -1634,11 +1745,13 @@ function MusicPlayer() {
       return;
     }
     if (equalizerPreampGainRef.current) {
-      equalizerPreampGainRef.current.gain.value = replayGainEnabled
-        ? replayGainToLinear(currentTrack?.replayGainDb)
-        : 1;
+      equalizerPreampGainRef.current.gain.value = computeCombinedPreampGain(
+        currentTrack,
+        replayGainEnabled,
+        equalizerSettings,
+      );
     }
-  }, [currentTrack, playerVolume, replayGainEnabled]);
+  }, [currentTrack, equalizerSettings, playerVolume, replayGainEnabled]);
 
   useEffect(() => {
     stopAfterCurrentTrackRef.current = stopAfterCurrentTrack;
@@ -1876,6 +1989,14 @@ function MusicPlayer() {
     browseMode !== 'mostPlayed' &&
     browseMode !== 'playlists' &&
     selectedGroup === null;
+  const allSmartPlaylists = useMemo(
+    () => [...DEFAULT_SMART_PLAYLISTS, ...smartPlaylists],
+    [smartPlaylists],
+  );
+  const selectedSmartPlaylist = useMemo(
+    () => allSmartPlaylists.find((item) => item.id === selectedSmartPlaylistId) ?? null,
+    [allSmartPlaylists, selectedSmartPlaylistId],
+  );
   const tracksForList = useMemo(
     () => {
       if (browseMode === 'recent') {
@@ -1889,6 +2010,9 @@ function MusicPlayer() {
             (second.playCount ?? 0) - (first.playCount ?? 0) ||
             (second.lastPlayedAt ?? 0) - (first.lastPlayedAt ?? 0),
         ).filter((track) => (track.playCount ?? 0) > 0);
+      }
+      if (selectedSmartPlaylist !== null) {
+        return evaluateSmartPlaylist(selectedSmartPlaylist, visibleTracks);
       }
       if (selectedPlaylistId !== null) {
         const playlist = playlists.find((item) => item.id === selectedPlaylistId);
@@ -1904,7 +2028,7 @@ function MusicPlayer() {
       }
       return visibleTracks;
     },
-    [browseMode, playlists, selectedGroup, selectedPlaylistId, visibleTracks],
+    [browseMode, playlists, selectedGroup, selectedPlaylistId, selectedSmartPlaylist, visibleTracks],
   );
   const sortedTracks = useMemo(() => {
     if (browseMode === 'recent') {
@@ -1941,7 +2065,8 @@ function MusicPlayer() {
       .map(({ track }) => track);
   }, [browseMode, sortDirection, sortMode, tracksForList]);
   const selectedPlaylist = playlists.find((playlist) => playlist.id === selectedPlaylistId) ?? null;
-  const listingPlaylists = browseMode === 'playlists' && selectedPlaylist === null;
+  const listingPlaylists =
+    browseMode === 'playlists' && selectedPlaylist === null && selectedSmartPlaylist === null;
   const aiAnalyzedCount = tracks.filter(
     (track) =>
       track.unavailable !== true &&
@@ -2342,6 +2467,13 @@ function MusicPlayer() {
       equalizerFilters.current.forEach((filter, index) => {
         filter.gain.value = settings.enabled ? settings.bands[index] : 0;
       });
+      if (equalizerPreampGainRef.current) {
+        equalizerPreampGainRef.current.gain.value = computeCombinedPreampGain(
+          currentTrackRef.current,
+          replayGainEnabledRef.current,
+          settings,
+        );
+      }
       setEqualizerSettings(settings);
     } catch (error) {
       setNotice(`Could not update equalizer output: ${errorMessage(error)}`);
@@ -2445,6 +2577,8 @@ function MusicPlayer() {
       equalizerSourceB.current?.disconnect();
       equalizerPreampGainRef.current?.disconnect();
       equalizerFilters.current.forEach((filter) => filter.disconnect());
+      analyserNodeRef.current?.disconnect();
+      analyserNodeRef.current = null;
       if (audioContext) {
         void audioContext.close().catch((error: unknown) => {
           console.warn(`Could not close the audio context: ${errorMessage(error)}`);
@@ -2662,6 +2796,22 @@ function MusicPlayer() {
       return;
     }
     flushPendingListeningSeconds();
+    if (
+      currentTrackRef.current?.rememberPosition &&
+      playbackCurrentTimeRef.current > 0 &&
+      currentTrackRef.current.id !== track.id
+    ) {
+      const prevTrackId = currentTrackRef.current.id;
+      const savedPos = Math.round(playbackCurrentTimeRef.current * 10) / 10;
+      void updateLibrary((currentTracks) =>
+        currentTracks.map((item) =>
+          item.id === prevTrackId ? { ...item, resumePosition: savedPos } : item,
+        ),
+      ).catch(() => undefined);
+    }
+    if (iptvMiniState?.isPlaying) {
+      iptvMiniControlRef.current?.stopPlayback();
+    }
     cancelPendingCrossfade();
     if (queue) {
       const availableTracks = queue.filter((item) => item.id !== track.id);
@@ -2701,8 +2851,18 @@ function MusicPlayer() {
       return;
     }
     if (!preserveRestore) {
-      restoredPositionRef.current = null;
-      restorePlayOnLoadRef.current = false;
+      if (
+        track.rememberPosition &&
+        typeof track.resumePosition === 'number' &&
+        track.resumePosition > 1 &&
+        (!track.duration || track.resumePosition < track.duration - 2)
+      ) {
+        restoredPositionRef.current = track.resumePosition;
+        restorePlayOnLoadRef.current = true;
+      } else {
+        restoredPositionRef.current = null;
+        restorePlayOnLoadRef.current = false;
+      }
     }
     activeAudioSlotRef.current = 'a';
     setActiveAudioSlot('a');
@@ -2820,6 +2980,36 @@ function MusicPlayer() {
       })
       .catch((error: unknown) => {
         setNotice(`Could not update favorite: ${errorMessage(error)}`);
+      });
+  };
+
+  const toggleTrackRememberPosition = (track: Track) => {
+    const nextRemember = track.rememberPosition !== true;
+    void updateLibrary((currentTracks) =>
+      currentTracks.map((item) =>
+        item.id === track.id
+          ? {
+              ...item,
+              rememberPosition: nextRemember,
+              ...(nextRemember && currentTrackRef.current?.id === item.id
+                ? { resumePosition: Math.round(playbackCurrentTimeRef.current * 10) / 10 }
+                : !nextRemember
+                  ? { resumePosition: undefined }
+                  : {}),
+            }
+          : item,
+      ),
+    )
+      .then((updatedTracks) => {
+        syncActiveTrackSnapshots(updatedTracks);
+        setNotice(
+          nextRemember
+            ? `Enabled long-form position resume for “${track.title}”.`
+            : `Disabled long-form position resume for “${track.title}”.`,
+        );
+      })
+      .catch((error: unknown) => {
+        setNotice(`Could not update track setting: ${errorMessage(error)}`);
       });
   };
 
@@ -3143,11 +3333,20 @@ function MusicPlayer() {
 
   const stopPlayback = useCallback(() => {
     flushPendingListeningSeconds();
+    if (currentTrackRef.current?.rememberPosition && playbackCurrentTimeRef.current > 0) {
+      const activeId = currentTrackRef.current.id;
+      const savedPos = Math.round(playbackCurrentTimeRef.current * 10) / 10;
+      void updateLibrary((currentTracks) =>
+        currentTracks.map((item) =>
+          item.id === activeId ? { ...item, resumePosition: savedPos } : item,
+        ),
+      ).catch(() => undefined);
+    }
     clearCurrentPlayback(true);
     setIsPlayerOpen(false);
     persistPlaybackSession();
     setNotice('Playback stopped.');
-  }, [clearCurrentPlayback, flushPendingListeningSeconds, persistPlaybackSession]);
+  }, [clearCurrentPlayback, flushPendingListeningSeconds, persistPlaybackSession, updateLibrary]);
 
   const togglePlayback = () => {
     const activeTrack = currentTrackRef.current;
@@ -3526,9 +3725,11 @@ function MusicPlayer() {
               abLoopRef.current = { a: null, b: null };
               setAbLoop({ a: null, b: null });
               if (equalizerPreampGainRef.current) {
-                equalizerPreampGainRef.current.gain.value = replayGainEnabledRef.current
-                  ? replayGainToLinear(nextTrack.replayGainDb)
-                  : 1;
+                equalizerPreampGainRef.current.gain.value = computeCombinedPreampGain(
+                  nextTrack,
+                  replayGainEnabledRef.current,
+                  equalizerSettings,
+                );
               }
               setCurrentTrack(nextTrack);
               setIncomingTrack(null);
@@ -3683,6 +3884,7 @@ function MusicPlayer() {
           ) {
             equalizerPreampGainRef.current?.disconnect();
             equalizerFilters.current.forEach((filter) => filter.disconnect());
+            analyserNodeRef.current?.disconnect();
             nextPreamp = audioContext.createGain();
             EQUALIZER_BANDS.forEach((band, index) => {
               const filter = audioContext.createBiquadFilter();
@@ -3692,11 +3894,16 @@ function MusicPlayer() {
               filter.gain.value = equalizerSettings.enabled ? equalizerSettings.bands[index] : 0;
               nextFilters.push(filter);
             });
+            const nextAnalyser = audioContext.createAnalyser();
+            nextAnalyser.fftSize = 64;
             nextPreamp.connect(nextFilters[0]);
             for (let index = 0; index < nextFilters.length - 1; index += 1) {
               nextFilters[index].connect(nextFilters[index + 1]);
             }
-            nextFilters[nextFilters.length - 1].connect(audioContext.destination);
+            nextFilters[nextFilters.length - 1].connect(nextAnalyser);
+            nextAnalyser.connect(audioContext.destination);
+            analyserNodeRef.current = nextAnalyser;
+            analyserDataRef.current = new Uint8Array(new ArrayBuffer(nextAnalyser.frequencyBinCount));
             equalizerPreampGainRef.current = nextPreamp;
             equalizerFilters.current = nextFilters;
           } else {
@@ -3705,9 +3912,11 @@ function MusicPlayer() {
             });
           }
 
-          equalizerPreampGainRef.current.gain.value = replayGainEnabledRef.current
-            ? replayGainToLinear(currentTrackRef.current?.replayGainDb)
-            : 1;
+          equalizerPreampGainRef.current.gain.value = computeCombinedPreampGain(
+            currentTrackRef.current,
+            replayGainEnabledRef.current,
+            equalizerSettings,
+          );
           activeSource.connect(equalizerPreampGainRef.current);
           if (otherSourceRef.current && incomingTrackRef.current) {
             otherSourceRef.current.disconnect();
@@ -3878,6 +4087,14 @@ function MusicPlayer() {
   const onAudioPause = (trackId: string) => {
     if (currentTrackIdRef.current !== trackId) return;
     flushPendingListeningSeconds();
+    if (currentTrackRef.current?.rememberPosition && playbackCurrentTimeRef.current > 0) {
+      const savedPos = Math.round(playbackCurrentTimeRef.current * 10) / 10;
+      void updateLibrary((currentTracks) =>
+        currentTracks.map((item) =>
+          item.id === trackId ? { ...item, resumePosition: savedPos } : item,
+        ),
+      ).catch(() => undefined);
+    }
     listeningTrackRef.current = null;
     lastListeningWallTimeRef.current = 0;
     playbackPlayingRef.current = false;
@@ -3897,6 +4114,7 @@ function MusicPlayer() {
           ? {
               ...track,
               completedCount: (track.completedCount ?? 0) + 1,
+              ...(track.rememberPosition ? { resumePosition: 0 } : {}),
               lastPlayedAt: Date.now(),
               firstPlayedAt: track.firstPlayedAt ?? Date.now(),
             }
@@ -4018,11 +4236,11 @@ function MusicPlayer() {
       previous: () => moveTrack(-1),
       seek: (seconds) => seekTo(seconds),
       skipForward: (seconds) => {
-        const step = Number.isFinite(seconds) && seconds > 0 ? seconds : 15;
+        const step = Number.isFinite(seconds) && seconds > 0 ? seconds : skipIntervalRef.current;
         seekTo(playbackCurrentTimeRef.current + step);
       },
       skipBackward: (seconds) => {
-        const step = Number.isFinite(seconds) && seconds > 0 ? seconds : 15;
+        const step = Number.isFinite(seconds) && seconds > 0 ? seconds : skipIntervalRef.current;
         seekTo(playbackCurrentTimeRef.current - step);
       },
       stop: () => stopPlayback(),
@@ -4100,10 +4318,10 @@ function MusicPlayer() {
           }
         });
         session.setActionHandler('seekforward', (details) =>
-          notificationActions.current.skipForward(details.seekOffset ?? 15),
+          notificationActions.current.skipForward(details.seekOffset ?? skipIntervalRef.current),
         );
         session.setActionHandler('seekbackward', (details) =>
-          notificationActions.current.skipBackward(details.seekOffset ?? 15),
+          notificationActions.current.skipBackward(details.seekOffset ?? skipIntervalRef.current),
         );
       } catch {
         // Ignore unsupported browser MediaSession action handlers.
@@ -5608,56 +5826,112 @@ function MusicPlayer() {
     }
   };
 
-  const exportLibraryBackup = async () => {
-    const backup = {
-      version: 1,
-      exportedAt: Date.now(),
-      tracks: tracksRef.current.map((track) => ({
-        id: track.id,
-        sourceUri: track.sourceUri,
-        fileName: track.fileName,
-        favorite: track.favorite === true,
-        bookmarks: track.bookmarks ?? [],
-        replayGainDb: track.replayGainDb,
-        metadataOverrides: track.metadataOverrides,
-        playCount: track.playCount ?? 0,
-        listeningSeconds: track.listeningSeconds ?? 0,
-        dailyListening: track.dailyListening ?? {},
-        completedCount: track.completedCount ?? 0,
-        skippedCount: track.skippedCount ?? 0,
-        firstPlayedAt: track.firstPlayedAt,
-        lastPlayedAt: track.lastPlayedAt,
-      })),
-      playlists: playlistsRef.current
-        .filter((playlist) => !playlist.generatedByAi)
-        .map((playlist) => ({
-          id: playlist.id,
-          name: playlist.name,
-          trackIds: playlist.trackIds,
-          createdAt: playlist.createdAt,
-          updatedAt: playlist.updatedAt,
-        })),
-      customEqPresets,
-    };
-    const content = JSON.stringify(backup, null, 2);
+  const getSpectrumBins = useCallback((): number[] => {
+    const analyser = analyserNodeRef.current;
+    const buffer = analyserDataRef.current;
+    if (!analyser || !buffer) return [];
     try {
+      analyser.getByteFrequencyData(buffer);
+      const bars = 16;
+      const step = Math.max(1, Math.floor(buffer.length / bars));
+      const result: number[] = [];
+      for (let i = 0; i < bars; i += 1) {
+        const idx = Math.min(buffer.length - 1, i * step);
+        result.push(Math.min(1, Math.max(0.06, buffer[idx] / 255)));
+      }
+      return result;
+    } catch {
+      return [];
+    }
+  }, []);
+
+  const exportLibraryBackup = async () => {
+    try {
+      const [rawSources, rawGuides, rawFavorites, rawIptvSettings, rawReminders] = await Promise.all([
+        readPersistentValue(AsyncStorage, IPTV_PLAYLISTS_KEY),
+        readPersistentValue(AsyncStorage, IPTV_GUIDES_KEY),
+        AsyncStorage.getItem(IPTV_FAVORITES_KEY),
+        AsyncStorage.getItem(IPTV_SETTINGS_KEY),
+        AsyncStorage.getItem(IPTV_REMINDERS_KEY),
+      ]);
+      const safeParseArray = (raw: string | null) => {
+        try {
+          const parsed = raw ? JSON.parse(raw) : [];
+          return Array.isArray(parsed) ? parsed : [];
+        } catch {
+          return [];
+        }
+      };
+      const backup = buildUnifiedBackupPayload({
+        tracks: tracksRef.current.map((track) => ({
+          id: track.id,
+          sourceUri: track.sourceUri,
+          fileName: track.fileName,
+          favorite: track.favorite === true,
+          rememberPosition: track.rememberPosition === true,
+          resumePosition: track.resumePosition,
+          bookmarks: track.bookmarks ?? [],
+          replayGainDb: track.replayGainDb,
+          metadataOverrides: track.metadataOverrides,
+          playCount: track.playCount ?? 0,
+          listeningSeconds: track.listeningSeconds ?? 0,
+          dailyListening: track.dailyListening ?? {},
+          completedCount: track.completedCount ?? 0,
+          skippedCount: track.skippedCount ?? 0,
+          firstPlayedAt: track.firstPlayedAt,
+          lastPlayedAt: track.lastPlayedAt,
+        })),
+        playlists: playlistsRef.current
+          .filter((playlist) => !playlist.generatedByAi)
+          .map((playlist) => ({
+            id: playlist.id,
+            name: playlist.name,
+            trackIds: playlist.trackIds,
+            createdAt: playlist.createdAt,
+            updatedAt: playlist.updatedAt,
+          })),
+        smartPlaylists,
+        customEqPresets,
+        appSettings: {
+          themePreference: theme,
+          playerTheme,
+          gaplessPlayback,
+          crossfadeSeconds,
+          replayGainEnabled,
+          audioRoutePreference,
+          skipIntervalSeconds,
+          visualizerEnabled,
+          equalizerSettings,
+          aiEnabled,
+        },
+        iptv: {
+          sources: safeParseArray(rawSources),
+          guides: safeParseArray(rawGuides),
+          favoriteChannelIds: safeParseArray(rawFavorites).filter(
+            (id): id is string => typeof id === 'string',
+          ),
+          settings: parsePlayerSettings(rawIptvSettings),
+          reminders: safeParseArray(rawReminders).filter(isProgrammeReminder),
+        },
+      });
+      const content = JSON.stringify(backup, null, 2);
       if (Platform.OS === 'web') {
         const blob = new Blob([content], { type: 'application/json;charset=utf-8' });
         const url = URL.createObjectURL(blob);
         const anchor = document.createElement('a');
         anchor.href = url;
-        anchor.download = 'wavedeck-library-backup.json';
+        anchor.download = 'wavedeck-backup.json';
         anchor.click();
         URL.revokeObjectURL(url);
       } else {
-        const file = new File(Paths.cache, 'wavedeck-library-backup.json');
+        const file = new File(Paths.cache, 'wavedeck-backup.json');
         file.create({ overwrite: true, intermediates: true });
         await file.write(content);
         await File.preview(file);
       }
-      setNotice('Library metadata & playlists backup exported.');
+      setNotice('Unified WaveDeck backup (Music, IPTV & Settings) exported.');
     } catch (error) {
-      setNotice(`Could not export library backup: ${errorMessage(error)}`);
+      setNotice(`Could not export backup: ${errorMessage(error)}`);
     }
   };
 
@@ -5680,18 +5954,9 @@ function MusicPlayer() {
         Platform.OS === 'web' && asset.file
           ? await asset.file.text()
           : await new File(asset.uri).text();
-      const parsed: unknown = JSON.parse(text);
-      if (typeof parsed !== 'object' || parsed === null || (parsed as { version?: unknown }).version !== 1) {
-        setNotice('Selected file is not a valid WaveDeck library backup.');
-        return;
-      }
-      const backup = parsed as {
-        tracks?: unknown[];
-        playlists?: unknown[];
-        customEqPresets?: unknown[];
-      };
+      const backup = parseUnifiedBackupPayload(text);
 
-      const backedTracks = Array.isArray(backup.tracks) ? backup.tracks : [];
+      const backedTracks = backup.tracks ?? [];
       let matchedTracksCount = 0;
       const remappedTrackId = new Map<string, string>();
       const updatedTracks = await updateLibrary((currentTracks) => {
@@ -5755,9 +6020,15 @@ function MusicPlayer() {
               : undefined;
           const backedFirstPlayed = finiteNonNeg(entry.firstPlayedAt);
           const backedLastPlayed = finiteNonNeg(entry.lastPlayedAt);
+          const backedResume = finiteNonNeg(entry.resumePosition);
           updatesById.set(target.id, {
             ...target,
             favorite: typeof entry.favorite === 'boolean' ? entry.favorite : target.favorite,
+            rememberPosition:
+              typeof entry.rememberPosition === 'boolean'
+                ? entry.rememberPosition
+                : target.rememberPosition,
+            resumePosition: backedResume ?? target.resumePosition,
             bookmarks: mergedBookmarks.length > 0 ? mergedBookmarks : undefined,
             replayGainDb:
               typeof entry.replayGainDb === 'number' &&
@@ -5839,6 +6110,19 @@ function MusicPlayer() {
         });
       }
 
+      if (Array.isArray(backup.smartPlaylists)) {
+        const validSmart = backup.smartPlaylists.filter(isSmartPlaylist);
+        if (validSmart.length > 0) {
+          setSmartPlaylists((current) => {
+            const seen = new Set(current.map((sp) => sp.name.toLocaleLowerCase()));
+            const additions = validSmart.filter(
+              (sp) => !seen.has(sp.name.toLocaleLowerCase()),
+            );
+            return additions.length > 0 ? [...current, ...additions] : current;
+          });
+        }
+      }
+
       if (Array.isArray(backup.customEqPresets)) {
         const validEq = backup.customEqPresets.filter((item): item is CustomEqualizerPreset => {
           if (typeof item !== 'object' || item === null) return false;
@@ -5867,12 +6151,84 @@ function MusicPlayer() {
         }
       }
 
+      if (backup.appSettings) {
+        const app = backup.appSettings;
+        if (app.themePreference === 'light' || app.themePreference === 'dark') {
+          setTheme(app.themePreference);
+        }
+        if (
+          app.playerTheme === 'lime' ||
+          app.playerTheme === 'violet' ||
+          app.playerTheme === 'sunset' ||
+          app.playerTheme === 'ocean'
+        ) {
+          setPlayerTheme(app.playerTheme);
+        }
+        if (typeof app.gaplessPlayback === 'boolean') setGaplessPlayback(app.gaplessPlayback);
+        if (typeof app.crossfadeSeconds === 'number' && [0, 3, 6, 9].includes(app.crossfadeSeconds)) {
+          setCrossfadeSeconds(app.crossfadeSeconds);
+        }
+        if (typeof app.replayGainEnabled === 'boolean') setReplayGainEnabled(app.replayGainEnabled);
+        if (
+          app.audioRoutePreference === 'systemDefault' ||
+          app.audioRoutePreference === 'speaker' ||
+          app.audioRoutePreference === 'earpiece'
+        ) {
+          setAudioRoutePreference(app.audioRoutePreference);
+        }
+        if (app.skipIntervalSeconds === 15 || app.skipIntervalSeconds === 30) {
+          setSkipIntervalSeconds(app.skipIntervalSeconds);
+        }
+        if (typeof app.visualizerEnabled === 'boolean') {
+          setVisualizerEnabled(app.visualizerEnabled);
+        }
+        if (app.equalizerSettings && isEqualizerSettings(app.equalizerSettings)) {
+          changeEqualizerSettings(app.equalizerSettings);
+        }
+        if (typeof app.aiEnabled === 'boolean' && Platform.OS !== 'web') {
+          setAiEnabled(app.aiEnabled);
+        }
+      }
+
+      let iptvRestored = false;
+      if (backup.iptv) {
+        await Promise.all([
+          writePersistentValue(
+            AsyncStorage,
+            IPTV_PLAYLISTS_KEY,
+            JSON.stringify(backup.iptv.sources),
+          ),
+          writePersistentValue(
+            AsyncStorage,
+            IPTV_GUIDES_KEY,
+            JSON.stringify(backup.iptv.guides),
+          ),
+          AsyncStorage.setItem(
+            IPTV_FAVORITES_KEY,
+            JSON.stringify(backup.iptv.favoriteChannelIds),
+          ),
+          AsyncStorage.setItem(
+            IPTV_SETTINGS_KEY,
+            JSON.stringify(backup.iptv.settings),
+          ),
+          AsyncStorage.setItem(
+            IPTV_REMINDERS_KEY,
+            JSON.stringify(backup.iptv.reminders),
+          ),
+        ]);
+        setIptvSettings(backup.iptv.settings);
+        setIptvRestoreVersion((version) => version + 1);
+        iptvRestored = true;
+      }
+
       setNotice(
-        `Backup restored: updated ${matchedTracksCount} tracks and added ${restoredPlaylistsCount} playlists.`,
+        `Backup restored: updated ${matchedTracksCount} tracks, added ${restoredPlaylistsCount} playlists${
+          iptvRestored ? ', and restored IPTV & app settings' : ''
+        }.`,
       );
     } catch (error) {
       if (!isPickerCancelled(error)) {
-        setNotice(`Could not restore library backup: ${errorMessage(error)}`);
+        setNotice(`Could not restore backup: ${errorMessage(error)}`);
       }
     }
   };
@@ -6457,8 +6813,192 @@ function MusicPlayer() {
     ]);
   };
 
+  const selectedTracksList = useMemo(
+    () => tracks.filter((track) => selectedTrackIds.has(track.id)),
+    [selectedTrackIds, tracks],
+  );
+
+  const toggleTrackSelected = (trackId: string) => {
+    setSelectedTrackIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(trackId)) next.delete(trackId);
+      else next.add(trackId);
+      return next;
+    });
+  };
+
+  const toggleSelectionMode = () => {
+    setSelectionMode((active) => {
+      if (active) setSelectedTrackIds(new Set());
+      return !active;
+    });
+  };
+
+  const batchEnqueueSelected = () => {
+    if (selectedTracksList.length === 0) return;
+    addTracksToQueue(selectedTracksList, `${selectedTracksList.length} selected songs`);
+    setSelectionMode(false);
+    setSelectedTrackIds(new Set());
+  };
+
+  const batchFavoriteSelected = (makeFavorite: boolean) => {
+    if (selectedTrackIds.size === 0) return;
+    const ids = new Set(selectedTrackIds);
+    void updateLibrary((currentTracks) =>
+      currentTracks.map((track) =>
+        ids.has(track.id) ? { ...track, favorite: makeFavorite } : track,
+      ),
+    )
+      .then((updatedTracks) => {
+        syncActiveTrackSnapshots(updatedTracks);
+        setNotice(
+          `${makeFavorite ? 'Favorited' : 'Unfavorited'} ${ids.size} ${
+            ids.size === 1 ? 'song' : 'songs'
+          }.`,
+        );
+        setSelectionMode(false);
+        setSelectedTrackIds(new Set());
+      })
+      .catch((error: unknown) => {
+        setNotice(`Could not update favorites: ${errorMessage(error)}`);
+      });
+  };
+
+  const batchAddToPlaylist = async (playlist: Playlist) => {
+    if (selectedTrackIds.size === 0) return;
+    try {
+      const idsToAdd = [...selectedTrackIds];
+      await updatePlaylists((currentPlaylists) =>
+        currentPlaylists.map((item) => {
+          if (item.id !== playlist.id) return item;
+          const merged = [...new Set([...item.trackIds, ...idsToAdd])];
+          return { ...item, trackIds: merged, updatedAt: Date.now() };
+        }),
+      );
+      setBatchPlaylistModalOpen(false);
+      setSelectionMode(false);
+      setSelectedTrackIds(new Set());
+      setNotice(`Added ${idsToAdd.length} songs to “${playlist.name}”.`);
+    } catch (error) {
+      setNotice(`Could not add songs to playlist: ${errorMessage(error)}`);
+    }
+  };
+
+  const saveBatchMetadata = async () => {
+    if (selectedTrackIds.size === 0) return;
+    const year = batchTagDraft.year.trim();
+    if (year && !/^(19|20)\d{2}$/.test(year)) {
+      setNotice('Year must be a four-digit year from 1900 onward.');
+      return;
+    }
+    const ids = new Set(selectedTrackIds);
+    const artistVal = batchTagDraft.artist.trim();
+    const albumVal = batchTagDraft.album.trim();
+    const genreVal = batchTagDraft.genre.trim();
+    try {
+      const updatedTracks = await updateLibrary((currentTracks) =>
+        currentTracks.map((track) => {
+          if (!ids.has(track.id)) return track;
+          const nextArtist = artistVal || track.artist;
+          const nextAlbum = albumVal || track.album;
+          const nextGenre = genreVal || track.genre;
+          const nextYear = year || track.year;
+          const nextOverrides = sanitizeMetadataOverrides({
+            ...(track.metadataOverrides ?? {}),
+            ...(artistVal ? { artist: artistVal } : {}),
+            ...(albumVal ? { album: albumVal } : {}),
+            ...(genreVal ? { genre: genreVal } : {}),
+            ...(year ? { year } : {}),
+          });
+          return {
+            ...track,
+            artist: nextArtist,
+            album: nextAlbum,
+            genre: nextGenre,
+            year: nextYear,
+            metadataOverrides: nextOverrides,
+          };
+        }),
+      );
+      syncActiveTrackSnapshots(updatedTracks);
+      setBatchMetadataModalOpen(false);
+      setBatchTagDraft({ artist: '', album: '', genre: '', year: '' });
+      setSelectionMode(false);
+      setSelectedTrackIds(new Set());
+      setNotice(`Updated metadata on ${ids.size} songs.`);
+    } catch (error) {
+      setNotice(`Could not update batch metadata: ${errorMessage(error)}`);
+    }
+  };
+
+  const batchRemoveSelected = () => {
+    if (selectedTracksList.length === 0) return;
+    const count = selectedTracksList.length;
+    const executeRemoval = () => {
+      for (const track of selectedTracksList) {
+        removeTrack(track);
+      }
+      setSelectionMode(false);
+      setSelectedTrackIds(new Set());
+      setNotice(`Removed ${count} ${count === 1 ? 'song' : 'songs'}.`);
+    };
+    if (Platform.OS === 'web') {
+      if (globalThis.confirm(`Remove ${count} selected songs from library?`)) {
+        executeRemoval();
+      }
+      return;
+    }
+    Alert.alert('Remove selected songs?', `Remove ${count} selected songs from your library?`, [
+      { text: 'Cancel', style: 'cancel' },
+      { text: 'Remove', style: 'destructive', onPress: executeRemoval },
+    ]);
+  };
+
+  const autoPruneDuplicates = () => {
+    if (duplicateReviewGroups.length === 0) return;
+    const groupsSnapshot = [...duplicateReviewGroups];
+    for (const group of groupsSnapshot) {
+      const keeper = pickBestDuplicateKeeper(group);
+      keepDuplicateTrack(keeper, group);
+    }
+  };
+
+  const saveSmartPlaylist = () => {
+    const trimmed = smartBuilderName.trim();
+    if (!trimmed) {
+      setNotice('Enter a name for this smart playlist.');
+      return;
+    }
+    const cleanRules = smartBuilderRules.filter((rule) => {
+      const meta = SMART_PLAYLIST_FIELDS.find((f) => f.field === rule.field);
+      if (!meta) return false;
+      if (meta.kind === 'flag') return true;
+      if (meta.kind === 'number') return Number.isFinite(Number(rule.value)) && Number(rule.value) > 0;
+      return typeof rule.value === 'string' && rule.value.trim().length > 0;
+    });
+    if (cleanRules.length === 0) {
+      setNotice('Add at least one valid smart playlist rule.');
+      return;
+    }
+    const now = Date.now();
+    const created: SmartPlaylist = {
+      id: `smart-${now}-${Math.random().toString(36).slice(2, 6)}`,
+      name: trimmed,
+      matchAll: smartBuilderMatchAll,
+      rules: cleanRules,
+      createdAt: now,
+      updatedAt: now,
+    };
+    setSmartPlaylists((prev) => [...prev, created]);
+    setIsSmartBuilderOpen(false);
+    setSmartBuilderName('');
+    setSmartBuilderRules([{ field: 'genre', value: '' }]);
+    setNotice(`Created smart playlist “${trimmed}”.`);
+  };
+
   const renderTrack = ({ item, index }: { item: Track; index: number }) => {
     const isCurrent = currentTrack?.id === item.id;
+    const isSelected = selectionMode && selectedTrackIds.has(item.id);
     const unavailable = item.unavailable === true;
     const unavailableLabel =
       item.unavailableReason === 'permission'
@@ -6467,32 +7007,58 @@ function MusicPlayer() {
           ? 'UNSUPPORTED FORMAT'
           : unavailable
             ? 'FILE UNAVAILABLE'
-            : 'LOCAL';
+            : item.rememberPosition
+              ? 'LONG-FORM'
+              : 'LOCAL';
 
     return (
       <GlassSurface
         light={isLightTheme}
-        contentStyle={styles.trackRow}
+        contentStyle={[styles.trackRow, isSelected && { borderColor: COLORS.accent, borderWidth: 1 }]}
         intensity={25}
         style={styles.trackCard}
       >
         <Pressable
-          accessibilityRole="button"
+          accessibilityRole={selectionMode ? 'checkbox' : 'button'}
           accessibilityLabel={
-            unavailable
-              ? `${item.title} is unavailable: ${unavailableLabel}`
-              : `Play ${item.title} by ${item.artist}`
+            selectionMode
+              ? `${isSelected ? 'Deselect' : 'Select'} ${item.title}`
+              : unavailable
+                ? `${item.title} is unavailable: ${unavailableLabel}`
+                : `Play ${item.title} by ${item.artist}`
           }
-          accessibilityState={{ disabled: unavailable }}
-          disabled={unavailable}
+          accessibilityState={selectionMode ? { checked: isSelected } : { disabled: unavailable }}
+          disabled={!selectionMode && unavailable}
+          onLongPress={() => {
+            if (!selectionMode) {
+              setSelectionMode(true);
+              setSelectedTrackIds(new Set([item.id]));
+            }
+          }}
           onPress={() => {
+            if (selectionMode) {
+              toggleTrackSelected(item.id);
+              return;
+            }
             if (!unavailable) playTrack(item, sortedTracks);
           }}
           style={styles.trackMain}
         >
-          <Text style={styles.trackNumber}>
-            {isCurrent && playback.playing ? '♫' : String(index + 1).padStart(2, '0')}
-          </Text>
+          {selectionMode ? (
+            <View
+              style={[
+                styles.playlistCheckbox,
+                isSelected && styles.playlistCheckboxSelected,
+                { marginRight: 6 },
+              ]}
+            >
+              {isSelected && <Text style={styles.playlistCheckboxMark}>✓</Text>}
+            </View>
+          ) : (
+            <Text style={styles.trackNumber}>
+              {isCurrent && playback.playing ? '♫' : String(index + 1).padStart(2, '0')}
+            </Text>
+          )}
           <Artwork seed={item.id} size={48}           uri={getTrackArtworkUri(item)} styles={styles} />
           <View style={styles.trackInfo}>
             <Text numberOfLines={1} style={[styles.trackTitle, isCurrent && styles.activeTrackTitle]}>
@@ -6694,44 +7260,97 @@ function MusicPlayer() {
     : availableSortOptions;
 
   const listHeader = (
-    <LibraryHeader
-      browseMode={browseMode}
-      selectedGroupTitle={selectedGroup?.title}
-      selectedPlaylistName={selectedPlaylist?.name}
-      activeModeLabel={activeModeLabel}
-      listingPlaylists={listingPlaylists}
-      listingGroups={listingGroups}
-      tracksExist={tracks.length > 0}
-      playlistsExist={playlists.length > 0}
-      currentCount={currentCount}
-      fixedHistoryView={fixedHistoryView}
-      sortOptions={sortOptionsForView}
-      sortMode={sortMode}
-      sortDirection={sortDirection}
-      search={search}
-      advancedFilter={advancedFilter}
-      playlistsReady={playlistsReady}
-      sortedTracksEmpty={sortedTracks.length === 0}
-      notice={notice}
-      colors={{ muted: COLORS.muted, accent: COLORS.accent }}
-      isLight={isLightTheme}
-      styles={styles}
-      onBack={() => {
-        setSelectedGroup(null);
-        setSelectedPlaylistId(null);
-      }}
-      onOpenPlaylistEditor={() => openPlaylistEditor()}
-      onShuffle={() => startShuffle(sortedTracks)}
-      onSortModeChange={setSortMode}
-      onSortDirectionChange={() =>
-        setSortDirection((direction) =>
-          direction === 'ascending' ? 'descending' : 'ascending',
-        )
-      }
-      onSearchChange={setSearch}
-      onAdvancedFilterChange={setAdvancedFilter}
-      onClearNotice={() => setNotice('')}
-    />
+    <View>
+      <LibraryHeader
+        browseMode={browseMode}
+        selectedGroupTitle={selectedGroup?.title}
+        selectedPlaylistName={selectedPlaylist?.name ?? selectedSmartPlaylist?.name}
+        activeModeLabel={activeModeLabel}
+        listingPlaylists={listingPlaylists}
+        listingGroups={listingGroups}
+        tracksExist={tracks.length > 0}
+        playlistsExist={playlists.length > 0 || allSmartPlaylists.length > 0}
+        currentCount={currentCount}
+        fixedHistoryView={fixedHistoryView}
+        sortOptions={sortOptionsForView}
+        sortMode={sortMode}
+        sortDirection={sortDirection}
+        search={search}
+        advancedFilter={advancedFilter}
+        playlistsReady={playlistsReady}
+        sortedTracksEmpty={sortedTracks.length === 0}
+        notice={notice}
+        colors={{ muted: COLORS.muted, accent: COLORS.accent }}
+        isLight={isLightTheme}
+        styles={styles}
+        selectionMode={selectionMode}
+        selectedCount={selectedTrackIds.size}
+        onToggleSelectionMode={toggleSelectionMode}
+        onOpenSmartPlaylistBuilder={() => setIsSmartBuilderOpen(true)}
+        onBack={() => {
+          setSelectedGroup(null);
+          setSelectedPlaylistId(null);
+          setSelectedSmartPlaylistId(null);
+          setSelectionMode(false);
+          setSelectedTrackIds(new Set());
+        }}
+        onOpenPlaylistEditor={() => openPlaylistEditor()}
+        onShuffle={() => startShuffle(sortedTracks)}
+        onSortModeChange={setSortMode}
+        onSortDirectionChange={() =>
+          setSortDirection((direction) =>
+            direction === 'ascending' ? 'descending' : 'ascending',
+          )
+        }
+        onSearchChange={setSearch}
+        onAdvancedFilterChange={setAdvancedFilter}
+        onClearNotice={() => setNotice('')}
+      />
+      {listingPlaylists && (
+        <View style={styles.smartPlaylistSection}>
+          <Text style={[styles.eyebrow, { marginBottom: 8 }]}>SMART PLAYLISTS</Text>
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={styles.filterChips}
+          >
+            {allSmartPlaylists.map((sp) => {
+              const count = evaluateSmartPlaylist(sp, visibleTracks).length;
+              return (
+                <View key={sp.id} style={styles.smartChipWrap}>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={`Open smart playlist ${sp.name}, ${count} songs`}
+                    onPress={() => {
+                      setSelectedSmartPlaylistId(sp.id);
+                      setSelectedPlaylistId(null);
+                      setSelectedGroup(null);
+                    }}
+                    style={[styles.filterChip, styles.smartChip]}
+                  >
+                    <Text style={styles.filterChipText}>
+                      ⚡ {sp.name} ({count})
+                    </Text>
+                  </Pressable>
+                  {!sp.builtIn && (
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel={`Delete smart playlist ${sp.name}`}
+                      onPress={() =>
+                        setSmartPlaylists((prev) => prev.filter((item) => item.id !== sp.id))
+                      }
+                      style={[styles.filterChip, styles.smartChipDelete]}
+                    >
+                      <Text style={styles.filterChipText}>×</Text>
+                    </Pressable>
+                  )}
+                </View>
+              );
+            })}
+          </ScrollView>
+        </View>
+      )}
+    </View>
   );
 
   const currentLrcLines = useMemo(
@@ -6775,6 +7394,7 @@ function MusicPlayer() {
         >
           <IPTVScreen
             active={isIptvTab}
+            restoreVersion={iptvRestoreVersion}
             bottomInset={
               isTvDevice
                 ? Math.max(insets.bottom, 20)
@@ -6786,6 +7406,8 @@ function MusicPlayer() {
             sleepTimerRemainingMinutes={sleepTimerRemainingMinutes}
             sleepTimerPauseVersion={iptvSleepPauseVersion}
             onOpenSleepTimer={() => setIsSleepTimerOpen(true)}
+            onMiniPlayerStateChange={setIptvMiniState}
+            miniControlRef={iptvMiniControlRef}
             onOpenSettings={
               isTvDevice
                 ? () => {
@@ -6854,6 +7476,73 @@ function MusicPlayer() {
               <Text style={styles.eyebrow}>PREFERENCES</Text>
               <Text style={styles.sectionTitle}>Settings</Text>
             </View>
+            {isTvDevice && iptvMiniState && (
+              <GlassSurface
+                light={isLightTheme}
+                contentStyle={styles.iptvMiniDockContent}
+                intensity={32}
+                style={[styles.settingsCard, { marginBottom: 14 }]}
+              >
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={`Return to IPTV channel ${iptvMiniState.channelName}`}
+                  accessibilityHint="Switches back to full IPTV view."
+                  onPress={() => {
+                    setIsSettingsOpen(false);
+                    setIsIptvTab(true);
+                  }}
+                  style={styles.iptvMiniInfo}
+                >
+                  <Text style={styles.eyebrow}>
+                    {iptvMiniState.isPlaying ? 'IPTV PLAYING IN BACKGROUND' : 'IPTV PAUSED'}
+                  </Text>
+                  <Text numberOfLines={1} style={styles.miniTitle}>
+                    {iptvMiniState.channelName}
+                  </Text>
+                  {iptvMiniState.programmeTitle ? (
+                    <Text numberOfLines={1} style={styles.miniArtist}>
+                      {iptvMiniState.programmeTitle}
+                    </Text>
+                  ) : null}
+                </Pressable>
+                <View style={styles.iptvMiniActions}>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={iptvMiniState.isPlaying ? 'Pause IPTV' : 'Play IPTV'}
+                    onPress={() => iptvMiniControlRef.current?.togglePlayPause()}
+                    style={styles.batchButton}
+                  >
+                    <Text style={styles.batchButtonText}>
+                      {iptvMiniState.isPlaying ? 'Ⅱ' : '▶'}
+                    </Text>
+                  </Pressable>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={
+                      iptvMiniState.keepPlayingAcrossTabs
+                        ? 'Pause IPTV when leaving IPTV tab'
+                        : 'Keep IPTV playing in background'
+                    }
+                    accessibilityState={{ selected: iptvMiniState.keepPlayingAcrossTabs }}
+                    onPress={() => iptvMiniControlRef.current?.toggleKeepAcrossTabs()}
+                    style={[
+                      styles.batchButton,
+                      iptvMiniState.keepPlayingAcrossTabs && { borderColor: COLORS.accent },
+                    ]}
+                  >
+                    <Text style={styles.batchButtonText}>BG</Text>
+                  </Pressable>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="Stop IPTV playback"
+                    onPress={() => iptvMiniControlRef.current?.stopPlayback()}
+                    style={styles.batchButton}
+                  >
+                    <Text style={styles.batchButtonText}>■</Text>
+                  </Pressable>
+                </View>
+              </GlassSurface>
+            )}
             {notice.length > 0 && (
               <GlassSurface
                 light={isLightTheme}
@@ -6922,6 +7611,42 @@ function MusicPlayer() {
                 >
                   <View style={[styles.settingSwitchKnob, { alignSelf: replayGainEnabled ? 'flex-end' : 'flex-start', backgroundColor: replayGainEnabled ? COLORS.ink : COLORS.primaryText }]} />
                 </Pressable>
+              </View>
+              <View style={styles.settingRow}>
+                <View style={styles.settingCopy}>
+                  <Text style={styles.settingTitle}>Audio spectrum visualizer</Text>
+                  <Text style={styles.settingDescription}>Show real-time frequency bars in the Now Playing view.</Text>
+                </View>
+                <Pressable
+                  accessibilityRole="switch"
+                  accessibilityLabel="Audio spectrum visualizer"
+                  accessibilityState={{ checked: visualizerEnabled }}
+                  onPress={() => setVisualizerEnabled((value) => !value)}
+                  style={[styles.settingSwitch, { backgroundColor: visualizerEnabled ? COLORS.accent : COLORS.controlBorder }]}
+                >
+                  <View style={[styles.settingSwitchKnob, { alignSelf: visualizerEnabled ? 'flex-end' : 'flex-start', backgroundColor: visualizerEnabled ? COLORS.ink : COLORS.primaryText }]} />
+                </Pressable>
+              </View>
+              <View style={styles.settingRow}>
+                <View style={styles.settingCopy}>
+                  <Text style={styles.settingTitle}>Skip interval (long-form)</Text>
+                  <Text style={styles.settingDescription}>Jump step in player and lock-screen controls.</Text>
+                </View>
+                <View style={{ flexDirection: 'row', gap: 8 }}>
+                  {([15, 30] as const).map((step) => (
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityState={{ selected: skipIntervalSeconds === step }}
+                      key={step}
+                      onPress={() => setSkipIntervalSeconds(step)}
+                      style={[styles.filterChip, skipIntervalSeconds === step && styles.filterChipSelected]}
+                    >
+                      <Text style={[styles.filterChipText, skipIntervalSeconds === step && styles.filterChipTextSelected]}>
+                        ±{step}s
+                      </Text>
+                    </Pressable>
+                  ))}
+                </View>
               </View>
               <View style={styles.settingRow}>
                 <View style={styles.settingCopy}>
@@ -7581,6 +8306,59 @@ function MusicPlayer() {
             </GlassSurface>
           </ScrollView>
         ) : (
+          <>
+          {selectionMode && (
+            <View style={styles.batchActionBar}>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Select all visible songs"
+                onPress={() => setSelectedTrackIds(new Set(sortedTracks.map((t) => t.id)))}
+                style={styles.batchButton}
+              >
+                <Text style={styles.batchButtonText}>All</Text>
+              </Pressable>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Queue selected songs"
+                onPress={batchEnqueueSelected}
+                style={styles.batchButton}
+              >
+                <Text style={styles.batchButtonText}>+ Queue</Text>
+              </Pressable>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Favorite selected songs"
+                onPress={() => batchFavoriteSelected(true)}
+                style={styles.batchButton}
+              >
+                <Text style={styles.batchButtonText}>♥ Fav</Text>
+              </Pressable>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Add selected songs to playlist"
+                onPress={() => setBatchPlaylistModalOpen(true)}
+                style={styles.batchButton}
+              >
+                <Text style={styles.batchButtonText}>+ Playlist</Text>
+              </Pressable>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Batch edit tags on selected songs"
+                onPress={() => setBatchMetadataModalOpen(true)}
+                style={styles.batchButton}
+              >
+                <Text style={styles.batchButtonText}>✎ Tag</Text>
+              </Pressable>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Remove selected songs"
+                onPress={batchRemoveSelected}
+                style={[styles.batchButton, { borderColor: '#E86A6A' }]}
+              >
+                <Text style={[styles.batchButtonText, { color: '#E86A6A' }]}>✕</Text>
+              </Pressable>
+            </View>
+          )}
           <FlatList
             data={libraryItems}
             keyExtractor={(item) =>
@@ -7664,10 +8442,82 @@ function MusicPlayer() {
             keyboardShouldPersistTaps="handled"
             showsVerticalScrollIndicator={false}
           />
+          </>
         )}
       </BlurTargetView>
       )}
 
+      {!isTvDevice && iptvMiniState && !isIptvTab && (
+        <GlassSurface
+          blurTarget={libraryBlurTarget}
+          light={isLightTheme}
+          intensity={38}
+          style={[
+            styles.iptvMiniDock,
+            { bottom: (currentTrack ? 148 : 84) + Math.max(insets.bottom, 14) },
+          ]}
+          contentStyle={styles.iptvMiniDockContent}
+        >
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={`Return to IPTV channel ${iptvMiniState.channelName}`}
+            onPress={() => {
+              setIsIptvTab(true);
+              setHasVisitedIptvTab(true);
+              setIsSettingsOpen(false);
+            }}
+            style={styles.iptvMiniInfo}
+          >
+            <Text style={styles.eyebrow}>
+              {iptvMiniState.isPlaying ? 'IPTV PLAYING' : 'IPTV PAUSED'}
+            </Text>
+            <Text numberOfLines={1} style={styles.miniTitle}>
+              {iptvMiniState.channelName}
+            </Text>
+            {iptvMiniState.programmeTitle ? (
+              <Text numberOfLines={1} style={styles.miniArtist}>
+                {iptvMiniState.programmeTitle}
+              </Text>
+            ) : null}
+          </Pressable>
+          <View style={styles.iptvMiniActions}>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={iptvMiniState.isPlaying ? 'Pause IPTV' : 'Play IPTV'}
+              onPress={() => iptvMiniControlRef.current?.togglePlayPause()}
+              style={styles.batchButton}
+            >
+              <Text style={styles.batchButtonText}>
+                {iptvMiniState.isPlaying ? 'Ⅱ' : '▶'}
+              </Text>
+            </Pressable>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={
+                iptvMiniState.keepPlayingAcrossTabs
+                  ? 'Pause IPTV when leaving tab'
+                  : 'Keep IPTV playing in background'
+              }
+              accessibilityState={{ selected: iptvMiniState.keepPlayingAcrossTabs }}
+              onPress={() => iptvMiniControlRef.current?.toggleKeepAcrossTabs()}
+              style={[
+                styles.batchButton,
+                iptvMiniState.keepPlayingAcrossTabs && { borderColor: COLORS.accent },
+              ]}
+            >
+              <Text style={styles.batchButtonText}>BG</Text>
+            </Pressable>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Close IPTV mini player"
+              onPress={() => iptvMiniControlRef.current?.stopPlayback()}
+              style={styles.batchButton}
+            >
+              <Text style={styles.batchButtonText}>×</Text>
+            </Pressable>
+          </View>
+        </GlassSurface>
+      )}
       {!isTvDevice && (
       <BottomDock
         bottomInset={insets.bottom}
@@ -7747,6 +8597,7 @@ function MusicPlayer() {
           setBrowseMode('playlists');
           setSelectedGroup(null);
           setSelectedPlaylistId(null);
+          setSelectedSmartPlaylistId(null);
         }}
         onOpenSettings={() => {
           setIsIptvTab(false);
@@ -7874,6 +8725,14 @@ function MusicPlayer() {
         }}
         lrcLines={currentLrcLines}
         activeLrcIndex={activeLrcIndex}
+        skipIntervalSeconds={skipIntervalSeconds}
+        onSkipIntervalChange={setSkipIntervalSeconds}
+        onToggleRememberPosition={() => {
+          if (currentTrack) toggleTrackRememberPosition(currentTrack);
+        }}
+        visualizerEnabled={visualizerEnabled}
+        onToggleVisualizer={() => setVisualizerEnabled((v) => !v)}
+        getSpectrumBins={getSpectrumBins}
       />
       <Modal
         animationType="slide"
@@ -7897,6 +8756,14 @@ function MusicPlayer() {
               </View>
               <Pressable
                 accessibilityRole="button"
+                accessibilityLabel="Auto-keep best version across all duplicate groups"
+                onPress={autoPruneDuplicates}
+                style={[styles.batchButton, { marginRight: 10 }]}
+              >
+                <Text style={styles.batchButtonText}>AUTO-KEEP BEST</Text>
+              </Pressable>
+              <Pressable
+                accessibilityRole="button"
                 accessibilityLabel="Close duplicate review"
                 onPress={() => setDuplicateReviewGroups([])}
               >
@@ -7907,14 +8774,19 @@ function MusicPlayer() {
               {duplicateReviewGroups.map((group) => {
                 const groupKey = group.map((track) => track.id).join('|');
                 const isResolving = resolvingDuplicateGroupKeys.has(groupKey);
+                const recommended = pickBestDuplicateKeeper(group);
                 return (
                   <View key={groupKey} style={styles.trackCard}>
                     {group.map((track) => (
                       <View key={track.id} style={styles.trackRow}>
                         <View style={styles.trackInfo}>
-                          <Text numberOfLines={1} style={styles.trackTitle}>{track.title}</Text>
+                          <Text numberOfLines={1} style={styles.trackTitle}>
+                            {track.id === recommended.id ? '★ ' : ''}
+                            {track.title}
+                          </Text>
                           <Text numberOfLines={1} style={styles.trackArtist}>
-                            {track.artist} · {track.playCount ?? 0} plays
+                            {track.artist} · {track.album ? `${track.album} · ` : ''}
+                            {track.playCount ?? 0} plays · {track.fileName}
                           </Text>
                         </View>
                         <Pressable
@@ -7932,6 +8804,272 @@ function MusicPlayer() {
                   </View>
                 );
               })}
+            </ScrollView>
+          </SafeAreaView>
+        </View>
+      </Modal>
+      <Modal
+        animationType="fade"
+        onRequestClose={() => setIsSmartBuilderOpen(false)}
+        transparent
+        visible={isSmartBuilderOpen}
+      >
+        <View style={styles.detailsBackdrop}>
+          <Pressable
+            accessible={false}
+            onPress={() => setIsSmartBuilderOpen(false)}
+            style={StyleSheet.absoluteFill}
+          />
+          <SafeAreaView style={[styles.detailsSheet, styles.playlistEditorSheet]}>
+            <View style={styles.detailsHeader}>
+              <View style={styles.detailsHeading}>
+                <Text style={styles.eyebrow}>RULE-BASED PLAYLIST</Text>
+                <Text style={styles.detailsTitle}>New Smart Playlist</Text>
+              </View>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Close smart playlist builder"
+                onPress={() => setIsSmartBuilderOpen(false)}
+                hitSlop={10}
+              >
+                <Text style={styles.detailsClose}>×</Text>
+              </Pressable>
+            </View>
+            <ScrollView contentContainerStyle={styles.playlistEditorContent}>
+              <TextInput
+                accessibilityLabel="Smart playlist name"
+                onChangeText={setSmartBuilderName}
+                placeholder="Smart playlist name (e.g. Night Chill)"
+                placeholderTextColor={COLORS.muted}
+                style={[styles.playlistNameInput, { marginBottom: 12 }]}
+                value={smartBuilderName}
+              />
+              <View style={[styles.playlistEditorActions, { marginBottom: 12 }]}>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: smartBuilderMatchAll }}
+                  onPress={() => setSmartBuilderMatchAll(true)}
+                  style={[styles.filterChip, smartBuilderMatchAll && styles.filterChipSelected]}
+                >
+                  <Text
+                    style={[
+                      styles.filterChipText,
+                      smartBuilderMatchAll && styles.filterChipTextSelected,
+                    ]}
+                  >
+                    Match ALL rules
+                  </Text>
+                </Pressable>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: !smartBuilderMatchAll }}
+                  onPress={() => setSmartBuilderMatchAll(false)}
+                  style={[styles.filterChip, !smartBuilderMatchAll && styles.filterChipSelected]}
+                >
+                  <Text
+                    style={[
+                      styles.filterChipText,
+                      !smartBuilderMatchAll && styles.filterChipTextSelected,
+                    ]}
+                  >
+                    Match ANY rule
+                  </Text>
+                </Pressable>
+              </View>
+              {smartBuilderRules.map((rule, ruleIndex) => {
+                const fieldMeta = SMART_PLAYLIST_FIELDS.find((f) => f.field === rule.field) ?? SMART_PLAYLIST_FIELDS[0];
+                return (
+                  <View key={ruleIndex} style={{ marginBottom: 12 }}>
+                    <ScrollView
+                      horizontal
+                      showsHorizontalScrollIndicator={false}
+                      contentContainerStyle={styles.filterChips}
+                    >
+                      {SMART_PLAYLIST_FIELDS.map((opt) => (
+                        <Pressable
+                          key={opt.field}
+                          accessibilityRole="button"
+                          accessibilityState={{ selected: rule.field === opt.field }}
+                          onPress={() =>
+                            setSmartBuilderRules((prev) =>
+                              prev.map((item, idx) =>
+                                idx === ruleIndex
+                                  ? { field: opt.field as SmartPlaylistRuleField, value: opt.kind === 'flag' ? true : '' }
+                                  : item,
+                              ),
+                            )
+                          }
+                          style={[
+                            styles.filterChip,
+                            rule.field === opt.field && styles.filterChipSelected,
+                          ]}
+                        >
+                          <Text
+                            style={[
+                              styles.filterChipText,
+                              rule.field === opt.field && styles.filterChipTextSelected,
+                            ]}
+                          >
+                            {opt.label}
+                          </Text>
+                        </Pressable>
+                      ))}
+                    </ScrollView>
+                    {fieldMeta.kind !== 'flag' && (
+                      <TextInput
+                        accessibilityLabel={`Rule value for ${fieldMeta.label}`}
+                        keyboardType={fieldMeta.kind === 'number' ? 'number-pad' : 'default'}
+                        onChangeText={(value) =>
+                          setSmartBuilderRules((prev) =>
+                            prev.map((item, idx) => (idx === ruleIndex ? { ...item, value } : item)),
+                          )
+                        }
+                        placeholder={fieldMeta.placeholder}
+                        placeholderTextColor={COLORS.muted}
+                        style={[styles.playlistNameInput, { marginTop: 6 }]}
+                        value={rule.value === undefined ? '' : String(rule.value)}
+                      />
+                    )}
+                  </View>
+                );
+              })}
+              <Pressable
+                accessibilityRole="button"
+                onPress={() =>
+                  setSmartBuilderRules((prev) => [...prev, { field: 'artist', value: '' }])
+                }
+                style={[styles.filterChip, { alignSelf: 'flex-start', marginBottom: 14 }]}
+              >
+                <Text style={styles.filterChipText}>＋ Add rule</Text>
+              </Pressable>
+              <View style={styles.playlistEditorActions}>
+                <Pressable
+                  accessibilityRole="button"
+                  onPress={() => setIsSmartBuilderOpen(false)}
+                  style={styles.playlistCancelButton}
+                >
+                  <Text style={styles.playlistCancelText}>CANCEL</Text>
+                </Pressable>
+                <Pressable
+                  accessibilityRole="button"
+                  onPress={saveSmartPlaylist}
+                  style={styles.playlistSaveButton}
+                >
+                  <Text style={styles.playlistSaveText}>SAVE</Text>
+                </Pressable>
+              </View>
+            </ScrollView>
+          </SafeAreaView>
+        </View>
+      </Modal>
+      <Modal
+        animationType="fade"
+        onRequestClose={() => setBatchPlaylistModalOpen(false)}
+        transparent
+        visible={batchPlaylistModalOpen}
+      >
+        <View style={styles.detailsBackdrop}>
+          <Pressable
+            accessible={false}
+            onPress={() => setBatchPlaylistModalOpen(false)}
+            style={StyleSheet.absoluteFill}
+          />
+          <SafeAreaView style={styles.detailsSheet}>
+            <View style={styles.detailsHeader}>
+              <View style={styles.detailsHeading}>
+                <Text style={styles.eyebrow}>BATCH ADD TO PLAYLIST</Text>
+                <Text style={styles.detailsTitle}>{selectedTrackIds.size} songs selected</Text>
+              </View>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Close batch playlist picker"
+                onPress={() => setBatchPlaylistModalOpen(false)}
+              >
+                <Text style={styles.detailsClose}>×</Text>
+              </Pressable>
+            </View>
+            <ScrollView contentContainerStyle={styles.detailsList}>
+              {playlists
+                .filter((playlist) => !playlist.generatedByAi)
+                .map((playlist) => (
+                  <Pressable
+                    accessibilityRole="button"
+                    key={playlist.id}
+                    onPress={() => void batchAddToPlaylist(playlist)}
+                    style={styles.playlistChoice}
+                  >
+                    <View style={styles.playlistChoiceCopy}>
+                      <Text numberOfLines={1} style={styles.playlistChoiceName}>
+                        {playlist.name}
+                      </Text>
+                      <Text style={styles.playlistChoiceCount}>
+                        {playlist.trackIds.length} songs
+                      </Text>
+                    </View>
+                    <Text style={styles.groupArrow}>＋</Text>
+                  </Pressable>
+                ))}
+            </ScrollView>
+          </SafeAreaView>
+        </View>
+      </Modal>
+      <Modal
+        animationType="fade"
+        onRequestClose={() => setBatchMetadataModalOpen(false)}
+        transparent
+        visible={batchMetadataModalOpen}
+      >
+        <View style={styles.detailsBackdrop}>
+          <Pressable
+            accessible={false}
+            onPress={() => setBatchMetadataModalOpen(false)}
+            style={StyleSheet.absoluteFill}
+          />
+          <SafeAreaView style={[styles.detailsSheet, styles.playlistEditorSheet]}>
+            <View style={styles.detailsHeader}>
+              <View style={styles.detailsHeading}>
+                <Text style={styles.eyebrow}>BATCH TAG EDITOR</Text>
+                <Text style={styles.detailsTitle}>{selectedTrackIds.size} songs selected</Text>
+              </View>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Close batch metadata editor"
+                onPress={() => setBatchMetadataModalOpen(false)}
+              >
+                <Text style={styles.detailsClose}>×</Text>
+              </Pressable>
+            </View>
+            <ScrollView contentContainerStyle={styles.playlistEditorContent}>
+              {(['artist', 'album', 'genre', 'year'] as const).map((field) => (
+                <TextInput
+                  key={field}
+                  accessibilityLabel={`Shared ${field}`}
+                  keyboardType={field === 'year' ? 'number-pad' : 'default'}
+                  onChangeText={(value) =>
+                    setBatchTagDraft((prev) => ({ ...prev, [field]: value }))
+                  }
+                  placeholder={`Leave blank to keep existing ${field}`}
+                  placeholderTextColor={COLORS.muted}
+                  style={[styles.playlistNameInput, { marginBottom: 10 }]}
+                  value={batchTagDraft[field]}
+                />
+              ))}
+              <View style={styles.playlistEditorActions}>
+                <Pressable
+                  accessibilityRole="button"
+                  onPress={() => setBatchMetadataModalOpen(false)}
+                  style={styles.playlistCancelButton}
+                >
+                  <Text style={styles.playlistCancelText}>CANCEL</Text>
+                </Pressable>
+                <Pressable
+                  accessibilityRole="button"
+                  onPress={() => void saveBatchMetadata()}
+                  style={styles.playlistSaveButton}
+                >
+                  <Text style={styles.playlistSaveText}>APPLY</Text>
+                </Pressable>
+              </View>
             </ScrollView>
           </SafeAreaView>
         </View>
@@ -7980,6 +9118,10 @@ function MusicPlayer() {
         }}
         onToggleFavorite={() => {
           if (trackOptionsTrack) toggleTrackFavorite(trackOptionsTrack);
+          setTrackOptionsTrack(null);
+        }}
+        onToggleRememberPosition={() => {
+          if (trackOptionsTrack) toggleTrackRememberPosition(trackOptionsTrack);
           setTrackOptionsTrack(null);
         }}
         onOpenBookmarks={() => {
@@ -9605,6 +10747,71 @@ function createStyles(COLORS: ThemeColors, isLight: boolean) {
     fontSize: 8,
     fontWeight: '700',
     letterSpacing: 1.4,
+  },
+  smartPlaylistSection: {
+    marginBottom: 14,
+  },
+  smartChipWrap: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  smartChip: {
+    borderTopRightRadius: 0,
+    borderBottomRightRadius: 0,
+  },
+  smartChipDelete: {
+    borderTopLeftRadius: 0,
+    borderBottomLeftRadius: 0,
+    borderLeftWidth: 0,
+    paddingHorizontal: 8,
+  },
+  batchActionBar: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 6,
+    paddingHorizontal: 22,
+    paddingBottom: 10,
+  },
+  batchButton: {
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 10,
+    backgroundColor: COLORS.controlSurface,
+    borderWidth: 1,
+    borderColor: COLORS.controlBorder,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  batchButtonText: {
+    color: COLORS.primaryText,
+    fontSize: 11,
+    fontWeight: '800',
+  },
+  iptvMiniDock: {
+    position: 'absolute',
+    left: 22,
+    right: 22,
+    borderRadius: 18,
+    borderWidth: 1,
+    borderColor: COLORS.controlBorder,
+    zIndex: 9,
+  },
+  iptvMiniDockContent: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    gap: 10,
+  },
+  iptvMiniInfo: {
+    flex: 1,
+    minWidth: 0,
+  },
+  iptvMiniActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
   },
   });
 }

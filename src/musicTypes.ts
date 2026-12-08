@@ -19,6 +19,37 @@ export type CustomEqualizerPreset = {
   routeName?: string;
 };
 
+export type SmartPlaylistRuleField =
+  | 'genre'
+  | 'artist'
+  | 'album'
+  | 'mood'
+  | 'theme'
+  | 'title'
+  | 'favorite'
+  | 'unplayed'
+  | 'neverSkipped'
+  | 'recentDays'
+  | 'minBpm'
+  | 'maxBpm'
+  | 'minPlays';
+
+export type SmartPlaylistRule = {
+  field: SmartPlaylistRuleField;
+  value?: string | number | boolean;
+};
+
+export type SmartPlaylist = {
+  id: string;
+  name: string;
+  matchAll: boolean;
+  rules: SmartPlaylistRule[];
+  limit?: number;
+  builtIn?: boolean;
+  createdAt: number;
+  updatedAt: number;
+};
+
 export type Track = {
   id: string;
   fileName: string;
@@ -30,6 +61,8 @@ export type Track = {
   unavailableReason?: 'missing' | 'permission' | 'unsupported';
   favorite?: boolean;
   bookmarks?: TrackBookmark[];
+  rememberPosition?: boolean;
+  resumePosition?: number;
   replayGainDb?: number;
   duration?: number;
   lyrics?: string;

@@ -2,12 +2,27 @@
 
 ## Resolution status
 
-Status updated: 2026-12-02
+Status updated: 2026-12-08
 
-All static/code review findings (`M*`, `I*`, `C*`, `SP-*`, `RR-*`, `TR-*`, `FR-*`, `V5-*`–`V18-*`, and Thirteenth- through Eighteenth-pass items) are resolved and verified in `/Users/preethishchandray.b/Github/wavedeck` (`npm test`: 73/73 passing; `npx tsc --noEmit`: 0 errors; `HOME=/tmp npm run lint`: 0 errors). Intentional architectural/backward-compatibility tradeoffs are explicitly documented below. Hardware-only native integrations (real VLC native playback, Chromecast receiver transport, Android notification UI, Bluetooth/AirPlay hardware routing, and SAF OS dialogs) require smoke testing on a physical device.
+- **Open findings (`V19-01`–`V19-14`):** Added from the 2026-12-08 full-project post-feature & Android TV code review. See [Nineteenth-pass full-project audit (Open findings) - 2026-12-08](#nineteenth-pass-full-project-audit-open-findings---2026-12-08) at the end of this file for machine-readable YAML specifications, exact line ranges, root causes, and fix/verification steps.
+- **Prior audits (`M*`, `I*`, `C*`, `SP-*`, `RR-*`, `TR-*`, `FR-*`, `V5-*`–`V18-*`):** Previously resolved as of 2026-12-02 (historically verified on 2026-12-02 with 73/73 unit tests passing, 0 TypeScript errors, 0 ESLint errors). Intentional architectural/backward-compatibility tradeoffs are explicitly documented below. Hardware-only native integrations (real VLC native playback, Chromecast receiver transport, Android notification UI, Bluetooth/AirPlay hardware routing, Android TV D-pad hardware remotes, and SAF OS dialogs) require smoke testing on a physical device.
 
 | Finding | Status | Resolution summary |
 |---|---|---|
+| `V19-01` | Open (Critical/High) | Android TV Settings `BackHandler` trap in `App.tsx` leaves neither `IPTVScreen` nor Music/Settings visible. |
+| `V19-02` | Open (High) | Xtream Series immediately plays synthetic `.m3u8` placeholder URL and shares VOD resume keys across episodes. |
+| `V19-03` | Open (High) | `fetchXtreamPlaylistSource` swallows all network/HTTP errors into `[]` and coerces Season/Episode `0` specials to `1`. |
+| `V19-04` | Open (High) | `batchRemoveSelected` loops `removeTrack`, opening N individual dialogs and racing async library/queue/notice updates. |
+| `V19-05` | Open (Medium) | `checkDeadStreams` probes synthetic Xtream Series `.m3u8` URLs and marks series containers as `dead`. |
+| `V19-06` | Open (Medium) | Music resume ignores active background IPTV audio (overlap), `playTrack` stops instead of pausing IPTV, and `display: 'none'` hides active native video views. |
+| `V19-07` | Open (Medium) | Unified backup restore misses `MUSIC_AI_ENABLED_KEY` persistence, leaves manual-only IPTV sources empty (`autoRefreshIntervalHours === -1`), weakly validates media entries, and exports plaintext Xtream credentials. |
+| `V19-08` | Open (Medium) | Main Android `BackHandler` in `App.tsx` omits `isSmartBuilderOpen`, `batchPlaylistModalOpen`, and `batchMetadataModalOpen`. |
+| `V19-09` | Open (Medium) | `autoPruneDuplicates` fires un-awaited `keepDuplicateTrack` calls concurrently across groups, racing queue/notice updates. |
+| `V19-10` | Open (Medium) | `TimelineEpgModal` keeps stale `anchorNow`, stops silently at 45 channels, and uses absolute offsets that complicate TV D-pad vertical navigation. |
+| `V19-11` | Open (Low) | `updateNotification` hardcodes `skipInterval: 15` instead of reading configured `skipIntervalSeconds`. |
+| `V19-12` | Open (Low) | Per-route EQ preset auto-switching omits `preampDb`, resetting manual preamp gain to `0` dB. |
+| `V19-13` | Open (Low) | Batch Add to Playlist modal renders a blank `ScrollView` when no manual playlists exist. |
+| `V19-14` | Open (Low) | `playlistProcessing` runs synchronously despite worker/parallel naming; `App.tsx` (10,825 lines) and `IPTVScreen.tsx` (7,100 lines) remain monolithic. |
 | M1 | Resolved | Both audio slots now receive `loop={isRepeating}`. |
 | M2 | Resolved | Repeat-all wraps at queue boundaries for gapless and crossfade next-track selection. |
 | M3 | Resolved | Crossfade starts playback on the preloaded incoming slot at volume 0, reads live refs (`playerVolumeRef`, `playbackSpeedRef`), uses `nextAvailableQueueIndex`, and cancels/mutes the inactive slot on pause, seek, manual track change, queue/library removal, repeat-one, sleep timer, and track end. |
@@ -2385,3 +2400,391 @@ Following the addition of explicit Stop controls in Music (`BottomDock` mini-pla
 - `npx tsc --noEmit`: **passed (0 errors)**.
 - `HOME=/tmp npm run lint`: **passed (0 errors, 0 warnings)**.
 - `npx patch-package --reverse && npx patch-package --error-on-fail`: **passed (all 3 patches clean; 54 lines in `react-native-vlc-media-player+1.0.98.patch`)**.
+
+---
+
+## Nineteenth-pass full-project audit (Open findings) - 2026-12-08
+
+Static full-project audit following TV UI/accessibility updates and `NEW_FEATURES.md` feature implementations. Findings below are formatted in structured, machine-parseable YAML alongside file links and remediation requirements so AI agents or contributors can implement fixes deterministically.
+
+### Summary Matrix (`V19-*`)
+
+| ID | Severity | Area | Primary Location(s) | Status |
+|---|---|---|---|---|
+| `V19-01` | Critical/High | Android TV / Navigation | [`App.tsx`](file:///Users/preethishchandray.b/Github/wavedeck/App.tsx#L756-L1031), [`App.tsx`](file:///Users/preethishchandray.b/Github/wavedeck/App.tsx#L7388-L7433) | Open |
+| `V19-02` | High | IPTV / Xtream Series | [`src/xtream.ts`](file:///Users/preethishchandray.b/Github/wavedeck/src/xtream.ts#L224-L235), [`IPTVScreen.tsx`](file:///Users/preethishchandray.b/Github/wavedeck/IPTVScreen.tsx#L537-L1187) | Open |
+| `V19-03` | High | IPTV / Xtream Parser | [`src/xtream.ts`](file:///Users/preethishchandray.b/Github/wavedeck/src/xtream.ts#L285-L386) | Open |
+| `V19-04` | High | Music / Batch Selection | [`App.tsx`](file:///Users/preethishchandray.b/Github/wavedeck/App.tsx#L6934-L6955), [`App.tsx`](file:///Users/preethishchandray.b/Github/wavedeck/App.tsx#L5627-L5744) | Open |
+| `V19-05` | Medium | IPTV / Stream Checker | [`IPTVScreen.tsx`](file:///Users/preethishchandray.b/Github/wavedeck/IPTVScreen.tsx#L2572-L2622) | Open |
+| `V19-06` | Medium | Cross-Tab Playback | [`App.tsx`](file:///Users/preethishchandray.b/Github/wavedeck/App.tsx#L2812-L3369), [`App.tsx`](file:///Users/preethishchandray.b/Github/wavedeck/App.tsx#L7388-L9491) | Open |
+| `V19-07` | Medium | Unified Backup & Restore | [`src/backup.ts`](file:///Users/preethishchandray.b/Github/wavedeck/src/backup.ts#L44-L112), [`App.tsx`](file:///Users/preethishchandray.b/Github/wavedeck/App.tsx#L6188-L6190), [`IPTVScreen.tsx`](file:///Users/preethishchandray.b/Github/wavedeck/IPTVScreen.tsx#L2129-L2141) | Open |
+| `V19-08` | Medium | Android / Back Navigation | [`App.tsx`](file:///Users/preethishchandray.b/Github/wavedeck/App.tsx#L952-L1031), [`App.tsx`](file:///Users/preethishchandray.b/Github/wavedeck/App.tsx#L8815-L9020) | Open |
+| `V19-09` | Medium | Music / Duplicate Pruner | [`App.tsx`](file:///Users/preethishchandray.b/Github/wavedeck/App.tsx#L6957-L6964), [`App.tsx`](file:///Users/preethishchandray.b/Github/wavedeck/App.tsx#L6434-L6510) | Open |
+| `V19-10` | Medium | IPTV / Timeline EPG Modal | [`TimelineEpgModal.tsx`](file:///Users/preethishchandray.b/Github/wavedeck/src/components/TimelineEpgModal.tsx#L59-L162) | Open |
+| `V19-11` | Low | Music / Notifications | [`App.tsx`](file:///Users/preethishchandray.b/Github/wavedeck/App.tsx#L1245-L1273) | Open |
+| `V19-12` | Low | Music / Equalizer | [`src/musicTypes.ts`](file:///Users/preethishchandray.b/Github/wavedeck/src/musicTypes.ts#L15-L20), [`App.tsx`](file:///Users/preethishchandray.b/Github/wavedeck/App.tsx#L2545-L2562) | Open |
+| `V19-13` | Low | Music / Batch Playlist UI | [`App.tsx`](file:///Users/preethishchandray.b/Github/wavedeck/App.tsx#L8965-L9015) | Open |
+| `V19-14` | Low | Architecture / Performance | [`src/playlistProcessing.ts`](file:///Users/preethishchandray.b/Github/wavedeck/src/playlistProcessing.ts#L1-L33), [`src/playlistProcessing.native.ts`](file:///Users/preethishchandray.b/Github/wavedeck/src/playlistProcessing.native.ts#L1-L33) | Open |
+
+### Machine-Readable Findings Specification (YAML)
+
+```yaml
+audit_version: 19
+audit_date: "2026-12-08"
+workspace_root: "/Users/preethishchandray.b/Github/wavedeck"
+review_type: "static_code_review"
+findings:
+  - id: "V19-01"
+    severity: "critical"
+    area: "android_tv_navigation"
+    status: "open"
+    title: "Android TV Settings BackHandler trap leaves a blank screen"
+    locations:
+      - file: "App.tsx"
+        lines: "612, 756-764, 952-1031, 7388-7433, 9489-9491"
+        symbols: ["isIptvTab", "isSettingsOpen", "onOpenSettings", "BackHandler", "hiddenTab"]
+    root_cause: >
+      When TV Settings opens via onOpenSettings (lines 7411-7417), both isIptvTab is set to false
+      and isSettingsOpen is set to true. Two separate BackHandler effects depend on isSettingsOpen:
+      lines 756-764 (returns to IPTV on TV) and lines 952-1031 (main handler with isSettingsOpen at
+      line 1026). Because React Native dispatches BackHandler listeners in LIFO order and lines
+      952-1031 register after lines 756-764, lines 998-1001 execute first and run
+      setIsSettingsOpen(false); return true; without calling setIsIptvTab(true), consuming the event
+      before lines 756-764 can run.
+    impact: >
+      Pressing the Android TV remote Back button inside Settings leaves both isSettingsOpen=false and
+      isIptvTab=false. IPTVScreen receives styles.hiddenTab (display: none, line 9490) and
+      BlurTargetView at line 7426 unmounts (!isTvDevice || isSettingsOpen is false), leaving a blank
+      screen with no reachable UI.
+    recommended_fix: >
+      Remove the standalone BackHandler effect at lines 756-764. Inside the main BackHandler at
+      lines 998-1001, execute if (isTvDevice) setIsIptvTab(true); alongside setIsSettingsOpen(false),
+      and add isTvDevice to the effect dependency array.
+    acceptance_criteria:
+      - "Pressing hardware Back inside Android TV Settings restores isIptvTab=true and closes Settings."
+      - "Only one BackHandler listener handles Settings dismissal in App.tsx."
+
+  - id: "V19-02"
+    severity: "high"
+    area: "iptv_xtream_series"
+    status: "open"
+    title: "Xtream Series attempts immediate playback on placeholder URL and shares VOD resume key across episodes"
+    locations:
+      - file: "src/xtream.ts"
+        lines: "224-235"
+        symbols: ["buildXtreamChannels"]
+      - file: "IPTVScreen.tsx"
+        lines: "537-561, 1103-1140, 1152-1187"
+        symbols: ["selectChannel", "vodResumePositions", "restoredVodChannelRef"]
+    root_cause: >
+      1) buildXtreamChannels assigns synthetic URL `${base}/series/${user}/${pass}/${seriesId}.m3u8`
+      to mediaType === 'series' items (src/xtream.ts:230). selectChannel (IPTVScreen.tsx:542) sets
+      selectedChannelId immediately before fetchXtreamSeriesEpisodes completes and before the user
+      selects an episode, causing the playback effect (lines 1103-1140) to call player.replace and
+      player.play() on the non-playable placeholder URL.
+      2) VOD resume persistence (lines 1152-1187) reads/writes settings.vodResumePositions keyed by
+      selectedChannel.id when selectedChannel.mediaType === 'series', causing every episode in the
+      same series to collide on the parent channel ID.
+    impact: >
+      Opening any Xtream series fires failed stream requests/loading spinners in the background and
+      restores or overwrites wrong playback timestamps across episodes.
+    recommended_fix: >
+      Do not write selectedChannelId or start playback in selectChannel when target.mediaType ===
+      'series' until an episode is selected (or guard the playback effect against un-selected series
+      containers). Key vodResumePositions by a stable episode identifier (e.g., episode stream URL or
+      `series:${channel.id}:ep:${episodeId}`) whenever activeEpisodePlayback is active.
+    acceptance_criteria:
+      - "Tapping an Xtream series opens the episode picker without issuing player.replace/VLC playback on placeholder .m3u8 URLs."
+      - "Playback position for Episode 1 does not overwrite or seek Episode 2."
+
+  - id: "V19-03"
+    severity: "high"
+    area: "iptv_xtream_parser"
+    status: "open"
+    title: "Xtream fetch silently masks HTTP/network errors and coerces Season/Episode 0 specials to 1"
+    locations:
+      - file: "src/xtream.ts"
+        lines: "285-323, 374-375"
+        symbols: ["fetchXtreamPlaylistSource", "fetchXtreamSeriesEpisodes"]
+    root_cause: >
+      1) All six fetchJsonWithTimeout calls in fetchXtreamPlaylistSource append .catch(() => [])
+      (lines 297, 302, 307, 312, 317, 322). Any network outage, timeout, DNS failure, or 5xx error
+      produces empty arrays and later throws "Xtream account returned no Live, VOD, or Series items."
+      2) Lines 374-375 evaluate `Number(ep.season ?? seasonKey) || 1` and
+      `Number(ep.episode_num ?? 0) || 1`, converting Season 0 / Episode 0 specials into 1.
+    impact: >
+      Connectivity or authentication failures look like empty playlists to users, and specials numbered
+      0 collide with S01/E01 titles and sort order.
+    recommended_fix: >
+      Use Promise.allSettled in fetchXtreamPlaylistSource so HTTP/network errors are surfaced if no
+      endpoint succeeds (or distinguish partial category failures cleanly). Replace `|| 1` with explicit
+      Number.isFinite checks so 0 remains 0 when present.
+    acceptance_criteria:
+      - "Network/auth errors from Xtream endpoints propagate an actionable network/HTTP error instead of an empty-items error."
+      - "Season 0 and Episode 0 values are preserved in XtreamEpisodeItem."
+
+  - id: "V19-04"
+    severity: "high"
+    area: "music_batch_operations"
+    status: "open"
+    title: "batchRemoveSelected pops N individual confirmations and races concurrent async mutations"
+    locations:
+      - file: "App.tsx"
+        lines: "6934-6955, 5627-5744"
+        symbols: ["batchRemoveSelected", "removeTrack"]
+    root_cause: >
+      After a single batch Alert/confirm prompt, executeRemoval (lines 6937-6944) loops over
+      selectedTracksList calling removeTrack(track). removeTrack (lines 5627-5744) opens its own
+      per-track Alert.alert / globalThis.confirm dialog (lines 5716-5744) and launches an un-awaited
+      async IIFE mutating ignoredDropSourcesRef, playbackQueueRef, files, and notice state independently.
+    impact: >
+      Users get N redundant dialogs, queue/ignore updates can race across concurrent IIFEs, and the
+      final summary notice is overwritten by `'Song removed from your offline library.'`.
+    recommended_fix: >
+      Implement a dedicated async removeTracksBatch(tracks, ignoreInDropFolder) helper that performs
+      one serialized updateLibrary pass, one updatePlaylists pass, one queue cleanup, batched file
+      deletion/revocation, and one completion notice without calling removeTrack per item.
+    acceptance_criteria:
+      - "Batch removal displays at most one confirmation prompt (or choice of Remove only / Remove & ignore when dropFolderUri applies)."
+      - "Queue, library, playlists, files, and UI notice reflect the full batch atomically."
+
+  - id: "V19-05"
+    severity: "medium"
+    area: "iptv_stream_checker"
+    status: "open"
+    title: "checkDeadStreams probes synthetic Xtream Series URLs and marks them dead"
+    locations:
+      - file: "IPTVScreen.tsx"
+        lines: "2517-2623"
+        symbols: ["checkDeadStreams"]
+    root_cause: >
+      checkDeadStreams iterates visibleChannels/accessibleChannels and runs HEAD/GET probes against
+      every HTTP channel.url (lines 2574-2622) without skipping mediaType === 'series', whose
+      top-level URL is a placeholder (src/xtream.ts:230) rather than a playable stream.
+    impact: >
+      Xtream series containers are falsely marked 'dead' in streamHealthByChannelId and inflate
+      unreachable counts.
+    recommended_fix: >
+      Skip channels where channel.mediaType === 'series' before HTTP probing in checkDeadStreams (or
+      report series/container entries separately).
+    acceptance_criteria:
+      - "Series container items are never marked 'dead' by checkDeadStreams."
+
+  - id: "V19-06"
+    severity: "medium"
+    area: "cross_tab_playback"
+    status: "open"
+    title: "Resuming Music does not pause background IPTV and hiddenTab uses display: none during active video playback"
+    locations:
+      - file: "App.tsx"
+        lines: "2812-2814, 3276-3303, 3351-3369, 7388-7394, 9489-9491"
+        symbols: ["playTrack", "resumeActivePlayback", "togglePlayback", "hiddenTab"]
+    root_cause: >
+      1) playTrack calls iptvMiniControlRef.current?.stopPlayback() (lines 2812-2814), discarding the
+      selected IPTV channel instead of pausing it, while resumeActivePlayback (lines 3276-3303) and
+      togglePlayback (lines 3351-3369) never pause active background IPTV playback.
+      2) When switching away from IPTV with keepPlayingAcrossTabs enabled, IPTVScreen's wrapper
+      receives styles.hiddenTab (`display: 'none'`, line 9490), which can detach Android VideoView /
+      VLCPlayer native video surfaces.
+    impact: >
+      Pressing Play on the Music dock/notification while background IPTV audio is playing causes both
+      audio streams to play simultaneously; returning to IPTV after display: none can lose video
+      surface rendering on Android.
+    recommended_fix: >
+      Expose pausePlayback (or toggle cleanly only when playing) on iptvMiniControlRef and call it in
+      both playTrack and resumeActivePlayback when iptvMiniState?.isPlaying is true. Replace
+      display: 'none' on IPTVScreen when keepPlayingAcrossTabs is active with an off-screen layout
+      (e.g., position: 'absolute', opacity: 0, width: 1, height: 1, pointerEvents: 'none').
+    acceptance_criteria:
+      - "Music Play/Resume pauses active background IPTV playback cleanly instead of overlapping."
+      - "Switching back to an active background IPTV stream restores video without surface loss."
+
+  - id: "V19-07"
+    severity: "medium"
+    area: "unified_backup_restore"
+    status: "open"
+    title: "Unified backup restore loses AI toggle persistence, leaves manual IPTV sources empty, weakly validates media entries, and writes plaintext Xtream passwords"
+    locations:
+      - file: "src/backup.ts"
+        lines: "44-51, 83-112"
+        symbols: ["buildUnifiedBackupPayload", "validMediaEntry"]
+      - file: "App.tsx"
+        lines: "6188-6190"
+        symbols: ["importLibraryBackup"]
+      - file: "IPTVScreen.tsx"
+        lines: "2129-2141"
+        symbols: ["shouldAutoRefresh"]
+    root_cause: >
+      1) App.tsx:6188-6190 calls setAiEnabled(app.aiEnabled) without writing MUSIC_AI_ENABLED_KEY to
+      AsyncStorage (unlike toggleAiFeatures at line 4657).
+      2) backup.ts:44-51 strips cachedContents; if restored settings have autoRefreshIntervalHours === -1
+      (Manual), IPTVScreen.tsx:2129-2141 skips initial refreshAll, leaving restored playlists empty.
+      3) validMediaEntry (backup.ts:105-112) only validates non-null id/name strings, allowing empty IDs
+      or malformed xtream/url fields to enter storage until normalized later.
+      4) buildUnifiedBackupPayload (backup.ts:83-88) exports plaintext xtream.username/password.
+    impact: >
+      Restored aiEnabled resets on restart; restored manual-refresh IPTV playlists look empty; invalid
+      media entries pass backup validation; exported JSON exposes IPTV credentials in plaintext.
+    recommended_fix: >
+      Persist MUSIC_AI_ENABLED_KEY when restoring app.aiEnabled; trigger a one-time refresh on restore
+      when sources have URLs/Xtream credentials and zero cached channels; harden validMediaEntry to
+      match storage.ts checks; add an export warning or optional credential redaction toggle.
+    acceptance_criteria:
+      - "Restored aiEnabled persists across app cold starts."
+      - "Restored URL/Xtream playlists with Manual refresh populate channels automatically once after restore."
+
+  - id: "V19-08"
+    severity: "medium"
+    area: "android_back_navigation"
+    status: "open"
+    title: "Music BackHandler ignores Smart Playlist Builder and Batch modals"
+    locations:
+      - file: "App.tsx"
+        lines: "527, 535-536, 952-1031, 8815, 8969, 9020"
+        symbols: ["isSmartBuilderOpen", "batchPlaylistModalOpen", "batchMetadataModalOpen", "BackHandler"]
+    root_cause: >
+      The Android hardwareBackPress handler at lines 952-1031 checks older modals but omits
+      isSmartBuilderOpen, batchPlaylistModalOpen, and batchMetadataModalOpen.
+    impact: >
+      Pressing Android Back while any of those modals is open modifies background browse/selection
+      state or exits the app instead of closing the top modal cleanly.
+    recommended_fix: >
+      Check batchMetadataModalOpen, batchPlaylistModalOpen, and isSmartBuilderOpen at the top of the
+      BackHandler handler and include them in the useEffect dependency array.
+    acceptance_criteria:
+      - "Hardware Back closes each new Music modal before touching underlying navigation state."
+
+  - id: "V19-09"
+    severity: "medium"
+    area: "music_duplicate_pruner"
+    status: "open"
+    title: "autoPruneDuplicates dispatches concurrent un-awaited keepDuplicateTrack calls"
+    locations:
+      - file: "App.tsx"
+        lines: "6957-6964, 6434-6510"
+        symbols: ["autoPruneDuplicates", "keepDuplicateTrack"]
+    root_cause: >
+      autoPruneDuplicates invokes keepDuplicateTrack(keeper, group) synchronously in a loop without
+      awaiting completion. Each call launches an independent async IIFE that updates playbackQueueRef,
+      incomingTrackRef checks, and notice strings concurrently.
+    impact: >
+      Multi-group auto-pruning can overwrite intermediate queue updates and produce out-of-order
+      completion notices.
+    recommended_fix: >
+      Return a Promise from keepDuplicateTrack and await each group sequentially in an async
+      autoPruneDuplicates (or compute one combined batch update across all duplicate groups).
+    acceptance_criteria:
+      - "Auto-pruning multiple duplicate groups executes sequentially or in one atomic library/playlist/queue transaction."
+
+  - id: "V19-10"
+    severity: "medium"
+    area: "iptv_timeline_epg"
+    status: "open"
+    title: "TimelineEpgModal uses a stale mount timestamp, caps rows silently at 45, and uses uneven TV D-pad geometry"
+    locations:
+      - file: "src/components/TimelineEpgModal.tsx"
+        lines: "59, 67-95, 116-162"
+        symbols: ["TimelineEpgModal", "anchorNow", "rows"]
+    root_cause: >
+      1) anchorNow is initialized via useState(() => Date.now()) (line 59) and never refreshed when
+      visible becomes true again.
+      2) Channel iteration stops at results.length >= 45 (line 118) with no indicator or pagination.
+      3) Programme cells rely on absolute left/width positioning inside each row, which causes
+      time-staggered columns where vertical D-pad navigation may jump unpredictably on Android TV.
+    impact: >
+      Re-opening the EPG grid shows an outdated now-line and stale past/live status; channels past the
+      45th matched channel are silently absent; TV D-pad navigation across multi-hour blocks is uneven.
+    recommended_fix: >
+      Reset anchorNow = Date.now() inside the visible effect (and optionally refresh on a 60s timer
+      while open); show a truncated-count indicator or "Load more" control beyond 45 rows; test/adjust
+      nextFocusUp/Down or TV focus hints per row.
+    acceptance_criteria:
+      - "Re-opening TimelineEpgModal updates anchorNow, live badges, and nowOffsetPx immediately."
+      - "Users are informed when matched guide rows exceed the display cap (or can page through all rows)."
+
+  - id: "V19-11"
+    severity: "low"
+    area: "music_notifications"
+    status: "open"
+    title: "updateNotification hardcodes skipInterval: 15 instead of skipIntervalSeconds"
+    locations:
+      - file: "App.tsx"
+        lines: "1245-1273"
+        symbols: ["updateNotification", "buildPlaybackNotificationPayload"]
+    root_cause: >
+      Line 1271 passes literal skipInterval: 15 into buildPlaybackNotificationPayload instead of
+      reading skipIntervalRef.current / skipIntervalSeconds.
+    impact: >
+      Changing Skip Interval in Settings (e.g., to 5s, 10s, 30s) does not update lock-screen / system
+      notification skip actions.
+    recommended_fix: >
+      Track skipIntervalSeconds in a ref (skipIntervalRef), pass skipInterval: skipIntervalRef.current,
+      and refresh active notification metadata when skipIntervalSeconds changes.
+
+  - id: "V19-12"
+    severity: "low"
+    area: "music_equalizer"
+    status: "open"
+    title: "Route-based EQ auto-switch clears manual preampDb back to 0 dB"
+    locations:
+      - file: "src/musicTypes.ts"
+        lines: "15-20"
+        symbols: ["CustomEqualizerPreset"]
+      - file: "App.tsx"
+        lines: "396, 2545-2562"
+        symbols: ["computeCombinedPreampGain", "changeEqualizerSettings"]
+    root_cause: >
+      CustomEqualizerPreset lacks a preampDb property and line 2559 calls
+      changeEqualizerSettings({ enabled: true, bands: [...matched.bands] }), dropping any existing
+      equalizerSettings.preampDb so manualPreampDb falls back to 0 (line 396).
+    impact: >
+      Headphone/Bluetooth auto-switching unexpectedly changes overall preamp loudness when user has set
+      manual preamp gain.
+    recommended_fix: >
+      Preserve current preampDb via a ref when auto-switching routes, or store optional preampDb inside
+      CustomEqualizerPreset.
+
+  - id: "V19-13"
+    severity: "low"
+    area: "music_batch_ui"
+    status: "open"
+    title: "Batch Add to Playlist modal lacks an empty state when no manual playlists exist"
+    locations:
+      - file: "App.tsx"
+        lines: "8965-9015"
+        symbols: ["batchPlaylistModalOpen"]
+    root_cause: >
+      ScrollView (lines 8991-9012) maps playlists.filter((p) => !p.generatedByAi) without rendering an
+      empty-state view or create-playlist action when the filtered array is empty.
+    impact: >
+      Opening Batch Add to Playlist with zero manual playlists shows an empty white/dark sheet body.
+    recommended_fix: >
+      Render a descriptive empty state plus a "New playlist" shortcut button that creates a playlist
+      from selectedTrackIds.
+
+  - id: "V19-14"
+    severity: "low"
+    area: "architecture_and_performance"
+    status: "open"
+    title: "Synchronous M3U parsing under parallel/worker module naming and large monolithic screens"
+    locations:
+      - file: "src/playlistProcessing.ts"
+        lines: "1-33"
+      - file: "src/playlistProcessing.native.ts"
+        lines: "1-33"
+      - file: "App.tsx"
+        lines: "1-10825"
+      - file: "IPTVScreen.tsx"
+        lines: "1-7100"
+    root_cause: >
+      Both playlistProcessing modules invoke parseM3uEntries and finalizeM3uChannels synchronously on
+      the JS thread despite worker/parallel function naming; App.tsx and IPTVScreen.tsx have grown
+      to 10,825 and 7,100 lines respectively.
+    impact: >
+      Very large M3U payloads block JS frame ticks during parse/finalize, and feature/modal coupling in
+      monolithic screen files increases regression risk across edits.
+    recommended_fix: >
+      Yield between chunks with setTimeout(0) / InteractionManager or offload heavy M3U parsing via
+      native/worker threads if multi-10k playlists show UI jank, and incrementally extract standalone
+      modals/hooks into src/components/ and src/hooks/.
+```

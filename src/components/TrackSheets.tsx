@@ -120,6 +120,7 @@ export function TrackOptionsSheet({
   onAddToQueue,
   onPlayNext,
   onToggleFavorite,
+  onToggleRememberPosition,
   onOpenBookmarks,
   onManagePlaylists,
   onEditMetadata,
@@ -136,6 +137,7 @@ export function TrackOptionsSheet({
   onAddToQueue: () => void;
   onPlayNext?: () => void;
   onToggleFavorite?: () => void;
+  onToggleRememberPosition?: () => void;
   onOpenBookmarks?: () => void;
   onManagePlaylists: () => void;
   onEditMetadata: () => void;
@@ -183,6 +185,17 @@ export function TrackOptionsSheet({
                 label={track?.favorite ? 'Remove from favorites' : 'Add to favorites'}
                 styles={styles}
                 onPress={onToggleFavorite}
+              />
+            )}
+            {onToggleRememberPosition && (
+              <Option
+                label={
+                  track?.rememberPosition
+                    ? 'Remember playback position ✓'
+                    : 'Remember playback position'
+                }
+                styles={styles}
+                onPress={onToggleRememberPosition}
               />
             )}
             {onOpenBookmarks && (

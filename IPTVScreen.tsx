@@ -11,7 +11,7 @@ import {
   type DRMOptions,
   type VideoSource,
 } from "expo-video";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type MutableRefObject } from "react";
 import {
   ActivityIndicator,
   Alert,
@@ -30,15 +30,24 @@ import {
 import { VolumeManager } from "react-native-volume-manager";
 import IPTVCastControls from "./IPTVCastControls";
 import Pressable from "./src/TVFocusablePressable";
+import { TimelineEpgModal } from "./src/components/TimelineEpgModal";
 import VlcStreamPlayer from "./src/components/VlcStreamPlayer";
 import {
   type Channel,
+  type ChannelMediaType,
   classifyWebPlaybackError,
   getUnsupportedPlaybackOptionError,
   type PlaylistSource,
   resolveDrmType,
   validateHttpUrl,
 } from "./src/playlist";
+import {
+  buildXtreamXmltvUrl,
+  fetchXtreamPlaylistSource,
+  fetchXtreamSeriesEpisodes,
+  normalizeXtreamServerUrl,
+  type XtreamEpisodeItem,
+} from "./src/xtream";
 import {
   parseM3uParallel,
   processChannelView,
@@ -185,6 +194,35 @@ async function loadPlaylist(
   source: PlaylistSource,
   refresh = false,
 ): Promise<LoadedSource> {
+  if (source.xtream) {
+    if (!refresh && source.cachedContents) {
+      try {
+        const cached = JSON.parse(source.cachedContents) as {
+          xtreamCachedChannels?: Channel[];
+        };
+        if (Array.isArray(cached.xtreamCachedChannels) && cached.xtreamCachedChannels.length > 0) {
+          return {
+            source,
+            channels: cached.xtreamCachedChannels,
+            invalidStreams: 0,
+          };
+        }
+      } catch {
+        // Fall through to live Xtream API refresh if cache JSON is invalid.
+      }
+    }
+    const parsed = await fetchXtreamPlaylistSource(source, SOURCE_FETCH_TIMEOUT_MS);
+    return {
+      source: {
+        ...source,
+        contents: undefined,
+        cachedContents: JSON.stringify({ xtreamCachedChannels: parsed.channels }),
+        cachedAt: Date.now(),
+      },
+      ...parsed,
+    };
+  }
+
   if (refresh && source.url) {
     const contents = await fetchText(source.url, source.name);
     const parsed = await parseM3uParallel(contents, source.id, source.url);
@@ -295,6 +333,9 @@ export default function IPTVScreen({
   theme,
   sleepTimerRemainingMinutes = 0,
   sleepTimerPauseVersion = 0,
+  restoreVersion = 0,
+  onMiniPlayerStateChange,
+  miniControlRef,
   onOpenSleepTimer,
   onOpenSettings,
   onActivateTab,
@@ -306,6 +347,22 @@ export default function IPTVScreen({
   theme: ThemeMode;
   sleepTimerRemainingMinutes?: number;
   sleepTimerPauseVersion?: number;
+  restoreVersion?: number;
+  onMiniPlayerStateChange?: (
+    state: {
+      channelName: string;
+      group?: string;
+      programmeTitle?: string;
+      isPlaying: boolean;
+      mediaType?: string;
+      keepPlayingAcrossTabs: boolean;
+    } | null,
+  ) => void;
+  miniControlRef?: MutableRefObject<{
+    togglePlayPause: () => void;
+    stopPlayback: () => void;
+    toggleKeepAcrossTabs: () => void;
+  } | null>;
   onOpenSleepTimer?: () => void;
   onOpenSettings?: () => void;
   onActivateTab?: () => void;
@@ -327,9 +384,33 @@ export default function IPTVScreen({
   const [sourceType, setSourceType] = useState<"playlist" | "guide">(
     "playlist",
   );
+  const [playlistInputMode, setPlaylistInputMode] = useState<"m3u" | "xtream">("m3u");
   const [sourceName, setSourceName] = useState("");
   const [sourceUrl, setSourceUrl] = useState("");
   const [sourceContents, setSourceContents] = useState("");
+  const [xtreamServerUrl, setXtreamServerUrl] = useState("");
+  const [xtreamUsername, setXtreamUsername] = useState("");
+  const [xtreamPassword, setXtreamPassword] = useState("");
+  const [xtreamIncludeEpg, setXtreamIncludeEpg] = useState(true);
+  const [mediaTypeFilter, setMediaTypeFilter] = useState<"all" | ChannelMediaType>("all");
+  const [epgGridOpen, setEpgGridOpen] = useState(false);
+  const [keepPlayingAcrossTabs, setKeepPlayingAcrossTabs] = useState(false);
+  const [catchupPlayback, setCatchupPlayback] = useState<{
+    channelId: string;
+    title: string;
+    url: string;
+  } | null>(null);
+  const [seriesEpisodesModal, setSeriesEpisodesModal] = useState<{
+    channel: Channel;
+    episodes: XtreamEpisodeItem[];
+  } | null>(null);
+  const [activeEpisodePlayback, setActiveEpisodePlayback] = useState<{
+    channelId: string;
+    title: string;
+    url: string;
+  } | null>(null);
+  const restoredVodChannelRef = useRef<string | null>(null);
+  const lastVodSaveSecondRef = useRef<number>(0);
   const [channelSortOrder, setChannelSortOrder] = useState<ChannelSortOrder>(
     "asc",
   );
@@ -443,10 +524,41 @@ export default function IPTVScreen({
     updateSettings({ ...additionalSettings, activeSourceId });
   };
 
+  const allChannelsRef = useRef<Channel[]>([]);
   const selectChannel = useCallback((channelId: string | null) => {
+    setCatchupPlayback(null);
+    setActiveEpisodePlayback(null);
+    restoredVodChannelRef.current = null;
     if (!channelId) {
       updateSettings({ selectedChannelId: null });
       return;
+    }
+    const target = allChannelsRef.current.find((c) => c.id === channelId);
+    if (target?.mediaType === "series" && target.seriesId) {
+      const source = sourcesRef.current.find((s) => s.id === target.sourceId);
+      if (source?.xtream) {
+        const creds = source.xtream;
+        const seriesId = target.seriesId;
+        updateSettings({ selectedChannelId: channelId });
+        setNotice(`Loading episodes for "${target.name}"…`);
+        void fetchXtreamSeriesEpisodes(creds, seriesId, REQUEST_TIMEOUT_MS)
+          .then((episodes) => {
+            if (episodes.length > 0) {
+              setNotice("");
+              setSeriesEpisodesModal({ channel: target, episodes });
+            } else {
+              setNotice(`No episodes returned for "${target.name}".`);
+            }
+          })
+          .catch((epError: unknown) => {
+            setError(
+              epError instanceof Error
+                ? epError.message
+                : `Could not load episodes for "${target.name}".`,
+            );
+          });
+        return;
+      }
     }
     const existingRecent = settingsRef.current.recentChannelIds ?? [];
     const nextRecent = [
@@ -543,10 +655,11 @@ export default function IPTVScreen({
     saveFavoriteChannelIds([...next]);
   };
 
-  const allChannels = useMemo(
-    () => loadedSources.flatMap(({ channels }) => channels),
-    [loadedSources],
-  );
+  const allChannels = useMemo(() => {
+    const merged = loadedSources.flatMap(({ channels }) => channels);
+    allChannelsRef.current = merged;
+    return merged;
+  }, [loadedSources]);
   const isParentalLocked = Boolean(settings.parentalPinHash) && !parentalUnlocked;
   const accessibleChannels = useMemo(() => {
     if (!isParentalLocked) return allChannels;
@@ -596,10 +709,28 @@ export default function IPTVScreen({
       .map((id) => byId.get(id))
       .filter((channel): channel is Channel => Boolean(channel));
   }, [accessibleChannels, settings.recentChannelIds]);
+  const mediaCounts = useMemo(() => {
+    let live = 0;
+    let vod = 0;
+    let series = 0;
+    for (const channel of accessibleChannels) {
+      if (channel.mediaType === "vod") vod += 1;
+      else if (channel.mediaType === "series") series += 1;
+      else live += 1;
+    }
+    return { all: accessibleChannels.length, live, vod, series };
+  }, [accessibleChannels]);
+  const mediaFilteredChannels = useMemo(() => {
+    if (mediaTypeFilter === "all") return accessibleChannels;
+    return accessibleChannels.filter((channel) => {
+      const kind = channel.mediaType ?? "live";
+      return kind === mediaTypeFilter;
+    });
+  }, [accessibleChannels, mediaTypeFilter]);
   useEffect(() => {
     let cancelled = false;
     const timeout = setTimeout(() => {
-      void processChannelView(accessibleChannels, settings.activeSourceId, {
+      void processChannelView(mediaFilteredChannels, settings.activeSourceId, {
         query: settings.search,
         group: groupFilter,
         country: countryFilter,
@@ -626,7 +757,7 @@ export default function IPTVScreen({
       clearTimeout(timeout);
     };
   }, [
-    accessibleChannels,
+    mediaFilteredChannels,
     channelSortOrder,
     countryFilter,
     groupFilter,
@@ -665,9 +796,30 @@ export default function IPTVScreen({
       setLanguageFilter(null);
     }
   }, [languageFilter, languageOptions]);
-  const selectedChannel =
+  const rawSelectedChannel =
     accessibleChannels.find((channel) => channel.id === settings.selectedChannelId) ??
       null;
+  const selectedChannel = useMemo(() => {
+    if (!rawSelectedChannel) return null;
+    if (catchupPlayback && catchupPlayback.channelId === rawSelectedChannel.id) {
+      return {
+        ...rawSelectedChannel,
+        url: catchupPlayback.url,
+        fallbackUrls: undefined,
+      };
+    }
+    if (activeEpisodePlayback && activeEpisodePlayback.channelId === rawSelectedChannel.id) {
+      return {
+        ...rawSelectedChannel,
+        name: `${rawSelectedChannel.name} · ${activeEpisodePlayback.title}`,
+        url: activeEpisodePlayback.url,
+        fallbackUrls: undefined,
+      };
+    }
+    return rawSelectedChannel;
+  }, [activeEpisodePlayback, catchupPlayback, rawSelectedChannel]);
+  const isPlaybackActiveHere =
+    active || (keepPlayingAcrossTabs && Boolean(selectedChannel) && !selectedChannel?.streamError);
   const channelOverride = selectedChannel &&
     playbackOverride?.channelId === selectedChannel.id
     ? playbackOverride
@@ -779,21 +931,21 @@ export default function IPTVScreen({
 
   useEffect(() => {
     player.staysActiveInBackground = Boolean(
-      active &&
+      isPlaybackActiveHere &&
         selectedChannel &&
         !selectedChannel.streamError &&
         !isCasting &&
         !isUsingVlc &&
         isPlaying,
     );
-  }, [active, isCasting, isPlaying, isUsingVlc, player, selectedChannel]);
+  }, [isCasting, isPlaybackActiveHere, isPlaying, isUsingVlc, player, selectedChannel]);
 
   useEffect(() => {
     if (nativeIsPlaying) {
       systemPausedNativeRef.current = false;
       nativeDesiredPlayingRef.current = true;
     } else if (
-      active &&
+      isPlaybackActiveHere &&
       !isCasting &&
       !isUsingVlc &&
       !systemPausedNativeRef.current &&
@@ -801,7 +953,7 @@ export default function IPTVScreen({
     ) {
       nativeDesiredPlayingRef.current = false;
     }
-  }, [active, isCasting, isUsingVlc, nativeIsPlaying, status]);
+  }, [isCasting, isPlaybackActiveHere, isUsingVlc, nativeIsPlaying, status]);
 
   const activateVlcCandidate = useCallback(
     (
@@ -866,7 +1018,7 @@ export default function IPTVScreen({
 
   useEffect(() => {
     player.timeUpdateEventInterval =
-      active && !isCasting && selectedChannel && !selectedChannel.streamError &&
+      isPlaybackActiveHere && !isCasting && selectedChannel && !selectedChannel.streamError &&
         !isUsingVlc
         ? 1
         : 0;
@@ -878,7 +1030,7 @@ export default function IPTVScreen({
       nativeLoadingTimerRef.current = null;
     };
 
-    if (!active || isCasting) {
+    if (!isPlaybackActiveHere || isCasting) {
       if (retryTimerRef.current) clearTimeout(retryTimerRef.current);
       retryTimerRef.current = null;
       setIsRetrying(false);
@@ -990,12 +1142,49 @@ export default function IPTVScreen({
   }, [
     player,
     activateVlcCandidate,
-    active,
+    isPlaybackActiveHere,
     isCasting,
     isUsingVlc,
     selectedChannel,
     selectedSourceKey,
   ]);
+
+  // VOD / Series position resume on readyToPlay and periodic persistence
+  useEffect(() => {
+    if (!selectedChannel || isUsingVlc) return;
+    const isSeekableVod =
+      selectedChannel.mediaType === "vod" || selectedChannel.mediaType === "series";
+    if (!isSeekableVod) return;
+    if (
+      status === "readyToPlay" &&
+      restoredVodChannelRef.current !== selectedChannel.id
+    ) {
+      restoredVodChannelRef.current = selectedChannel.id;
+      const savedPos = settingsRef.current.vodResumePositions?.[selectedChannel.id];
+      if (typeof savedPos === "number" && savedPos > 5) {
+        try {
+          player.currentTime = savedPos;
+        } catch {
+          // Best-effort seek restore.
+        }
+      }
+    }
+  }, [isUsingVlc, player, selectedChannel, status]);
+
+  useEffect(() => {
+    if (!selectedChannel || isUsingVlc || !nativeIsPlaying) return;
+    const isSeekableVod =
+      selectedChannel.mediaType === "vod" || selectedChannel.mediaType === "series";
+    if (!isSeekableVod || currentTime < 5) return;
+    const rounded = Math.floor(currentTime);
+    if (Math.abs(rounded - lastVodSaveSecondRef.current) < 10) return;
+    lastVodSaveSecondRef.current = rounded;
+    const nextMap = {
+      ...(settingsRef.current.vodResumePositions ?? {}),
+      [selectedChannel.id]: rounded,
+    };
+    updateSettings({ vodResumePositions: nextMap });
+  }, [currentTime, isUsingVlc, nativeIsPlaying, selectedChannel, updateSettings]);
 
   useEffect(() => {
     if (!active || isCasting || !selectedChannel || isUsingVlc) return;
@@ -1367,13 +1556,45 @@ export default function IPTVScreen({
   }, [active, selectedChannel]);
 
   useEffect(() => {
-    if (Platform.OS !== "android" || !active || !isPlayerFullscreen) return;
+    if (Platform.OS !== "android" || !active) return;
     const subscription = BackHandler.addEventListener("hardwareBackPress", () => {
-      setIsPlayerFullscreen(false);
-      return true;
+      if (epgGridOpen) {
+        setEpgGridOpen(false);
+        return true;
+      }
+      if (seriesEpisodesModal) {
+        setSeriesEpisodesModal(null);
+        return true;
+      }
+      if (sourceModalOpen || filterPicker !== null || utilityModal !== null) {
+        return false;
+      }
+      if (playerMenu !== null) {
+        setPlayerMenu(null);
+        return true;
+      }
+      if (showEpgOverlay) {
+        setShowEpgOverlay(false);
+        return true;
+      }
+      if (isPlayerFullscreen) {
+        setIsPlayerFullscreen(false);
+        return true;
+      }
+      return false;
     });
     return () => subscription.remove();
-  }, [active, isPlayerFullscreen]);
+  }, [
+    active,
+    epgGridOpen,
+    filterPicker,
+    isPlayerFullscreen,
+    playerMenu,
+    seriesEpisodesModal,
+    showEpgOverlay,
+    sourceModalOpen,
+    utilityModal,
+  ]);
 
   const adjustVolume = useCallback((delta: number) => {
     const nextVolume = Math.max(0, Math.min(1, Math.round((systemVolume + delta) * 10) / 10));
@@ -1933,7 +2154,7 @@ export default function IPTVScreen({
     return () => {
       cancelled = true;
     };
-  }, [onSettingsChange, refreshAll]);
+  }, [onSettingsChange, refreshAll, restoreVersion]);
 
   useEffect(() => {
     if (isOffline || isLoading || !pendingOnlineRefreshRef.current) return;
@@ -1948,6 +2169,56 @@ export default function IPTVScreen({
     setNotice("");
     setIsAdding(true);
     try {
+      if (sourceType === "playlist" && playlistInputMode === "xtream") {
+        const serverUrl = normalizeXtreamServerUrl(xtreamServerUrl);
+        const username = xtreamUsername.trim();
+        const password = xtreamPassword;
+        if (!username) {
+          throw new Error("Enter your Xtream Codes username.");
+        }
+        const id = createId();
+        const creds = { serverUrl, username, password };
+        const name =
+          sourceName.trim() ||
+          new URL(serverUrl).hostname ||
+          `Xtream ${sourcesRef.current.length + 1}`;
+        const source: PlaylistSource = { id, name, xtream: creds };
+        const loaded = await loadPlaylist(source);
+        await updatePersistedSources((current) => [...current, loaded.source]);
+        setLoadedSources((current) => [...current, loaded]);
+        setCountryFilter(null);
+        setLanguageFilter(null);
+        selectSource("all", {
+          selectedChannelId: loaded.channels[0]?.id ?? null,
+        });
+        let guideNote = "";
+        if (xtreamIncludeEpg) {
+          try {
+            const epgSource: GuideSource = {
+              id: createId(),
+              name: `${name} EPG`,
+              url: buildXtreamXmltvUrl(creds),
+            };
+            const loadedGuide = await loadGuide(epgSource);
+            await updatePersistedGuideSources((current) => [
+              ...current,
+              loadedGuide.source,
+            ]);
+            setLoadedGuides((current) => [...current, loadedGuide]);
+            guideNote = ` Added ${loadedGuide.programmes.length} EPG programmes.`;
+          } catch {
+            guideNote = " Could not auto-load Xtream XMLTV guide.";
+          }
+        }
+        setNotice(`Added ${loaded.channels.length} Xtream items from ${name}.${guideNote}`);
+        setSourceName("");
+        setXtreamServerUrl("");
+        setXtreamUsername("");
+        setXtreamPassword("");
+        setSourceModalOpen(false);
+        return;
+      }
+
       const url = sourceUrl.trim() ? validateHttpUrl(sourceUrl) : undefined;
       const contents = sourceContents.trim() || undefined;
       if (!url && !contents) {
@@ -2490,6 +2761,13 @@ export default function IPTVScreen({
     const activeRow = settings.selectedChannelId === item.id;
     const isFavorite = favoriteChannelIdSet.has(item.id);
     const health = streamHealthByChannelId[item.id];
+    const rowAccessibilityLabel = item.streamError
+      ? `${item.name}, error: ${item.streamError}`
+      : health === "dead"
+      ? `${item.name}, unreachable`
+      : item.group
+      ? `${item.name}, ${item.group}${activeRow ? ", playing" : ""}`
+      : `${item.name}${activeRow ? ", playing" : ""}`;
     return (
       <View
         style={[
@@ -2499,9 +2777,8 @@ export default function IPTVScreen({
       >
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel={item.streamError
-            ? `${item.name}, error: ${item.streamError}`
-            : item.name}
+          accessibilityLabel={rowAccessibilityLabel}
+          accessibilityHint="Selects and plays this channel."
           accessibilityState={{ selected: activeRow }}
           onPress={() => selectChannel(item.id)}
           style={({ pressed }) => [
@@ -2558,6 +2835,8 @@ export default function IPTVScreen({
             <Pressable
               accessibilityRole="button"
               accessibilityLabel={`Move ${item.name} up`}
+              accessibilityHint="Moves this channel earlier in favourites."
+              accessibilityState={{ disabled: index === 0 }}
               disabled={index === 0}
               onPress={() =>
                 saveFavoriteChannelIds(
@@ -2570,6 +2849,8 @@ export default function IPTVScreen({
             <Pressable
               accessibilityRole="button"
               accessibilityLabel={`Move ${item.name} down`}
+              accessibilityHint="Moves this channel later in favourites."
+              accessibilityState={{ disabled: index === favoriteChannels.length - 1 }}
               disabled={index === favoriteChannels.length - 1}
               onPress={() =>
                 saveFavoriteChannelIds(
@@ -2586,6 +2867,9 @@ export default function IPTVScreen({
           accessibilityLabel={isFavorite
             ? `Remove ${item.name} from favourites`
             : `Add ${item.name} to favourites`}
+          accessibilityHint={isFavorite
+            ? "Removes this channel from quick access favourites."
+            : "Saves this channel to quick access favourites."}
           accessibilityState={{ selected: isFavorite }}
           onPress={() => toggleFavorite(item.id)}
           style={({ pressed }) => [
@@ -2603,6 +2887,43 @@ export default function IPTVScreen({
     setStreamHealthByChannelId({});
     return refreshAll(sourcesRef.current, guideSourcesRef.current, true);
   };
+
+  useEffect(() => {
+    if (!onMiniPlayerStateChange) return;
+    if (!selectedChannel || selectedChannel.streamError) {
+      onMiniPlayerStateChange(null);
+      return;
+    }
+    onMiniPlayerStateChange({
+      channelName: selectedChannel.name,
+      group: selectedChannel.group,
+      programmeTitle: catchupPlayback?.title ?? programmeGuide[0]?.title,
+      isPlaying,
+      mediaType: catchupPlayback
+        ? "catchup"
+        : selectedChannel.mediaType ?? "live",
+      keepPlayingAcrossTabs,
+    });
+  }, [
+    catchupPlayback,
+    isPlaying,
+    keepPlayingAcrossTabs,
+    onMiniPlayerStateChange,
+    programmeGuide,
+    selectedChannel,
+  ]);
+
+  useEffect(() => {
+    if (!miniControlRef) return;
+    miniControlRef.current = {
+      togglePlayPause,
+      stopPlayback,
+      toggleKeepAcrossTabs: () => setKeepPlayingAcrossTabs((value) => !value),
+    };
+    return () => {
+      miniControlRef.current = null;
+    };
+  }, [miniControlRef, stopPlayback, togglePlayPause]);
 
   return (
     <View style={styles.app}>
@@ -2626,6 +2947,18 @@ export default function IPTVScreen({
                 </Text>
               </View>
               <View style={styles.headerActions}>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="TV schedule timeline grid and catch-up"
+                  accessibilityHint="Browse horizontal EPG timeline across channels and play catch-up programmes."
+                  onPress={() => setEpgGridOpen(true)}
+                  style={({ pressed }) => [
+                    styles.headerSecondaryButton,
+                    pressed && styles.pressed,
+                  ]}
+                >
+                  <Text style={styles.headerSecondaryButtonText}>TV Grid</Text>
+                </Pressable>
                 <Pressable
                   accessibilityRole="button"
                   accessibilityLabel="What's on now live guide"
@@ -2730,7 +3063,7 @@ export default function IPTVScreen({
                           key={`${selectedChannel.id}:${vlcRetryKey}`}
                           uri={vlcStreamUrl}
                           playbackOptions={selectedChannel.playbackOptions}
-                          paused={!active || !vlcIsPlaying || isCasting}
+                          paused={!isPlaybackActiveHere || !vlcIsPlaying || isCasting}
                           retryKey={vlcRetryKey}
                           resizeMode={settings.videoContentFit ?? "contain"}
                           selectedAudioTrackId={vlcAudioTrackId}
@@ -2753,7 +3086,7 @@ export default function IPTVScreen({
                           fullscreenOptions={{ enable: !isAndroidTv }}
                           allowsPictureInPicture={Platform.OS !== "web" &&
                             !isTvDevice &&
-                            active &&
+                            isPlaybackActiveHere &&
                             !isCasting &&
                             isPlaying}
                           startsPictureInPictureAutomatically={
@@ -2780,8 +3113,62 @@ export default function IPTVScreen({
                       </Text>
                     </View>
                   )}
+                {selectedChannel && settings.showStreamDiagnostics ? (() => {
+                  const candidateTotal = 1 + (selectedChannel.fallbackUrls?.length ?? 0);
+                  const activeUrl =
+                    activeStreamUrlRef.current ??
+                    vlcStreamUrl ??
+                    selectedChannel.url;
+                  const cap = QUALITY_LIMITS[qualityLimitIndexRef.current];
+                  let hostLabel = "";
+                  try {
+                    const parsed = new URL(activeUrl);
+                    hostLabel = `${parsed.protocol.replace(":", "").toUpperCase()} · ${parsed.host}`;
+                  } catch {
+                    hostLabel = activeUrl.slice(0, 40);
+                  }
+                  const engineLabel = isCasting
+                    ? "Chromecast"
+                    : Platform.OS === "web"
+                    ? "Web Video"
+                    : isUsingVlc
+                    ? "VLC"
+                    : "expo-video";
+                  const modeLabel = catchupPlayback
+                    ? "CATCH-UP"
+                    : (selectedChannel.mediaType ?? "live").toUpperCase();
+                  return (
+                    <View accessibilityLiveRegion="polite" style={styles.diagnosticsOverlay}>
+                      <Text style={styles.diagnosticsTitle}>
+                        STREAM STATS · {engineLabel} ({modeLabel})
+                      </Text>
+                      <Text style={styles.diagnosticsLine}>
+                        Cap: {cap ? `${cap.height}p` : "Auto"} · Feed #{streamIndexRef.current + 1}/{candidateTotal} · Retry {retryAttemptRef.current}/{MAX_RETRIES_PER_STREAM}
+                      </Text>
+                      <Text numberOfLines={1} style={styles.diagnosticsLine}>
+                        {hostLabel}
+                      </Text>
+                    </View>
+                  );
+                })() : null}
+                {selectedChannel && catchupPlayback ? (
+                  <View style={styles.catchupBanner}>
+                    <Text numberOfLines={1} style={styles.catchupBannerText}>
+                      ⟲ Catch-Up: {catchupPlayback.title}
+                    </Text>
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel="Return to live stream"
+                      onPress={() => setCatchupPlayback(null)}
+                      style={styles.catchupLiveButton}
+                    >
+                      <Text style={styles.catchupLiveText}>LIVE</Text>
+                    </Pressable>
+                  </View>
+                ) : null}
                 {selectedChannel && showEpgOverlay ? (
                   <View
+                    accessibilityLiveRegion="polite"
                     style={[
                       styles.epgOverlay,
                       isPlayerFullscreen && styles.epgOverlayFullscreen,
@@ -2793,7 +3180,9 @@ export default function IPTVScreen({
                       </Text>
                       <Pressable
                         accessibilityRole="button"
-                        accessibilityLabel="Hide guide overlay"
+                        accessibilityLabel="Close live guide overlay"
+                        accessibilityHint="Hides the programme overlay and returns to playback controls."
+                        hasTVPreferredFocus={isAndroidTv && !isPlayerFullscreen}
                         onPress={() => setShowEpgOverlay(false)}
                         style={styles.epgOverlayClose}
                       >
@@ -2835,19 +3224,26 @@ export default function IPTVScreen({
                 ) : null}
                 {selectedChannel && isPlayerFullscreen ? (
                   showTvOverlayControls ? (
-                    <View style={styles.tvHudBar}>
+                    <View accessibilityRole="toolbar" style={styles.tvHudBar}>
                       <View style={styles.tvHudHeader}>
                         <View style={styles.tvHudInfo}>
                           <Text style={styles.tvHudTitle} numberOfLines={1}>
                             {selectedChannel.name}
                           </Text>
                           <Text style={styles.tvHudSub} numberOfLines={1}>
-                            {programmeGuide[0]
+                            {catchupPlayback
+                              ? `⟲ CATCH-UP: ${catchupPlayback.title}`
+                              : activeEpisodePlayback
+                              ? `SERIES · ${activeEpisodePlayback.title}`
+                              : programmeGuide[0]
                               ? `NOW: ${programmeGuide[0].title}`
                               : selectedChannel.group || "Live TV"}
                           </Text>
                         </View>
-                        <View style={styles.tvHudVolumeBadge}>
+                        <View
+                          accessibilityLiveRegion="polite"
+                          style={styles.tvHudVolumeBadge}
+                        >
                           <Text style={styles.tvHudVolumeText}>
                             {isMuted ? "MUTED" : `VOL ${volumePercent}%`}
                           </Text>
@@ -2857,6 +3253,7 @@ export default function IPTVScreen({
                         <Pressable
                           accessibilityRole="button"
                           accessibilityLabel={isPlaying ? "Pause playback" : "Play playback"}
+                          accessibilityHint="Toggles playback in fullscreen."
                           hasTVPreferredFocus={isAndroidTv && isPlayerFullscreen}
                           disabled={isCasting}
                           onPress={togglePlayPause}
@@ -2873,6 +3270,7 @@ export default function IPTVScreen({
                         <Pressable
                           accessibilityRole="button"
                           accessibilityLabel="Stop playback"
+                          accessibilityHint="Stops playback and closes the channel view."
                           onPress={stopPlayback}
                           style={({ pressed }) => [styles.tvHudButton, pressed && styles.pressed]}
                         >
@@ -2881,6 +3279,7 @@ export default function IPTVScreen({
                         <Pressable
                           accessibilityRole="button"
                           accessibilityLabel="Previous channel"
+                          accessibilityHint="Switches to the previous channel in the current list."
                           onPress={() => stepChannel(-1)}
                           style={({ pressed }) => [styles.tvHudButton, pressed && styles.pressed]}
                         >
@@ -2889,6 +3288,7 @@ export default function IPTVScreen({
                         <Pressable
                           accessibilityRole="button"
                           accessibilityLabel="Next channel"
+                          accessibilityHint="Switches to the next channel in the current list."
                           onPress={() => stepChannel(1)}
                           style={({ pressed }) => [styles.tvHudButton, pressed && styles.pressed]}
                         >
@@ -2897,6 +3297,7 @@ export default function IPTVScreen({
                         <Pressable
                           accessibilityRole="button"
                           accessibilityLabel="Decrease volume"
+                          accessibilityHint="Reduces system volume by 10 percent."
                           onPress={() => adjustVolume(-0.1)}
                           style={({ pressed }) => [styles.tvHudButton, pressed && styles.pressed]}
                         >
@@ -2905,6 +3306,7 @@ export default function IPTVScreen({
                         <Pressable
                           accessibilityRole="button"
                           accessibilityLabel={isMuted ? "Unmute audio" : "Mute audio"}
+                          accessibilityHint="Toggles audio mute."
                           accessibilityState={{ selected: isMuted }}
                           onPress={toggleMute}
                           style={({ pressed }) => [
@@ -2920,6 +3322,7 @@ export default function IPTVScreen({
                         <Pressable
                           accessibilityRole="button"
                           accessibilityLabel="Increase volume"
+                          accessibilityHint="Increases system volume by 10 percent."
                           onPress={() => adjustVolume(0.1)}
                           style={({ pressed }) => [styles.tvHudButton, pressed && styles.pressed]}
                         >
@@ -2928,6 +3331,7 @@ export default function IPTVScreen({
                         <Pressable
                           accessibilityRole="button"
                           accessibilityLabel="Toggle live EPG overlay"
+                          accessibilityHint="Shows or hides current and upcoming guide details."
                           accessibilityState={{ selected: showEpgOverlay }}
                           onPress={() => setShowEpgOverlay((open) => !open)}
                           style={({ pressed }) => [
@@ -2940,7 +3344,8 @@ export default function IPTVScreen({
                         </Pressable>
                         <Pressable
                           accessibilityRole="button"
-                          accessibilityLabel={`Aspect mode ${settings.videoContentFit ?? "contain"}. Activate to cycle.`}
+                          accessibilityLabel={`Aspect mode ${settings.videoContentFit ?? "contain"}`}
+                          accessibilityHint="Cycles between contain, cover, and stretch aspect ratios."
                           onPress={cycleVideoContentFit}
                           style={({ pressed }) => [styles.tvHudButton, pressed && styles.pressed]}
                         >
@@ -2950,7 +3355,49 @@ export default function IPTVScreen({
                         </Pressable>
                         <Pressable
                           accessibilityRole="button"
+                          accessibilityLabel="Open TV schedule grid"
+                          accessibilityHint="Opens the horizontal timeline guide and catch-up player."
+                          onPress={() => setEpgGridOpen(true)}
+                          style={({ pressed }) => [styles.tvHudButton, pressed && styles.pressed]}
+                        >
+                          <Text style={styles.controlButtonText}>TV Grid</Text>
+                        </Pressable>
+                        <Pressable
+                          accessibilityRole="button"
+                          accessibilityLabel="Toggle stream diagnostics overlay"
+                          accessibilityHint="Shows or hides player engine, quality cap, and stream health stats."
+                          accessibilityState={{ selected: settings.showStreamDiagnostics === true }}
+                          onPress={() =>
+                            updateSettings({
+                              showStreamDiagnostics: !settings.showStreamDiagnostics,
+                            })}
+                          style={({ pressed }) => [
+                            styles.tvHudButton,
+                            settings.showStreamDiagnostics && styles.controlButtonActive,
+                            pressed && styles.pressed,
+                          ]}
+                        >
+                          <Text style={styles.controlButtonText}>Stats</Text>
+                        </Pressable>
+                        {catchupPlayback ? (
+                          <Pressable
+                            accessibilityRole="button"
+                            accessibilityLabel="Return to live stream"
+                            accessibilityHint="Exits catch-up archive playback back to the live broadcast."
+                            onPress={() => setCatchupPlayback(null)}
+                            style={({ pressed }) => [
+                              styles.tvHudButton,
+                              styles.controlButtonActive,
+                              pressed && styles.pressed,
+                            ]}
+                          >
+                            <Text style={styles.controlButtonText}>● LIVE</Text>
+                          </Pressable>
+                        ) : null}
+                        <Pressable
+                          accessibilityRole="button"
                           accessibilityLabel="Hide fullscreen controls"
+                          accessibilityHint="Minimizes the fullscreen control bar."
                           onPress={() => setShowTvOverlayControls(false)}
                           style={({ pressed }) => [styles.tvHudButton, pressed && styles.pressed]}
                         >
@@ -2959,6 +3406,7 @@ export default function IPTVScreen({
                         <Pressable
                           accessibilityRole="button"
                           accessibilityLabel="Exit fullscreen"
+                          accessibilityHint="Returns to split guide and channel list view."
                           onPress={togglePlayerFullscreen}
                           style={({ pressed }) => [
                             styles.tvHudButton,
@@ -2971,10 +3419,11 @@ export default function IPTVScreen({
                       </View>
                     </View>
                   ) : (
-                    <View style={styles.tvHudCollapsedRow}>
+                    <View accessibilityRole="toolbar" style={styles.tvHudCollapsedRow}>
                       <Pressable
                         accessibilityRole="button"
                         accessibilityLabel="Show fullscreen controls"
+                        accessibilityHint="Expands the fullscreen playback control bar."
                         hasTVPreferredFocus={isAndroidTv && isPlayerFullscreen}
                         onPress={() => setShowTvOverlayControls(true)}
                         style={({ pressed }) => [styles.tvHudPill, pressed && styles.pressed]}
@@ -2984,6 +3433,7 @@ export default function IPTVScreen({
                       <Pressable
                         accessibilityRole="button"
                         accessibilityLabel="Exit fullscreen"
+                        accessibilityHint="Returns to split guide and channel list view."
                         onPress={togglePlayerFullscreen}
                         style={({ pressed }) => [
                           styles.tvHudPill,
@@ -3058,10 +3508,11 @@ export default function IPTVScreen({
                         </View>
                       )
                       : null}
-                    <View style={styles.playerControlRow}>
+                    <View accessibilityRole="toolbar" style={styles.playerControlRow}>
                       <Pressable
                         accessibilityRole="button"
                         accessibilityLabel="Rewind 10 seconds"
+                        accessibilityState={{ disabled: !canSeek }}
                         disabled={!canSeek}
                         onPress={() => player.seekBy(-10)}
                         style={({ pressed }) => [
@@ -3076,6 +3527,7 @@ export default function IPTVScreen({
                         accessibilityRole="button"
                         accessibilityLabel={isPlaying ? "Pause playback" : "Play playback"}
                         accessibilityHint="Toggles IPTV stream playback."
+                        accessibilityState={{ disabled: isCasting }}
                         hasTVPreferredFocus={isAndroidTv && !isPlayerFullscreen}
                         disabled={isCasting}
                         onPress={togglePlayPause}
@@ -3104,6 +3556,7 @@ export default function IPTVScreen({
                       <Pressable
                         accessibilityRole="button"
                         accessibilityLabel="Fast forward 10 seconds"
+                        accessibilityState={{ disabled: !canSeek }}
                         disabled={!canSeek}
                         onPress={() => player.seekBy(10)}
                         style={({ pressed }) => [
@@ -3302,6 +3755,22 @@ export default function IPTVScreen({
                       </Pressable>
                       <Pressable
                         accessibilityRole="button"
+                        accessibilityLabel="Toggle stream diagnostics overlay"
+                        accessibilityState={{ selected: settings.showStreamDiagnostics === true }}
+                        onPress={() =>
+                          updateSettings({
+                            showStreamDiagnostics: !settings.showStreamDiagnostics,
+                          })}
+                        style={({ pressed }) => [
+                          styles.controlButton,
+                          settings.showStreamDiagnostics && styles.controlButtonActive,
+                          pressed && styles.pressed,
+                        ]}
+                      >
+                        <Text style={styles.controlButtonText}>Stats</Text>
+                      </Pressable>
+                      <Pressable
+                        accessibilityRole="button"
                         accessibilityLabel={`Subtitles: ${
                           subtitleTrack?.label || "Off"
                         }`}
@@ -3326,38 +3795,50 @@ export default function IPTVScreen({
                     {playerMenu === "speed"
                       ? (
                         <View style={styles.playerMenu}>
-                          <Text style={styles.playerMenuTitle}>
-                            PLAYBACK SPEED
-                          </Text>
+                          <View style={styles.modalHeading}>
+                            <Text style={styles.playerMenuTitle}>
+                              PLAYBACK SPEED
+                            </Text>
+                            <Pressable
+                              accessibilityRole="button"
+                              accessibilityLabel="Close speed menu"
+                              onPress={() => setPlayerMenu(null)}
+                              style={styles.closeButton}
+                            >
+                              <Text style={styles.closeText}>×</Text>
+                            </Pressable>
+                          </View>
                           <View style={styles.playerMenuOptions}>
-                            {[0.5, 0.75, 1, 1.25, 1.5, 2].map((rate) => (
-                              <Pressable
-                                key={rate}
-                                accessibilityRole="button"
-                                accessibilityState={{
-                                  selected: playbackRate === rate,
-                                }}
-                                onPress={() => {
-                                  player.playbackRate = rate;
-                                  setPlayerMenu(null);
-                                }}
-                                style={[
-                                  styles.playerMenuOption,
-                                  playbackRate === rate &&
-                                  styles.playerMenuOptionSelected,
-                                ]}
-                              >
-                                <Text
+                            {[0.5, 0.75, 1, 1.25, 1.5, 2].map((rate) => {
+                              const selected = playbackRate === rate;
+                              return (
+                                <Pressable
+                                  key={rate}
+                                  accessibilityRole="button"
+                                  accessibilityLabel={`Playback speed ${rate} times`}
+                                  accessibilityState={{ selected }}
+                                  hasTVPreferredFocus={isAndroidTv && selected}
+                                  onPress={() => {
+                                    player.playbackRate = rate;
+                                    setPlayerMenu(null);
+                                  }}
                                   style={[
-                                    styles.playerMenuOptionText,
-                                    playbackRate === rate &&
-                                    styles.playerMenuOptionTextSelected,
+                                    styles.playerMenuOption,
+                                    selected && styles.playerMenuOptionSelected,
                                   ]}
                                 >
-                                  {rate}×
-                                </Text>
-                              </Pressable>
-                            ))}
+                                  <Text
+                                    style={[
+                                      styles.playerMenuOptionText,
+                                      selected &&
+                                      styles.playerMenuOptionTextSelected,
+                                    ]}
+                                  >
+                                    {rate}×
+                                  </Text>
+                                </Pressable>
+                              );
+                            })}
                           </View>
                         </View>
                       )
@@ -3366,15 +3847,32 @@ export default function IPTVScreen({
                     {playerMenu === "subtitles"
                       ? (
                         <View style={styles.playerMenu}>
-                          <Text style={styles.playerMenuTitle}>SUBTITLES</Text>
+                          <View style={styles.modalHeading}>
+                            <Text style={styles.playerMenuTitle}>SUBTITLES</Text>
+                            <Pressable
+                              accessibilityRole="button"
+                              accessibilityLabel="Close subtitles menu"
+                              hasTVPreferredFocus={
+                                isAndroidTv && availableSubtitleTracks.length === 0
+                              }
+                              onPress={() => setPlayerMenu(null)}
+                              style={styles.closeButton}
+                            >
+                              <Text style={styles.closeText}>×</Text>
+                            </Pressable>
+                          </View>
                           {availableSubtitleTracks.length > 0
                             ? (
                               <>
                                 <Pressable
                                   accessibilityRole="button"
+                                  accessibilityLabel="Turn subtitles off"
                                   accessibilityState={{
                                     selected: subtitleTrack === null,
                                   }}
+                                  hasTVPreferredFocus={
+                                    isAndroidTv && subtitleTrack === null
+                                  }
                                   onPress={() => {
                                     player.subtitleTrack = null;
                                     setPlayerMenu(null);
@@ -3392,13 +3890,20 @@ export default function IPTVScreen({
                                     subtitleTrack?.language ===
                                           track.language &&
                                       subtitleTrack?.label === track.label;
+                                  const label =
+                                    track.label ||
+                                    track.name ||
+                                    track.language ||
+                                    `Subtitle ${index + 1}`;
                                   return (
                                     <Pressable
                                       key={`${
                                         track.id ?? track.language
                                       }-${index}`}
                                       accessibilityRole="button"
+                                      accessibilityLabel={`Subtitle track ${label}`}
                                       accessibilityState={{ selected }}
+                                      hasTVPreferredFocus={isAndroidTv && selected}
                                       onPress={() => {
                                         player.subtitleTrack = track;
                                         setPlayerMenu(null);
@@ -3412,9 +3917,7 @@ export default function IPTVScreen({
                                           styles.playerMenuOptionTextSelected,
                                         ]}
                                       >
-                                        {track.label || track.name ||
-                                          track.language ||
-                                          `Subtitle ${index + 1}`}
+                                        {label}
                                       </Text>
                                     </Pressable>
                                   );
@@ -3435,7 +3938,17 @@ export default function IPTVScreen({
                     {playerMenu === "fit"
                       ? (
                         <View style={styles.playerMenu}>
-                          <Text style={styles.playerMenuTitle}>ASPECT RATIO</Text>
+                          <View style={styles.modalHeading}>
+                            <Text style={styles.playerMenuTitle}>ASPECT RATIO</Text>
+                            <Pressable
+                              accessibilityRole="button"
+                              accessibilityLabel="Close aspect ratio menu"
+                              onPress={() => setPlayerMenu(null)}
+                              style={styles.closeButton}
+                            >
+                              <Text style={styles.closeText}>×</Text>
+                            </Pressable>
+                          </View>
                           <View style={styles.playerMenuOptions}>
                             {([
                               ["contain", "Fit (Contain)"],
@@ -3447,7 +3960,9 @@ export default function IPTVScreen({
                                 <Pressable
                                   key={mode}
                                   accessibilityRole="button"
+                                  accessibilityLabel={`Aspect ratio ${label}`}
                                   accessibilityState={{ selected }}
+                                  hasTVPreferredFocus={isAndroidTv && selected}
                                   onPress={() => {
                                     updateSettings({ videoContentFit: mode });
                                     setPlayerMenu(null);
@@ -3476,17 +3991,38 @@ export default function IPTVScreen({
                     {playerMenu === "audio"
                       ? (
                         <View style={styles.playerMenu}>
-                          <Text style={styles.playerMenuTitle}>AUDIO TRACK</Text>
+                          <View style={styles.modalHeading}>
+                            <Text style={styles.playerMenuTitle}>AUDIO TRACK</Text>
+                            <Pressable
+                              accessibilityRole="button"
+                              accessibilityLabel="Close audio track menu"
+                              hasTVPreferredFocus={
+                                isAndroidTv &&
+                                (isUsingVlc
+                                  ? vlcAudioTracks.length === 0
+                                  : availableAudioTracks.length === 0)
+                              }
+                              onPress={() => setPlayerMenu(null)}
+                              style={styles.closeButton}
+                            >
+                              <Text style={styles.closeText}>×</Text>
+                            </Pressable>
+                          </View>
                           {isUsingVlc
                             ? (
                               vlcAudioTracks.length > 0
-                                ? vlcAudioTracks.map((track) => {
+                                ? vlcAudioTracks.map((track, index) => {
                                   const selected = vlcAudioTrackId === track.id;
+                                  const label = track.name || `Audio ${track.id}`;
                                   return (
                                     <Pressable
                                       key={track.id}
                                       accessibilityRole="button"
+                                      accessibilityLabel={`Audio track ${label}`}
                                       accessibilityState={{ selected }}
+                                      hasTVPreferredFocus={
+                                        isAndroidTv && (selected || index === 0)
+                                      }
                                       onPress={() => {
                                         setVlcAudioTrackId(track.id);
                                         setPlayerMenu(null);
@@ -3499,7 +4035,7 @@ export default function IPTVScreen({
                                           selected && styles.playerMenuOptionTextSelected,
                                         ]}
                                       >
-                                        {track.name || `Audio ${track.id}`}
+                                        {label}
                                       </Text>
                                     </Pressable>
                                   );
@@ -3517,11 +4053,20 @@ export default function IPTVScreen({
                                   audioTrack.id === track.id) ||
                                 (audioTrack?.language === track.language &&
                                   audioTrack?.label === track.label);
+                              const label =
+                                track.label ||
+                                track.name ||
+                                track.language ||
+                                `Audio ${index + 1}`;
                               return (
                                 <Pressable
                                   key={`${track.id ?? track.language}-${index}`}
                                   accessibilityRole="button"
+                                  accessibilityLabel={`Audio track ${label}`}
                                   accessibilityState={{ selected }}
+                                  hasTVPreferredFocus={
+                                    isAndroidTv && (selected || index === 0)
+                                  }
                                   onPress={() => {
                                     player.audioTrack = track;
                                     setPlayerMenu(null);
@@ -3534,7 +4079,7 @@ export default function IPTVScreen({
                                       selected && styles.playerMenuOptionTextSelected,
                                     ]}
                                   >
-                                    {track.label || track.name || track.language || `Audio ${index + 1}`}
+                                    {label}
                                   </Text>
                                 </Pressable>
                               );
@@ -3563,7 +4108,7 @@ export default function IPTVScreen({
 
               {!isPlayerFullscreen ? (
                 <>
-              <View style={styles.nowPlaying}>
+              <View accessibilityLiveRegion="polite" style={styles.nowPlaying}>
                 <View style={styles.nowPlayingText}>
                   <Text style={styles.sectionEyebrow}>
                     {selectedChannel ? "NOW PLAYING" : "READY WHEN YOU ARE"}
@@ -3582,7 +4127,12 @@ export default function IPTVScreen({
                 {selectedChannel && !selectedChannel.streamError &&
                     (isRetrying ||
                       (isUsingVlc ? vlcIsLoading : status === "loading"))
-                  ? <ActivityIndicator color={colors.accent} />
+                  ? (
+                    <ActivityIndicator
+                      accessibilityLabel="Loading stream"
+                      color={colors.accent}
+                    />
+                  )
                   : null}
               </View>
 
@@ -3590,7 +4140,11 @@ export default function IPTVScreen({
                 (selectedChannel.streamError ||
                   (isUsingVlc ? vlcError : playbackError?.message))
                 ? (
-                  <Text style={styles.errorBanner}>
+                  <Text
+                    accessibilityRole="alert"
+                    accessibilityLiveRegion="polite"
+                    style={styles.errorBanner}
+                  >
                     Channel error: {selectedChannel.streamError ??
                       (isUsingVlc ? vlcError : playbackError?.message)}
                   </Text>
@@ -3600,7 +4154,7 @@ export default function IPTVScreen({
               {selectedChannel && !selectedChannel.streamError &&
                   (recoveryMessage || isOffline)
                 ? (
-                  <View style={styles.recoveryPanel}>
+                  <View accessibilityLiveRegion="polite" style={styles.recoveryPanel}>
                     <Text style={styles.recoveryText}>
                       {isOffline
                         ? "No internet connection. Playback will retry when you reconnect."
@@ -3611,6 +4165,8 @@ export default function IPTVScreen({
                       ? (
                         <Pressable
                           accessibilityRole="button"
+                          accessibilityLabel="Retry channel stream now"
+                          accessibilityHint="Attempts to reconnect the current live stream."
                           onPress={retryPlayback}
                           style={styles.retryButton}
                         >
@@ -3680,23 +4236,30 @@ export default function IPTVScreen({
                               )
                               : null}
                           </View>
-                          {!current && selectedChannel ? (
-                            <Pressable
-                              accessibilityRole="button"
-                              onPress={() => toggleReminder(programme, selectedChannel)}
-                              style={[
-                                styles.remindButton,
-                                reminders.some((r) => r.programmeId === programme.id) &&
-                                  styles.remindButtonActive,
-                              ]}
-                            >
-                              <Text style={styles.remindButtonText}>
-                                {reminders.some((r) => r.programmeId === programme.id)
-                                  ? "✓ Reminded"
-                                  : "Remind"}
-                              </Text>
-                            </Pressable>
-                          ) : null}
+                          {!current && selectedChannel ? (() => {
+                            const isReminded = reminders.some(
+                              (r) => r.programmeId === programme.id,
+                            );
+                            return (
+                              <Pressable
+                                accessibilityRole="button"
+                                accessibilityLabel={isReminded
+                                  ? `Remove reminder for ${programme.title}`
+                                  : `Set reminder for ${programme.title}`}
+                                accessibilityHint="Schedules or cancels a reminder before this programme starts."
+                                accessibilityState={{ selected: isReminded }}
+                                onPress={() => toggleReminder(programme, selectedChannel)}
+                                style={[
+                                  styles.remindButton,
+                                  isReminded && styles.remindButtonActive,
+                                ]}
+                              >
+                                <Text style={styles.remindButtonText}>
+                                  {isReminded ? "✓ Reminded" : "Remind"}
+                                </Text>
+                              </Pressable>
+                            );
+                          })() : null}
                         </View>
                       );
                     })}
@@ -3749,11 +4312,52 @@ export default function IPTVScreen({
                 </Text>
               </View>
 
+              {(mediaCounts.vod > 0 || mediaCounts.series > 0) && (
+                <ScrollView
+                  horizontal
+                  showsHorizontalScrollIndicator={false}
+                  contentContainerStyle={styles.mediaTypeRow}
+                >
+                  {([
+                    ["all", `All (${mediaCounts.all})`],
+                    ["live", `Live TV (${mediaCounts.live})`],
+                    ["vod", `Movies VOD (${mediaCounts.vod})`],
+                    ["series", `Series (${mediaCounts.series})`],
+                  ] as ["all" | ChannelMediaType, string][]).map(([kind, label]) => {
+                    const selected = mediaTypeFilter === kind;
+                    return (
+                      <Pressable
+                        key={kind}
+                        accessibilityRole="button"
+                        accessibilityLabel={`Show ${label}`}
+                        accessibilityHint="Filters channels by Live TV, Movies, or Series."
+                        accessibilityState={{ selected }}
+                        onPress={() => setMediaTypeFilter(kind)}
+                        style={[
+                          styles.mediaTypeChip,
+                          selected && styles.mediaTypeChipSelected,
+                        ]}
+                      >
+                        <Text
+                          style={[
+                            styles.mediaTypeChipText,
+                            selected && styles.mediaTypeChipTextSelected,
+                          ]}
+                        >
+                          {label}
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
+                </ScrollView>
+              )}
+
               <View style={styles.searchRow}>
                 <View style={[styles.searchBox, styles.searchBoxFlex]}>
                   <Text style={styles.searchIcon}>⌕</Text>
                   <TextInput
                     accessibilityLabel="Search channels"
+                    accessibilityHint="Filter channels by name, group, country, or language."
                     placeholder="Search channel names or categories"
                     placeholderTextColor={colors.subtle}
                     value={settings.search}
@@ -3762,10 +4366,21 @@ export default function IPTVScreen({
                     autoCapitalize="none"
                     returnKeyType="search"
                   />
+                  {settings.search.length > 0 ? (
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel="Clear channel search"
+                      onPress={() => updateSettings({ search: "" })}
+                      style={styles.searchClearButton}
+                    >
+                      <Text style={styles.searchClearText}>×</Text>
+                    </Pressable>
+                  ) : null}
                 </View>
                 <View style={styles.channelJumpBox}>
                   <TextInput
                     accessibilityLabel="Jump to channel number"
+                    accessibilityHint="Enter a 1-based channel number from the current list."
                     placeholder="CH #"
                     placeholderTextColor={colors.subtle}
                     value={channelNumberInput}
@@ -3779,6 +4394,7 @@ export default function IPTVScreen({
                   <Pressable
                     accessibilityRole="button"
                     accessibilityLabel="Go to channel number"
+                    accessibilityHint="Tunes to the typed channel number."
                     onPress={jumpToChannelNumber}
                     style={styles.channelJumpButton}
                   >
@@ -3936,6 +4552,9 @@ export default function IPTVScreen({
               </View>
 
               <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={`All channels, ${accessibleChannels.length} channels`}
+                accessibilityState={{ selected: settings.activeSourceId === "all" }}
                 onPress={() => selectSource("all")}
                 style={({ pressed }) => [
                   styles.sourceRow,
@@ -3955,17 +4574,21 @@ export default function IPTVScreen({
                 const isSourceLocked =
                   isParentalLocked &&
                   (settings.lockedSourceIds ?? []).includes(source.id);
+                const isSourceSelected = settings.activeSourceId === source.id;
                 return (
                   <View
                     key={source.id}
                     style={[
                       styles.sourceRow,
-                      settings.activeSourceId === source.id &&
-                      styles.sourceRowActive,
+                      isSourceSelected && styles.sourceRowActive,
                     ]}
                   >
                     <Pressable
                       accessibilityRole="button"
+                      accessibilityLabel={isSourceLocked
+                        ? `${source.name}, parental locked`
+                        : `${source.name}, ${loaded?.channels.length ?? 0} channels`}
+                      accessibilityState={{ selected: isSourceSelected }}
                       onPress={() =>
                         selectSource(source.id)}
                       style={styles.sourceSelect}
@@ -4045,6 +4668,9 @@ export default function IPTVScreen({
                 : null}
               <Pressable
                 accessibilityRole="button"
+                accessibilityLabel="Add programme guide"
+                accessibilityHint="Opens modal to import an XMLTV schedule source."
+                accessibilityState={{ disabled: isLoading }}
                 disabled={isLoading}
                 onPress={() => {
                   setError("");
@@ -4117,7 +4743,7 @@ export default function IPTVScreen({
                 </View>
                 <Pressable
                   accessibilityRole="button"
-                  accessibilityLabel="Close"
+                  accessibilityLabel="Close add source modal"
                   onPress={() => setSourceModalOpen(false)}
                   style={styles.closeButton}
                 >
@@ -4132,8 +4758,10 @@ export default function IPTVScreen({
 
               <View style={styles.sourceTypeTabs}>
                 <Pressable
-                  accessibilityRole="button"
+                  accessibilityRole="tab"
+                  accessibilityLabel="Playlist source type"
                   accessibilityState={{ selected: sourceType === "playlist" }}
+                  hasTVPreferredFocus={isAndroidTv}
                   onPress={() => setSourceType("playlist")}
                   style={[
                     styles.sourceTypeTab,
@@ -4151,7 +4779,8 @@ export default function IPTVScreen({
                   </Text>
                 </Pressable>
                 <Pressable
-                  accessibilityRole="button"
+                  accessibilityRole="tab"
+                  accessibilityLabel="Programme guide source type"
                   accessibilityState={{ selected: sourceType === "guide" }}
                   onPress={() => setSourceType("guide")}
                   style={[
@@ -4184,60 +4813,176 @@ export default function IPTVScreen({
                 maxLength={80}
               />
 
-              <Text style={styles.inputLabel}>
-                {sourceType === "playlist" ? "PLAYLIST URL" : "XMLTV GUIDE URL"}
-              </Text>
-              <TextInput
-                accessibilityLabel={sourceType === "playlist"
-                  ? "Playlist URL"
-                  : "XMLTV guide URL"}
-                value={sourceUrl}
-                onChangeText={setSourceUrl}
-                placeholder={sourceType === "playlist"
-                  ? "https://example.com/playlist.m3u"
-                  : "https://example.com/guide.xml"}
-                placeholderTextColor={colors.subtle}
-                style={styles.textInput}
-                autoCapitalize="none"
-                autoCorrect={false}
-                keyboardType="url"
-              />
+              {sourceType === "playlist" && (
+                <View style={styles.sourceTypeTabs}>
+                  <Pressable
+                    accessibilityRole="tab"
+                    accessibilityLabel="M3U playlist URL or file input"
+                    accessibilityHint="Import a playlist from an M3U URL, local file, or pasted text."
+                    accessibilityState={{ selected: playlistInputMode === "m3u" }}
+                    onPress={() => setPlaylistInputMode("m3u")}
+                    style={[
+                      styles.sourceTypeTab,
+                      playlistInputMode === "m3u" && styles.sourceTypeTabActive,
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.sourceTypeTabText,
+                        playlistInputMode === "m3u" && styles.sourceTypeTabTextActive,
+                      ]}
+                    >
+                      M3U / File
+                    </Text>
+                  </Pressable>
+                  <Pressable
+                    accessibilityRole="tab"
+                    accessibilityLabel="Xtream Codes login input"
+                    accessibilityHint="Sign in with Xtream Codes server URL, username, and password."
+                    accessibilityState={{ selected: playlistInputMode === "xtream" }}
+                    onPress={() => setPlaylistInputMode("xtream")}
+                    style={[
+                      styles.sourceTypeTab,
+                      playlistInputMode === "xtream" && styles.sourceTypeTabActive,
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.sourceTypeTabText,
+                        playlistInputMode === "xtream" && styles.sourceTypeTabTextActive,
+                      ]}
+                    >
+                      Xtream Login
+                    </Text>
+                  </Pressable>
+                </View>
+              )}
 
-              <Pressable
-                accessibilityRole="button"
-                onPress={() => void pickLocalSourceFile()}
-                style={({ pressed }) => [
-                  styles.localFileButton,
-                  pressed && styles.pressed,
-                ]}
-              >
-                <Text style={styles.localFileButtonText}>
-                  Choose local file (.m3u, .m3u8, .xml, .xml.gz)
-                </Text>
-              </Pressable>
+              {sourceType === "playlist" && playlistInputMode === "xtream" ? (
+                <>
+                  <Text style={styles.inputLabel}>SERVER URL</Text>
+                  <TextInput
+                    accessibilityLabel="Xtream server URL"
+                    accessibilityHint="Enter the full http or https Xtream server address."
+                    value={xtreamServerUrl}
+                    onChangeText={setXtreamServerUrl}
+                    placeholder="http://example.com:8080"
+                    placeholderTextColor={colors.subtle}
+                    style={styles.textInput}
+                    autoCapitalize="none"
+                    autoCorrect={false}
+                    keyboardType="url"
+                    returnKeyType="next"
+                  />
+                  <Text style={styles.inputLabel}>USERNAME</Text>
+                  <TextInput
+                    accessibilityLabel="Xtream username"
+                    accessibilityHint="Enter your Xtream Codes account username."
+                    value={xtreamUsername}
+                    onChangeText={setXtreamUsername}
+                    placeholder="Username"
+                    placeholderTextColor={colors.subtle}
+                    style={styles.textInput}
+                    autoCapitalize="none"
+                    autoCorrect={false}
+                    returnKeyType="next"
+                  />
+                  <Text style={styles.inputLabel}>PASSWORD</Text>
+                  <TextInput
+                    accessibilityLabel="Xtream password"
+                    accessibilityHint="Enter your Xtream Codes account password."
+                    value={xtreamPassword}
+                    onChangeText={setXtreamPassword}
+                    placeholder="Password"
+                    placeholderTextColor={colors.subtle}
+                    style={styles.textInput}
+                    secureTextEntry
+                    autoCapitalize="none"
+                    autoCorrect={false}
+                    returnKeyType="done"
+                  />
+                  <Pressable
+                    accessibilityRole="checkbox"
+                    accessibilityLabel="Also import Xtream XMLTV EPG guide"
+                    accessibilityHint="Automatically adds the provider XMLTV guide alongside Live TV, Movies, and Series."
+                    accessibilityState={{ checked: xtreamIncludeEpg }}
+                    onPress={() => setXtreamIncludeEpg((v) => !v)}
+                    style={[
+                      styles.toolChip,
+                      xtreamIncludeEpg && styles.toolChipActive,
+                      { alignSelf: "flex-start", marginTop: 10 },
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.toolChipText,
+                        xtreamIncludeEpg && styles.toolChipTextActive,
+                      ]}
+                    >
+                      {xtreamIncludeEpg ? "✓ Auto-import XMLTV EPG" : "Auto-import XMLTV EPG"}
+                    </Text>
+                  </Pressable>
+                </>
+              ) : (
+                <>
+                  <Text style={styles.inputLabel}>
+                    {sourceType === "playlist" ? "PLAYLIST URL" : "XMLTV GUIDE URL"}
+                  </Text>
+                  <TextInput
+                    accessibilityLabel={sourceType === "playlist"
+                      ? "Playlist URL"
+                      : "XMLTV guide URL"}
+                    value={sourceUrl}
+                    onChangeText={setSourceUrl}
+                    placeholder={sourceType === "playlist"
+                      ? "https://example.com/playlist.m3u"
+                      : "https://example.com/guide.xml"}
+                    placeholderTextColor={colors.subtle}
+                    style={styles.textInput}
+                    autoCapitalize="none"
+                    autoCorrect={false}
+                    keyboardType="url"
+                  />
 
-              <View style={styles.orDivider}>
-                <View style={styles.dividerLine} />
-                <Text style={styles.orText}>OR PASTE CONTENT</Text>
-                <View style={styles.dividerLine} />
-              </View>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="Choose local playlist or guide file"
+                    accessibilityHint="Opens device file picker for M3U, M3U8, XML, or compressed XML files."
+                    onPress={() => void pickLocalSourceFile()}
+                    style={({ pressed }) => [
+                      styles.localFileButton,
+                      pressed && styles.pressed,
+                    ]}
+                  >
+                    <Text style={styles.localFileButtonText}>
+                      Choose local file (.m3u, .m3u8, .xml, .xml.gz)
+                    </Text>
+                  </Pressable>
 
-              <TextInput
-                accessibilityLabel={sourceType === "playlist"
-                  ? "M3U playlist contents"
-                  : "XMLTV guide contents"}
-                value={sourceContents}
-                onChangeText={setSourceContents}
-                placeholder={sourceType === "playlist"
-                  ? "#EXTM3U\n#EXTINF:-1,Channel name\nhttps://…/stream.m3u8"
-                  : '<?xml version="1.0"?>\n<tv>\n  <channel id="channel.id">…</channel>\n</tv>'}
-                placeholderTextColor={colors.subtle}
-                style={[styles.textInput, styles.multilineInput]}
-                multiline
-                textAlignVertical="top"
-                autoCapitalize="none"
-                autoCorrect={false}
-              />
+                  <View style={styles.orDivider}>
+                    <View style={styles.dividerLine} />
+                    <Text style={styles.orText}>OR PASTE CONTENT</Text>
+                    <View style={styles.dividerLine} />
+                  </View>
+
+                  <TextInput
+                    accessibilityLabel={sourceType === "playlist"
+                      ? "M3U playlist contents"
+                      : "XMLTV guide contents"}
+                    value={sourceContents}
+                    onChangeText={setSourceContents}
+                    placeholder={sourceType === "playlist"
+                      ? "#EXTM3U\n#EXTINF:-1,Channel name\nhttps://…/stream.m3u8"
+                      : '<?xml version="1.0"?>\n<tv>\n  <channel id="channel.id">…</channel>\n</tv>'}
+                    placeholderTextColor={colors.subtle}
+                    style={[styles.textInput, styles.multilineInput]}
+                    multiline
+                    textAlignVertical="top"
+                    autoCapitalize="none"
+                    autoCorrect={false}
+                  />
+                </>
+              )}
 
               {error
                 ? (
@@ -4248,6 +4993,10 @@ export default function IPTVScreen({
                 : null}
               <Pressable
                 accessibilityRole="button"
+                accessibilityLabel={sourceType === "playlist"
+                  ? "Import playlist"
+                  : "Import programme guide"}
+                accessibilityState={{ busy: isAdding, disabled: isAdding }}
                 onPress={() => void addSource()}
                 disabled={isAdding}
                 style={({ pressed }) => [
@@ -4273,6 +5022,96 @@ export default function IPTVScreen({
           </ScrollView>
         </KeyboardAvoidingView>
       </Modal>
+      <TimelineEpgModal
+        visible={epgGridOpen}
+        onClose={() => setEpgGridOpen(false)}
+        channels={visibleChannels}
+        sources={sources}
+        loadedGuides={loadedGuides}
+        reminders={reminders}
+        isTvDevice={isTvDevice}
+        isAndroidTv={isAndroidTv}
+        colors={colors}
+        onTuneLive={(channelId) => selectChannel(channelId)}
+        onPlayCatchup={(channel, programme, url) => {
+          updateSettings({ selectedChannelId: channel.id });
+          setActiveEpisodePlayback(null);
+          setCatchupPlayback({
+            channelId: channel.id,
+            title: programme.title,
+            url,
+          });
+          setNotice(`Playing catch-up: ${programme.title}`);
+        }}
+        onToggleReminder={toggleReminder}
+      />
+      {seriesEpisodesModal ? (
+        <Modal
+          visible
+          transparent
+          animationType="fade"
+          onRequestClose={() => setSeriesEpisodesModal(null)}
+        >
+          <View style={styles.filterModalBackdrop}>
+            <Pressable
+              accessible={!isTvDevice}
+              focusable={!isTvDevice}
+              importantForAccessibility={isTvDevice ? "no" : "auto"}
+              accessibilityRole="button"
+              accessibilityLabel="Close series episodes"
+              onPress={() => setSeriesEpisodesModal(null)}
+              style={StyleSheet.absoluteFill}
+            />
+            <View accessibilityViewIsModal style={styles.filterModalCard}>
+              <View style={styles.modalHeading}>
+                <View>
+                  <Text style={styles.sectionEyebrow}>XTREAM SERIES EPISODES</Text>
+                  <Text numberOfLines={1} style={styles.modalTitle}>
+                    {seriesEpisodesModal.channel.name}
+                  </Text>
+                </View>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Close series episodes modal"
+                  hasTVPreferredFocus={
+                    isAndroidTv && seriesEpisodesModal.episodes.length === 0
+                  }
+                  onPress={() => setSeriesEpisodesModal(null)}
+                  style={styles.closeButton}
+                >
+                  <Text style={styles.closeText}>×</Text>
+                </Pressable>
+              </View>
+              <ScrollView style={styles.filterOptionList}>
+                {seriesEpisodesModal.episodes.map((ep, index) => (
+                  <Pressable
+                    key={ep.id}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Play Season ${ep.season} Episode ${ep.episodeNum}: ${ep.title}`}
+                    accessibilityHint="Starts streaming this series episode."
+                    hasTVPreferredFocus={isAndroidTv && index === 0}
+                    onPress={() => {
+                      setCatchupPlayback(null);
+                      setActiveEpisodePlayback({
+                        channelId: seriesEpisodesModal.channel.id,
+                        title: `S${String(ep.season).padStart(2, "0")}E${String(ep.episodeNum).padStart(2, "0")} · ${ep.title}`,
+                        url: ep.url,
+                      });
+                      setSeriesEpisodesModal(null);
+                    }}
+                    style={styles.filterOptionRow}
+                  >
+                    <Text numberOfLines={1} style={styles.filterOptionText}>
+                      S{String(ep.season).padStart(2, "0")}E{String(ep.episodeNum).padStart(2, "0")} · {ep.title}
+                    </Text>
+                    <Text style={styles.filterOptionCheck}>▶</Text>
+                  </Pressable>
+                ))}
+              </ScrollView>
+            </View>
+          </View>
+        </Modal>
+      ) : null}
       {filterPicker
         ? (
           <Modal
@@ -4283,12 +5122,15 @@ export default function IPTVScreen({
           >
             <View style={styles.filterModalBackdrop}>
               <Pressable
+                accessible={!isTvDevice}
+                focusable={!isTvDevice}
+                importantForAccessibility={isTvDevice ? "no" : "auto"}
                 accessibilityRole="button"
                 accessibilityLabel="Close filter options"
                 onPress={() => setFilterPicker(null)}
                 style={StyleSheet.absoluteFill}
               />
-              <View style={styles.filterModalCard}>
+              <View accessibilityViewIsModal style={styles.filterModalCard}>
                 <View style={styles.modalHeading}>
                   <View>
                     <Text style={styles.sectionEyebrow}>CHANNEL FILTER</Text>
@@ -4304,7 +5146,7 @@ export default function IPTVScreen({
                   </View>
                   <Pressable
                     accessibilityRole="button"
-                    accessibilityLabel="Close"
+                    accessibilityLabel="Close filter modal"
                     onPress={() => setFilterPicker(null)}
                     style={styles.closeButton}
                   >
@@ -4320,9 +5162,11 @@ export default function IPTVScreen({
                       <>
                       <Pressable
                         accessibilityRole="button"
+                        accessibilityLabel="All playlists"
                         accessibilityState={{
                           selected: settings.activeSourceId === "all",
                         }}
+                        hasTVPreferredFocus={isAndroidTv}
                         onPress={() => {
                           selectSource("all");
                           setFilterPicker(null);
@@ -4350,6 +5194,9 @@ export default function IPTVScreen({
                           <Pressable
                             key={source.id}
                             accessibilityRole="button"
+                            accessibilityLabel={isSourceLocked
+                              ? `${source.name}, parental locked`
+                              : `${source.name}, ${channelCount} channels`}
                             accessibilityState={{ selected }}
                             onPress={() => {
                               selectSource(source.id);
@@ -4396,6 +5243,11 @@ export default function IPTVScreen({
                       <>
                         <Pressable
                           accessibilityRole="button"
+                          accessibilityLabel={filterPicker === "group"
+                            ? "All groups"
+                            : filterPicker === "country"
+                            ? "All countries"
+                            : "All languages"}
                           accessibilityState={{
                             selected: filterPicker === "group"
                               ? groupFilter === null
@@ -4403,6 +5255,7 @@ export default function IPTVScreen({
                               ? countryFilter === null
                               : languageFilter === null,
                           }}
+                          hasTVPreferredFocus={isAndroidTv}
                           onPress={() => {
                             if (filterPicker === "group") {
                               setGroupFilter(null);
@@ -4444,6 +5297,7 @@ export default function IPTVScreen({
                             <Pressable
                               key={option}
                               accessibilityRole="button"
+                              accessibilityLabel={option}
                               accessibilityState={{ selected }}
                               onPress={() => {
                                 if (filterPicker === "group") {
@@ -4510,12 +5364,15 @@ export default function IPTVScreen({
           >
             <View style={styles.filterModalBackdrop}>
               <Pressable
+                accessible={!isTvDevice}
+                focusable={!isTvDevice}
+                importantForAccessibility={isTvDevice ? "no" : "auto"}
                 accessibilityRole="button"
                 accessibilityLabel="Close IPTV panel"
                 onPress={() => setUtilityModal(null)}
                 style={StyleSheet.absoluteFill}
               />
-              <View style={styles.filterModalCard}>
+              <View accessibilityViewIsModal style={styles.filterModalCard}>
                 <View style={styles.modalHeading}>
                   <View>
                     <Text style={styles.sectionEyebrow}>
@@ -4527,7 +5384,10 @@ export default function IPTVScreen({
                   </View>
                   <Pressable
                     accessibilityRole="button"
-                    accessibilityLabel="Close"
+                    accessibilityLabel={utilityModal === "whatsOn"
+                      ? "Close what's on now guide"
+                      : "Close tools and controls"}
+                    hasTVPreferredFocus={isAndroidTv}
                     onPress={() => setUtilityModal(null)}
                     style={styles.closeButton}
                   >
@@ -4552,12 +5412,24 @@ export default function IPTVScreen({
                           autoCapitalize="none"
                           returnKeyType="search"
                         />
+                        {whatsOnQuery.length > 0 ? (
+                          <Pressable
+                            accessibilityRole="button"
+                            accessibilityLabel="Clear live programme search"
+                            onPress={() => setWhatsOnQuery("")}
+                            style={styles.searchClearButton}
+                          >
+                            <Text style={styles.searchClearText}>×</Text>
+                          </Pressable>
+                        ) : null}
                       </View>
                       {filteredLiveProgrammes.length > 0 ? (
                         filteredLiveProgrammes.map(({ channel, programme }) => (
                           <Pressable
                             key={`${channel.id}:${programme.id}`}
                             accessibilityRole="button"
+                            accessibilityLabel={`Watch ${programme.title} on ${channel.name}`}
+                            accessibilityHint="Tunes to this channel now."
                             onPress={() => {
                               selectChannel(channel.id);
                               setUtilityModal(null);
@@ -4592,6 +5464,30 @@ export default function IPTVScreen({
                     </>
                   ) : (
                     <>
+                      <Text style={styles.toolSectionTitle}>BACKGROUND PLAYBACK ACROSS TABS</Text>
+                      <Pressable
+                        accessibilityRole="switch"
+                        accessibilityLabel="Keep IPTV playing when switching to Settings or Music"
+                        accessibilityHint="Allows current IPTV stream audio to continue when leaving the IPTV view."
+                        accessibilityState={{ checked: keepPlayingAcrossTabs }}
+                        onPress={() => setKeepPlayingAcrossTabs((value) => !value)}
+                        style={[
+                          styles.toolActionButton,
+                          keepPlayingAcrossTabs && styles.toolChipActive,
+                        ]}
+                      >
+                        <Text
+                          style={[
+                            styles.toolActionButtonText,
+                            keepPlayingAcrossTabs && styles.toolChipTextActive,
+                          ]}
+                        >
+                          {keepPlayingAcrossTabs
+                            ? "✓ Keep playing when leaving IPTV"
+                            : "Pause when leaving IPTV (tap to keep playing)"}
+                        </Text>
+                      </Pressable>
+
                       <Text style={styles.toolSectionTitle}>RECENTLY WATCHED</Text>
                       {recentChannels.length > 0 ? (
                         <View style={styles.toolChipRow}>
@@ -4599,6 +5495,10 @@ export default function IPTVScreen({
                             <Pressable
                               key={channel.id}
                               accessibilityRole="button"
+                              accessibilityLabel={`Watch recent channel ${channel.name}`}
+                              accessibilityState={{
+                                selected: settings.selectedChannelId === channel.id,
+                              }}
                               onPress={() => {
                                 selectChannel(channel.id);
                                 setUtilityModal(null);
@@ -4639,6 +5539,7 @@ export default function IPTVScreen({
                             <Pressable
                               key={minutes}
                               accessibilityRole="button"
+                              accessibilityLabel={`Remind ${label}`}
                               accessibilityState={{ selected }}
                               onPress={() => updateSettings({ reminderLeadMinutes: minutes })}
                               style={[styles.toolChip, selected && styles.toolChipActive]}
@@ -4661,6 +5562,7 @@ export default function IPTVScreen({
                             <Pressable
                               key={reminder.id}
                               accessibilityRole="button"
+                              accessibilityLabel={`Cancel reminder for ${reminder.title} on ${reminder.channelName}`}
                               onPress={() => {
                                 saveReminders(
                                   remindersRef.current.filter(
@@ -4690,6 +5592,10 @@ export default function IPTVScreen({
                       <Text style={styles.toolSectionTitle}>STREAM HEALTH CHECKER</Text>
                       <Pressable
                         accessibilityRole="button"
+                        accessibilityLabel={isCheckingStreams
+                          ? "Stop stream health check"
+                          : `Check stream health in current view, ${surfChannels.length} channels`}
+                        accessibilityState={{ busy: isCheckingStreams }}
                         onPress={() => void checkDeadStreams()}
                         style={({ pressed }) => [
                           styles.toolActionButton,
@@ -4716,6 +5622,7 @@ export default function IPTVScreen({
                             <Pressable
                               key={hours}
                               accessibilityRole="button"
+                              accessibilityLabel={`Auto refresh schedule ${label}`}
                               accessibilityState={{ selected }}
                               onPress={() => updateSettings({ autoRefreshIntervalHours: hours })}
                               style={[styles.toolChip, selected && styles.toolChipActive]}
@@ -4744,6 +5651,7 @@ export default function IPTVScreen({
                               <Pressable
                                 key={groupName}
                                 accessibilityRole="checkbox"
+                                accessibilityLabel={`${hidden ? "Show" : "Hide"} group ${groupName}`}
                                 accessibilityState={{ checked: hidden }}
                                 onPress={() => {
                                   const existing = settings.hiddenGroups ?? [];
@@ -4795,6 +5703,7 @@ export default function IPTVScreen({
                           />
                           <Pressable
                             accessibilityRole="button"
+                            accessibilityLabel="Save parental PIN"
                             onPress={() => {
                               const trimmed = pinInput.trim();
                               if (trimmed.length < 4) {
@@ -4830,6 +5739,7 @@ export default function IPTVScreen({
                           />
                           <Pressable
                             accessibilityRole="button"
+                            accessibilityLabel="Unlock parental controls"
                             onPress={() => {
                               if (hashParentalPin(pinInput.trim()) === settings.parentalPinHash) {
                                 setParentalUnlocked(true);
@@ -4849,6 +5759,7 @@ export default function IPTVScreen({
                           <View style={styles.toolChipRow}>
                             <Pressable
                               accessibilityRole="button"
+                              accessibilityLabel="Lock parental session now"
                               onPress={() => setParentalUnlocked(false)}
                               style={styles.toolChip}
                             >
@@ -4856,6 +5767,7 @@ export default function IPTVScreen({
                             </Pressable>
                             <Pressable
                               accessibilityRole="button"
+                              accessibilityLabel="Clear parental PIN and unlock all playlists and groups"
                               onPress={() => {
                                 updateSettings({
                                   parentalPinHash: undefined,
@@ -4881,6 +5793,7 @@ export default function IPTVScreen({
                                     <Pressable
                                       key={source.id}
                                       accessibilityRole="checkbox"
+                                      accessibilityLabel={`${locked ? "Unlock" : "Lock"} playlist ${source.name}`}
                                       accessibilityState={{ checked: locked }}
                                       onPress={() => {
                                         const existing = settings.lockedSourceIds ?? [];
@@ -4918,6 +5831,7 @@ export default function IPTVScreen({
                                     <Pressable
                                       key={groupName}
                                       accessibilityRole="checkbox"
+                                      accessibilityLabel={`${locked ? "Unlock" : "Lock"} group ${groupName}`}
                                       accessibilityState={{ checked: locked }}
                                       onPress={() => {
                                         const existing = settings.lockedGroupKeys ?? [];
@@ -5838,6 +6752,21 @@ function createStyles(colors: IPTVColors, isAndroidTv = false) {
     searchBoxFlex: {
       flex: 1,
     },
+    searchClearButton: {
+      width: isAndroidTv ? 36 : 30,
+      height: isAndroidTv ? 36 : 30,
+      borderRadius: 8,
+      alignItems: "center",
+      justifyContent: "center",
+      backgroundColor: colors.panelRaised,
+      marginLeft: 6,
+    },
+    searchClearText: {
+      color: colors.ink,
+      fontSize: 16,
+      lineHeight: 18,
+      fontWeight: "600",
+    },
     channelJumpBox: {
       flexDirection: "row",
       alignItems: "center",
@@ -6084,6 +7013,88 @@ function createStyles(colors: IPTVColors, isAndroidTv = false) {
       backgroundColor: "rgba(10, 12, 14, 0.84)",
       alignItems: "center",
       justifyContent: "center",
+    },
+    mediaTypeRow: {
+      flexDirection: "row",
+      gap: 7,
+      paddingBottom: 10,
+    },
+    mediaTypeChip: {
+      minHeight: isAndroidTv ? 42 : 32,
+      paddingHorizontal: isAndroidTv ? 16 : 11,
+      paddingVertical: isAndroidTv ? 9 : 7,
+      borderRadius: 999,
+      borderWidth: 1,
+      borderColor: colors.line,
+      backgroundColor: colors.panelRaised,
+      justifyContent: "center",
+    },
+    mediaTypeChipSelected: {
+      borderColor: colors.accentBorder,
+      backgroundColor: colors.accentDark,
+    },
+    mediaTypeChipText: {
+      color: colors.muted,
+      fontSize: isAndroidTv ? 13 : 11,
+      fontWeight: "700",
+    },
+    mediaTypeChipTextSelected: {
+      color: colors.accent,
+    },
+    diagnosticsOverlay: {
+      position: "absolute",
+      top: 12,
+      left: 12,
+      maxWidth: "85%",
+      borderRadius: 10,
+      borderWidth: 1,
+      borderColor: colors.accentBorder,
+      backgroundColor: "rgba(10, 12, 14, 0.86)",
+      paddingHorizontal: 10,
+      paddingVertical: 6,
+    },
+    diagnosticsTitle: {
+      color: colors.accent,
+      fontSize: 10,
+      fontWeight: "800",
+      letterSpacing: 0.7,
+    },
+    diagnosticsLine: {
+      color: "#E4E8DF",
+      fontSize: 10,
+      fontVariant: ["tabular-nums"],
+      marginTop: 2,
+    },
+    catchupBanner: {
+      position: "absolute",
+      top: 12,
+      right: 12,
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 8,
+      borderRadius: 10,
+      borderWidth: 1,
+      borderColor: colors.accentBorder,
+      backgroundColor: "rgba(10, 12, 14, 0.88)",
+      paddingHorizontal: 10,
+      paddingVertical: 6,
+    },
+    catchupBannerText: {
+      color: "#FFFFFF",
+      fontSize: 11,
+      fontWeight: "700",
+      maxWidth: 180,
+    },
+    catchupLiveButton: {
+      paddingHorizontal: 8,
+      paddingVertical: 4,
+      borderRadius: 6,
+      backgroundColor: colors.accent,
+    },
+    catchupLiveText: {
+      color: "#0A0C0E",
+      fontSize: 10,
+      fontWeight: "900",
     },
   });
 }

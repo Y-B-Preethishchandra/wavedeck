@@ -1,5 +1,5 @@
 import Slider from '@react-native-community/slider';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   Modal,
   Platform,
@@ -117,6 +117,12 @@ export function NowPlayingSheet({
   onDeleteBookmark,
   lrcLines = [],
   activeLrcIndex = -1,
+  skipIntervalSeconds = 15,
+  onSkipIntervalChange,
+  onToggleRememberPosition,
+  visualizerEnabled = false,
+  onToggleVisualizer,
+  getSpectrumBins,
 }: {
   visible: boolean;
   track: Track | null;
@@ -166,8 +172,47 @@ export function NowPlayingSheet({
   onDeleteBookmark?: (id: string) => void;
   lrcLines?: LrcLine[];
   activeLrcIndex?: number;
+  skipIntervalSeconds?: 15 | 30;
+  onSkipIntervalChange?: (seconds: 15 | 30) => void;
+  onToggleRememberPosition?: () => void;
+  visualizerEnabled?: boolean;
+  onToggleVisualizer?: () => void;
+  getSpectrumBins?: () => number[];
 }) {
   const [showLyrics, setShowLyrics] = useState(false);
+  const [spectrumBins, setSpectrumBins] = useState<number[]>(() =>
+    Array.from({ length: 16 }, () => 0.12),
+  );
+  useEffect(() => {
+    if (!visible || !visualizerEnabled) {
+      return;
+    }
+    if (!playback.playing) {
+      return;
+    }
+    let frameId = 0;
+    let lastTick = 0;
+    const sample = (now: number) => {
+      if (now - lastTick >= 60) {
+        lastTick = now;
+        const nextBins = getSpectrumBins?.();
+        if (nextBins && nextBins.length > 0) {
+          setSpectrumBins(nextBins);
+        } else {
+          setSpectrumBins(
+            Array.from({ length: 16 }, (_, idx) => {
+              const wave = Math.sin(now / 190 + idx * 0.65) * 0.35 + 0.45;
+              const detail = Math.cos(now / 110 + idx * 1.1) * 0.2;
+              return Math.min(1, Math.max(0.08, wave + detail));
+            }),
+          );
+        }
+      }
+      frameId = requestAnimationFrame(sample);
+    };
+    frameId = requestAnimationFrame(sample);
+    return () => cancelAnimationFrame(frameId);
+  }, [getSpectrumBins, playback.playing, visible, visualizerEnabled]);
   const bookmarkContextKey = `${track?.id ?? ''}:${visible ? '1' : '0'}`;
   const [bookmarkPromptState, setBookmarkPromptState] = useState<{
     key: string;
@@ -321,6 +366,29 @@ export function NowPlayingSheet({
             </Text>
           </View>
 
+          {visualizerEnabled && (
+            <GlassSurface
+              light={isLight}
+              intensity={22}
+              style={[extraStyles.spectrumCard, { borderColor: palette.controlBorder }]}
+              contentStyle={extraStyles.spectrumContent}
+            >
+              {spectrumBins.map((level, index) => (
+                <View
+                  key={index}
+                  style={[
+                    extraStyles.spectrumBar,
+                    {
+                      height: Math.max(4, Math.round((playback.playing ? level : 0.12) * 34)),
+                      backgroundColor: colors.accent,
+                      opacity: playback.playing ? 0.55 + level * 0.45 : 0.28,
+                    },
+                  ]}
+                />
+              ))}
+            </GlassSurface>
+          )}
+
           <GlassSurface
             light={isLight}
             contentStyle={styles.playerProgress}
@@ -380,13 +448,58 @@ export function NowPlayingSheet({
             ))}
           </ScrollView>
 
-          {(onSetLoopA || onAddBookmark || hasAnyLyrics) && (
+          {(onSetLoopA || onAddBookmark || hasAnyLyrics || onToggleVisualizer || onToggleRememberPosition || onSkipIntervalChange) && (
             <ScrollView
-              accessibilityLabel="Loop, bookmarks, and lyrics controls"
+              accessibilityLabel="Loop, bookmarks, visualizer, long-form, and lyrics controls"
               contentContainerStyle={styles.filterChips}
               horizontal
               showsHorizontalScrollIndicator={false}
             >
+              {onToggleVisualizer && (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={visualizerEnabled ? 'Hide audio spectrum visualizer' : 'Show audio spectrum visualizer'}
+                  accessibilityState={{ selected: visualizerEnabled }}
+                  onPress={onToggleVisualizer}
+                  style={[styles.filterChip, visualizerEnabled && styles.filterChipSelected]}
+                >
+                  <Text style={[styles.filterChipText, visualizerEnabled && styles.filterChipTextSelected]}>
+                    Spectrum
+                  </Text>
+                </Pressable>
+              )}
+              {onToggleRememberPosition && (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={
+                    track?.rememberPosition
+                      ? 'Disable remember playback position for this track'
+                      : 'Enable remember playback position for this track'
+                  }
+                  accessibilityState={{ selected: track?.rememberPosition === true }}
+                  onPress={onToggleRememberPosition}
+                  style={[styles.filterChip, track?.rememberPosition && styles.filterChipSelected]}
+                >
+                  <Text
+                    style={[
+                      styles.filterChipText,
+                      track?.rememberPosition && styles.filterChipTextSelected,
+                    ]}
+                  >
+                    {track?.rememberPosition ? '✓ Resume Pos' : 'Resume Pos'}
+                  </Text>
+                </Pressable>
+              )}
+              {onSkipIntervalChange && (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={`Skip interval ${skipIntervalSeconds} seconds. Tap to switch.`}
+                  onPress={() => onSkipIntervalChange(skipIntervalSeconds === 15 ? 30 : 15)}
+                  style={styles.filterChip}
+                >
+                  <Text style={styles.filterChipText}>±{skipIntervalSeconds}s</Text>
+                </Pressable>
+              )}
               {onSetLoopA && (
                 <Pressable
                   accessibilityRole="button"
@@ -664,12 +777,38 @@ export function NowPlayingSheet({
             </Pressable>
             <Pressable
               accessibilityRole="button"
+              accessibilityLabel={`Rewind ${skipIntervalSeconds} seconds`}
+              onPress={() => onSeek(Math.max(0, playback.currentTime - skipIntervalSeconds))}
+              style={extraStyles.jumpButton}
+            >
+              <Text style={[extraStyles.jumpGlyph, { color: palette.primaryText }]}>
+                −{skipIntervalSeconds}
+              </Text>
+            </Pressable>
+            <Pressable
+              accessibilityRole="button"
               accessibilityLabel={playback.playing ? 'Pause' : 'Play'}
               onPress={onTogglePlayback}
               style={styles.mainPlayButton}
             >
               <Text style={styles.mainPlayGlyph}>
                 {playback.playing ? 'Ⅱ' : '▶'}
+              </Text>
+            </Pressable>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={`Forward ${skipIntervalSeconds} seconds`}
+              onPress={() =>
+                onSeek(
+                  playback.duration > 0
+                    ? Math.min(playback.duration, playback.currentTime + skipIntervalSeconds)
+                    : playback.currentTime + skipIntervalSeconds,
+                )
+              }
+              style={extraStyles.jumpButton}
+            >
+              <Text style={[extraStyles.jumpGlyph, { color: palette.primaryText }]}>
+                +{skipIntervalSeconds}
               </Text>
             </Pressable>
             <Pressable
@@ -848,5 +987,38 @@ const extraStyles = StyleSheet.create({
   plainLyrics: {
     fontSize: 13,
     lineHeight: 20,
+  },
+  spectrumCard: {
+    width: '100%',
+    borderRadius: 14,
+    borderWidth: 1,
+    marginBottom: 10,
+  },
+  spectrumContent: {
+    height: 46,
+    paddingHorizontal: 14,
+    flexDirection: 'row',
+    alignItems: 'flex-end',
+    justifyContent: 'space-between',
+    gap: 4,
+    paddingVertical: 6,
+  },
+  spectrumBar: {
+    flex: 1,
+    borderRadius: 3,
+    minHeight: 4,
+  },
+  jumpButton: {
+    minWidth: 34,
+    height: 36,
+    paddingHorizontal: 6,
+    borderRadius: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  jumpGlyph: {
+    fontSize: 11,
+    fontWeight: '800',
+    fontVariant: ['tabular-nums'],
   },
 });

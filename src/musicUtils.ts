@@ -208,6 +208,8 @@ export function isTrack(value: unknown): value is Track {
     (track.favorite === undefined || typeof track.favorite === 'boolean') &&
     (track.bookmarks === undefined ||
       (Array.isArray(track.bookmarks) && track.bookmarks.every(isTrackBookmark))) &&
+    (track.rememberPosition === undefined || typeof track.rememberPosition === 'boolean') &&
+    optionalFiniteNonNegative(track.resumePosition) &&
     (track.replayGainDb === undefined ||
       (typeof track.replayGainDb === 'number' &&
         Number.isFinite(track.replayGainDb) &&

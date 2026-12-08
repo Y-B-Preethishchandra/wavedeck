@@ -1,0 +1,229 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+
+import {
+  DEFAULT_SMART_PLAYLISTS,
+  evaluateSmartPlaylist,
+  isSmartPlaylist,
+  pickBestDuplicateKeeper,
+} from '../src/smartPlaylists';
+import { isTrack } from '../src/musicUtils';
+import { parseM3u } from '../src/playlist';
+import {
+  buildCatchupUrl,
+  buildXtreamChannels,
+  buildXtreamXmltvUrl,
+} from '../src/xtream';
+import {
+  BACKUP_SCHEMA_VERSION,
+  buildUnifiedBackupPayload,
+  parseUnifiedBackupPayload,
+} from '../src/backup';
+import { migrateStoredData, SETTINGS_KEY } from '../src/storage';
+import type { Track } from '../src/musicTypes';
+
+const makeTrack = (overrides: Partial<Track> = {}): Track => ({
+  id: 't1',
+  fileName: 'track.mp3',
+  title: 'Track Title',
+  artist: 'Artist Name',
+  uri: 'file:///track.mp3',
+  addedAt: 1_700_000_000_000,
+  ...overrides,
+});
+
+test('isTrack accepts rememberPosition and resumePosition and rejects invalid resume values', () => {
+  assert.equal(
+    isTrack(makeTrack({ rememberPosition: true, resumePosition: 142.5 })),
+    true,
+  );
+  assert.equal(
+    isTrack(makeTrack({ rememberPosition: true, resumePosition: -1 })),
+    false,
+  );
+});
+
+test('evaluateSmartPlaylist filters with AND/OR rules and respects availability', () => {
+  const now = 1_700_000_000_000;
+  const tracks: Track[] = [
+    makeTrack({
+      id: 'a',
+      title: 'Fast Favorite',
+      bpm: 132,
+      favorite: true,
+      skippedCount: 0,
+      playCount: 6,
+      genre: 'Electronic',
+      addedAt: now - 2 * 86_400_000,
+    }),
+    makeTrack({
+      id: 'b',
+      title: 'Slow Unplayed',
+      bpm: 85,
+      playCount: 0,
+      addedAt: now - 30 * 86_400_000,
+    }),
+    makeTrack({
+      id: 'c',
+      title: 'Unavailable Gem',
+      unavailable: true,
+      favorite: true,
+      addedAt: now - 86_400_000,
+    }),
+  ];
+
+  const recent = evaluateSmartPlaylist(DEFAULT_SMART_PLAYLISTS[0], tracks, now);
+  assert.deepEqual(
+    recent.map((t) => t.id),
+    ['a'],
+  );
+
+  const unplayed = evaluateSmartPlaylist(DEFAULT_SMART_PLAYLISTS[1], tracks, now);
+  assert.deepEqual(
+    unplayed.map((t) => t.id),
+    ['b'],
+  );
+
+  const custom = {
+    id: 'custom-1',
+    name: 'Electronic or Unplayed',
+    matchAll: false,
+    rules: [
+      { field: 'genre' as const, value: 'electro' },
+      { field: 'unplayed' as const, value: true },
+    ],
+    createdAt: now,
+    updatedAt: now,
+  };
+  assert.equal(isSmartPlaylist(custom), true);
+  assert.deepEqual(
+    evaluateSmartPlaylist(custom, tracks, now).map((t) => t.id),
+    ['a', 'b'],
+  );
+});
+
+test('pickBestDuplicateKeeper prioritizes available, favorite, and higher-play versions', () => {
+  const keeper = pickBestDuplicateKeeper([
+    makeTrack({ id: '1', playCount: 2, favorite: false, addedAt: 100 }),
+    makeTrack({ id: '2', playCount: 8, favorite: true, addedAt: 200 }),
+    makeTrack({ id: '3', playCount: 99, favorite: true, unavailable: true, addedAt: 50 }),
+  ]);
+  assert.equal(keeper.id, '2');
+});
+
+test('M3U parser extracts catchup templates and VOD/Series media types', () => {
+  const m3u = `#EXTM3U
+#EXTINF:-1 tvg-id="bbc1" catchup="default" catchup-days="7" catchup-source="https://cdn.example.com/archive/{utc}/{duration}.m3u8" group-title="UK",BBC One
+https://cdn.example.com/live/bbc1.m3u8
+#EXTINF:-1 group-title="Cinema",Example Movie
+https://cdn.example.com/movie/user/pass/999.mp4`;
+
+  const channels = parseM3u(m3u, 'src1');
+  assert.equal(channels.length, 2);
+  assert.equal(channels[0].catchup?.days, 7);
+  assert.equal(channels[0].catchup?.mode, 'default');
+  assert.equal(channels[1].mediaType, 'vod');
+
+  const url = buildCatchupUrl(channels[0], 1_700_000_000_000, 1_700_000_180_000);
+  assert.equal(
+    url,
+    'https://cdn.example.com/archive/1700000000/180.m3u8',
+  );
+});
+
+test('Xtream builders generate Live, VOD, Series, XMLTV, and timeshift catchup URLs', () => {
+  const creds = {
+    serverUrl: 'https://xtream.example.com:8443/',
+    username: 'alice',
+    password: 'secret',
+  };
+  assert.equal(
+    buildXtreamXmltvUrl(creds),
+    'https://xtream.example.com:8443/xmltv.php?username=alice&password=secret',
+  );
+
+  const parsed = buildXtreamChannels('xt-1', creds, {
+    liveCategories: [{ category_id: '1', category_name: 'News' }],
+    liveStreams: [
+      {
+        stream_id: 101,
+        name: 'News 24',
+        category_id: '1',
+        epg_channel_id: 'news24',
+        tv_archive: 1,
+        tv_archive_duration: 5,
+      },
+    ],
+    vodStreams: [{ stream_id: 202, name: 'Feature Film', container_extension: 'mkv' }],
+    seriesList: [{ series_id: 303, name: 'Drama Show' }],
+  });
+
+  assert.equal(parsed.channels.length, 3);
+  assert.equal(parsed.channels[0].mediaType, 'live');
+  assert.equal(parsed.channels[0].catchup?.days, 5);
+  assert.equal(parsed.channels[1].mediaType, 'vod');
+  assert.equal(parsed.channels[2].mediaType, 'series');
+  assert.equal(parsed.channels[2].seriesId, '303');
+
+  const timeshiftUrl = buildCatchupUrl(
+    parsed.channels[0],
+    1_700_000_000_000,
+    1_700_003_600_000,
+    creds,
+  );
+  assert.ok(timeshiftUrl?.includes('/timeshift/alice/secret/60/'));
+});
+
+test('Unified App Backup v2 preserves Music, Smart Playlists, App Settings, and IPTV without cachedContents', () => {
+  const payload = buildUnifiedBackupPayload({
+    tracks: [{ id: 't1', fileName: 'song.mp3', favorite: true, rememberPosition: true, resumePosition: 33 }],
+    playlists: [{ id: 'p1', name: 'Road', trackIds: ['t1'], createdAt: 1, updatedAt: 2 }],
+    smartPlaylists: [
+      {
+        id: 'sp1',
+        name: 'Jazz',
+        matchAll: true,
+        rules: [{ field: 'genre', value: 'Jazz' }],
+        createdAt: 1,
+        updatedAt: 2,
+      },
+      ...DEFAULT_SMART_PLAYLISTS,
+    ],
+    customEqPresets: [],
+    appSettings: {
+      themePreference: 'dark',
+      skipIntervalSeconds: 30,
+      visualizerEnabled: true,
+    },
+    iptv: {
+      sources: [
+        {
+          id: 's1',
+          name: 'Main IPTV',
+          url: 'https://example.com/list.m3u',
+          cachedContents: '#EXTM3U ... huge blob ...',
+          cachedAt: 999,
+        },
+      ],
+      guides: [{ id: 'g1', name: 'EPG', url: 'https://example.com/epg.xml', cachedContents: '<tv/>' }],
+      favoriteChannelIds: ['ch1'],
+      settings: migrateStoredData({
+        [SETTINGS_KEY]: JSON.stringify({
+          vodResumePositions: { vod1: 420 },
+          showStreamDiagnostics: true,
+        }),
+      }).settings,
+      reminders: [],
+    },
+  });
+
+  assert.equal(payload.version, BACKUP_SCHEMA_VERSION);
+  assert.equal(payload.smartPlaylists?.length, 1);
+  assert.equal(payload.iptv?.sources[0].cachedContents, undefined);
+
+  const parsed = parseUnifiedBackupPayload(JSON.stringify(payload));
+  assert.equal(parsed.appSettings?.skipIntervalSeconds, 30);
+  assert.equal(parsed.appSettings?.visualizerEnabled, true);
+  assert.equal(parsed.iptv?.settings.vodResumePositions?.vod1, 420);
+  assert.equal(parsed.iptv?.settings.showStreamDiagnostics, true);
+});

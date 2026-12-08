@@ -1,3 +1,17 @@
+export type XtreamCredentials = {
+  serverUrl: string;
+  username: string;
+  password: string;
+};
+
+export type ChannelMediaType = "live" | "vod" | "series";
+
+export type ChannelCatchup = {
+  mode?: string;
+  sourceTemplate?: string;
+  days?: number;
+};
+
 export type PlaylistSource = {
   id: string;
   name: string;
@@ -5,6 +19,7 @@ export type PlaylistSource = {
   contents?: string;
   cachedContents?: string;
   cachedAt?: number;
+  xtream?: XtreamCredentials;
 };
 
 export type Channel = {
@@ -17,6 +32,10 @@ export type Channel = {
   tvgId?: string;
   country?: string;
   language?: string;
+  mediaType?: ChannelMediaType;
+  streamId?: string;
+  seriesId?: string;
+  catchup?: ChannelCatchup;
   fallbackUrls?: string[];
   streamError?: string;
   playbackOptions?: {
@@ -260,6 +279,24 @@ export function parseM3uEntries(
           match[2],
         ]),
       );
+      const catchupMode = (attributes["catchup"] || "").trim() || undefined;
+      const catchupSource = (attributes["catchup-source"] || "").trim() || undefined;
+      const rawCatchupDays = attributes["catchup-days"] || attributes["timeshift"];
+      const parsedCatchupDays = rawCatchupDays !== undefined
+        ? Number.parseInt(rawCatchupDays, 10)
+        : Number.NaN;
+      const catchupDays = Number.isFinite(parsedCatchupDays) && parsedCatchupDays > 0
+        ? parsedCatchupDays
+        : undefined;
+      const rawMediaType = (attributes["media-type"] || "").trim().toLowerCase();
+      const mediaType: ChannelMediaType | undefined =
+        rawMediaType === "vod" || rawMediaType === "movie"
+          ? "vod"
+          : rawMediaType === "series" || rawMediaType === "episode"
+          ? "series"
+          : rawMediaType === "live"
+          ? "live"
+          : undefined;
       pending = {
         name: attributes["tvg-name"] || title || "Untitled channel",
         logo: attributes["tvg-logo"] || undefined,
@@ -269,6 +306,16 @@ export function parseM3uEntries(
           undefined,
         language: attributes["tvg-language"] || attributes["language"] ||
           attributes["lang"] || undefined,
+        ...(mediaType ? { mediaType } : {}),
+        ...(catchupMode || catchupSource || catchupDays !== undefined
+          ? {
+            catchup: {
+              ...(catchupMode ? { mode: catchupMode } : {}),
+              ...(catchupSource ? { sourceTemplate: catchupSource } : {}),
+              ...(catchupDays !== undefined ? { days: catchupDays } : {}),
+            },
+          }
+          : {}),
       };
       continue;
     }
@@ -386,7 +433,20 @@ export function finalizeM3uEntries(
       const url = validateStreamUrl(
         baseUrl ? new URL(rawUrl, baseUrl).href : rawUrl,
       );
-      channels.push({ ...entry, url });
+      const lowerPath = url.toLowerCase();
+      const inferredMediaType: ChannelMediaType | undefined =
+        entry.mediaType ??
+        (lowerPath.includes("/series/")
+          ? "series"
+          : lowerPath.includes("/movie/") ||
+              /\.(?:mp4|mkv|avi|mov|m4v)(?:$|\?)/i.test(lowerPath)
+          ? "vod"
+          : undefined);
+      channels.push({
+        ...entry,
+        ...(inferredMediaType ? { mediaType: inferredMediaType } : {}),
+        url,
+      });
     } catch (error) {
       invalidStreams += 1;
       channels.push({

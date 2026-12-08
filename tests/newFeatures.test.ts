@@ -13,7 +13,10 @@ import {
   buildCatchupUrl,
   buildXtreamChannels,
   buildXtreamXmltvUrl,
+  fetchXtreamPlaylistSource,
+  fetchXtreamSeriesEpisodes,
 } from '../src/xtream';
+import { parseM3uParallel } from '../src/playlistProcessing';
 import {
   BACKUP_SCHEMA_VERSION,
   buildUnifiedBackupPayload,
@@ -226,4 +229,107 @@ test('Unified App Backup v2 preserves Music, Smart Playlists, App Settings, and 
   assert.equal(parsed.appSettings?.visualizerEnabled, true);
   assert.equal(parsed.iptv?.settings.vodResumePositions?.vod1, 420);
   assert.equal(parsed.iptv?.settings.showStreamDiagnostics, true);
+});
+
+test('buildUnifiedBackupPayload supports Xtream password redaction and rejects invalid IPTV entries on parse', () => {
+  const payload = buildUnifiedBackupPayload({
+    tracks: [],
+    playlists: [],
+    smartPlaylists: [],
+    customEqPresets: [],
+    appSettings: {},
+    iptv: {
+      sources: [
+        {
+          id: 'xt-1',
+          name: 'Xtream',
+          xtream: { serverUrl: 'https://xt.example.com', username: 'alice', password: 'secret' },
+        },
+      ],
+      guides: [],
+      favoriteChannelIds: [],
+      settings: migrateStoredData({}).settings,
+      reminders: [],
+    },
+    includeXtreamCredentials: false,
+  });
+  assert.equal(payload.iptv?.sources[0].xtream?.password, '');
+
+  const parsed = parseUnifiedBackupPayload(
+    JSON.stringify({
+      version: 2,
+      iptv: {
+        sources: [
+          { id: '', name: 'Blank ID' },
+          { id: 'bad-url', name: 'Bad URL', url: 'javascript:alert(1)' },
+          { id: 'good', name: 'Valid Source', url: 'https://example.com/list.m3u' },
+        ],
+        guides: [
+          { id: '   ', name: 'Whitespace' },
+          { id: 'g-ok', name: 'Guide', url: 'https://example.com/epg.xml' },
+        ],
+      },
+    }),
+  );
+  assert.deepEqual(
+    parsed.iptv?.sources.map((item) => item.id),
+    ['good'],
+  );
+  assert.deepEqual(
+    parsed.iptv?.guides.map((item) => item.id),
+    ['g-ok'],
+  );
+});
+
+test('fetchXtreamPlaylistSource surfaces stream network errors and fetchXtreamSeriesEpisodes preserves 0 specials', async () => {
+  const originalFetch = globalThis.fetch;
+  try {
+    globalThis.fetch = (async (input: string | URL | Request) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (!url.includes('action=')) {
+        return new Response(JSON.stringify({ user_info: { auth: 1 } }), { status: 200 });
+      }
+      return new Response('Gateway Error', { status: 502 });
+    }) as typeof fetch;
+
+    await assert.rejects(
+      fetchXtreamPlaylistSource({
+        id: 'xt-fail',
+        name: 'Failing Xtream',
+        xtream: { serverUrl: 'https://xt.example.com', username: 'u', password: 'p' },
+      }),
+      /HTTP 502/,
+    );
+
+    globalThis.fetch = (async () =>
+      new Response(
+        JSON.stringify({
+          episodes: {
+            '0': [
+              { id: 77, season: 0, episode_num: 0, title: 'Pilot Special', container_extension: 'mkv' },
+            ],
+          },
+        }),
+        { status: 200 },
+      )) as typeof fetch;
+
+    const episodes = await fetchXtreamSeriesEpisodes(
+      { serverUrl: 'https://xt.example.com', username: 'u', password: 'p' },
+      '10',
+    );
+    assert.equal(episodes.length, 1);
+    assert.equal(episodes[0].season, 0);
+    assert.equal(episodes[0].episodeNum, 0);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('parseM3uParallel parses large yielding playlists without dropping entries', async () => {
+  const chunk =
+    '#EXTINF:-1 group-title="Test",Channel\nhttps://example.com/live/stream.m3u8\n';
+  const large = `#EXTM3U\n${chunk.repeat(2400)}`;
+  assert.ok(large.length > 150_000);
+  const parsed = await parseM3uParallel(large, 'large-src');
+  assert.equal(parsed.channels.length, 2400);
 });

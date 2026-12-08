@@ -360,6 +360,7 @@ export default function IPTVScreen({
   ) => void;
   miniControlRef?: MutableRefObject<{
     togglePlayPause: () => void;
+    pausePlayback: () => void;
     stopPlayback: () => void;
     toggleKeepAcrossTabs: () => void;
   } | null>;
@@ -406,6 +407,7 @@ export default function IPTVScreen({
   } | null>(null);
   const [activeEpisodePlayback, setActiveEpisodePlayback] = useState<{
     channelId: string;
+    episodeId: string;
     title: string;
     url: string;
   } | null>(null);
@@ -526,10 +528,11 @@ export default function IPTVScreen({
 
   const allChannelsRef = useRef<Channel[]>([]);
   const selectChannel = useCallback((channelId: string | null) => {
-    setCatchupPlayback(null);
-    setActiveEpisodePlayback(null);
-    restoredVodChannelRef.current = null;
     if (!channelId) {
+      setCatchupPlayback(null);
+      setActiveEpisodePlayback(null);
+      restoredVodChannelRef.current = null;
+      lastVodSaveSecondRef.current = 0;
       updateSettings({ selectedChannelId: null });
       return;
     }
@@ -539,7 +542,6 @@ export default function IPTVScreen({
       if (source?.xtream) {
         const creds = source.xtream;
         const seriesId = target.seriesId;
-        updateSettings({ selectedChannelId: channelId });
         setNotice(`Loading episodes for "${target.name}"…`);
         void fetchXtreamSeriesEpisodes(creds, seriesId, REQUEST_TIMEOUT_MS)
           .then((episodes) => {
@@ -560,6 +562,10 @@ export default function IPTVScreen({
         return;
       }
     }
+    setCatchupPlayback(null);
+    setActiveEpisodePlayback(null);
+    restoredVodChannelRef.current = null;
+    lastVodSaveSecondRef.current = 0;
     const existingRecent = settingsRef.current.recentChannelIds ?? [];
     const nextRecent = [
       channelId,
@@ -1050,6 +1056,28 @@ export default function IPTVScreen({
       return cleanup;
     }
 
+    if (
+      selectedChannel.mediaType === "series" &&
+      selectedChannel.seriesId &&
+      (!activeEpisodePlayback || activeEpisodePlayback.channelId !== selectedChannel.id)
+    ) {
+      activeStreamUrlRef.current = null;
+      loadedSourceKeyRef.current = null;
+      systemPausedNativeRef.current = true;
+      nativeDesiredPlayingRef.current = false;
+      player.staysActiveInBackground = false;
+      player.pause();
+      player.replace(null);
+      setPlaybackOverride(null);
+      vlcDesiredPlayingRef.current = false;
+      setVlcIsPlaying(false);
+      setVlcIsLoading(false);
+      setVlcError("");
+      setRecoveryMessage("");
+      setIsRetrying(false);
+      return cleanup;
+    }
+
     if (selectedChannel.streamError) {
       activeStreamUrlRef.current = null;
       loadedSourceKeyRef.current = selectedSourceKey;
@@ -1142,6 +1170,7 @@ export default function IPTVScreen({
   }, [
     player,
     activateVlcCandidate,
+    activeEpisodePlayback,
     isPlaybackActiveHere,
     isCasting,
     isUsingVlc,
@@ -1149,18 +1178,25 @@ export default function IPTVScreen({
     selectedSourceKey,
   ]);
 
+  const vodResumeKey = useMemo(() => {
+    if (!selectedChannel) return null;
+    if (selectedChannel.mediaType === "series") {
+      return activeEpisodePlayback && activeEpisodePlayback.channelId === selectedChannel.id
+        ? `series:${selectedChannel.id}:${activeEpisodePlayback.episodeId}`
+        : null;
+    }
+    return selectedChannel.mediaType === "vod" ? selectedChannel.id : null;
+  }, [activeEpisodePlayback, selectedChannel]);
+
   // VOD / Series position resume on readyToPlay and periodic persistence
   useEffect(() => {
-    if (!selectedChannel || isUsingVlc) return;
-    const isSeekableVod =
-      selectedChannel.mediaType === "vod" || selectedChannel.mediaType === "series";
-    if (!isSeekableVod) return;
+    if (!selectedChannel || isUsingVlc || !vodResumeKey) return;
     if (
       status === "readyToPlay" &&
-      restoredVodChannelRef.current !== selectedChannel.id
+      restoredVodChannelRef.current !== vodResumeKey
     ) {
-      restoredVodChannelRef.current = selectedChannel.id;
-      const savedPos = settingsRef.current.vodResumePositions?.[selectedChannel.id];
+      restoredVodChannelRef.current = vodResumeKey;
+      const savedPos = settingsRef.current.vodResumePositions?.[vodResumeKey];
       if (typeof savedPos === "number" && savedPos > 5) {
         try {
           player.currentTime = savedPos;
@@ -1169,22 +1205,20 @@ export default function IPTVScreen({
         }
       }
     }
-  }, [isUsingVlc, player, selectedChannel, status]);
+  }, [isUsingVlc, player, selectedChannel, status, vodResumeKey]);
 
   useEffect(() => {
-    if (!selectedChannel || isUsingVlc || !nativeIsPlaying) return;
-    const isSeekableVod =
-      selectedChannel.mediaType === "vod" || selectedChannel.mediaType === "series";
-    if (!isSeekableVod || currentTime < 5) return;
+    if (!selectedChannel || isUsingVlc || !nativeIsPlaying || !vodResumeKey) return;
+    if (currentTime < 5) return;
     const rounded = Math.floor(currentTime);
     if (Math.abs(rounded - lastVodSaveSecondRef.current) < 10) return;
     lastVodSaveSecondRef.current = rounded;
     const nextMap = {
       ...(settingsRef.current.vodResumePositions ?? {}),
-      [selectedChannel.id]: rounded,
+      [vodResumeKey]: rounded,
     };
     updateSettings({ vodResumePositions: nextMap });
-  }, [currentTime, isUsingVlc, nativeIsPlaying, selectedChannel, updateSettings]);
+  }, [currentTime, isUsingVlc, nativeIsPlaying, selectedChannel, updateSettings, vodResumeKey]);
 
   useEffect(() => {
     if (!active || isCasting || !selectedChannel || isUsingVlc) return;
@@ -1633,6 +1667,18 @@ export default function IPTVScreen({
       return next;
     });
   }, [isAndroidTv, isUsingVlc, selectedChannel]);
+
+  const pausePlayback = useCallback(() => {
+    if (isCasting) return;
+    if (isUsingVlc) {
+      vlcDesiredPlayingRef.current = false;
+      setVlcIsPlaying(false);
+    } else {
+      nativeDesiredPlayingRef.current = false;
+      systemPausedNativeRef.current = true;
+      player.pause();
+    }
+  }, [isCasting, isUsingVlc, player]);
 
   const togglePlayPause = useCallback(() => {
     if (isCasting) return;
@@ -2127,8 +2173,22 @@ export default function IPTVScreen({
         setError(cacheFailures.join(" "));
         setIsLoading(false);
         const intervalHours = normalizedSettings.autoRefreshIntervalHours ?? 0;
+        const hasUncachedRemoteSources =
+          restoredSources.some(
+            (source) =>
+              (source.url || source.xtream) &&
+              source.contents === undefined &&
+              source.cachedContents === undefined,
+          ) ||
+          restoredGuides.some(
+            (source) =>
+              source.url &&
+              source.contents === undefined &&
+              source.cachedContents === undefined,
+          );
         const shouldAutoRefresh =
           intervalHours === 0 ||
+          (restoreVersion > 0 && hasUncachedRemoteSources) ||
           (intervalHours > 0 &&
             Date.now() - (normalizedSettings.lastRefreshedAt ?? 0) >=
               intervalHours * 3_600_000);
@@ -2521,9 +2581,14 @@ export default function IPTVScreen({
       setNotice("Stream check canceled.");
       return;
     }
-    const targetChannels = visibleChannels.length > 0 ? visibleChannels : accessibleChannels;
-    if (targetChannels.length === 0) {
+    const rawTargets = visibleChannels.length > 0 ? visibleChannels : accessibleChannels;
+    if (rawTargets.length === 0) {
       setNotice("No channels to check.");
+      return;
+    }
+    const targetChannels = rawTargets.filter((channel) => channel.mediaType !== "series");
+    if (targetChannels.length === 0) {
+      setNotice("No playable stream URLs to check (series episodes resolve on demand).");
       return;
     }
     const controller = new AbortController();
@@ -2917,13 +2982,14 @@ export default function IPTVScreen({
     if (!miniControlRef) return;
     miniControlRef.current = {
       togglePlayPause,
+      pausePlayback,
       stopPlayback,
       toggleKeepAcrossTabs: () => setKeepPlayingAcrossTabs((value) => !value),
     };
     return () => {
       miniControlRef.current = null;
     };
-  }, [miniControlRef, stopPlayback, togglePlayPause]);
+  }, [miniControlRef, pausePlayback, stopPlayback, togglePlayPause]);
 
   return (
     <View style={styles.app}>
@@ -5091,11 +5157,24 @@ export default function IPTVScreen({
                     accessibilityHint="Starts streaming this series episode."
                     hasTVPreferredFocus={isAndroidTv && index === 0}
                     onPress={() => {
+                      const targetChannelId = seriesEpisodesModal.channel.id;
                       setCatchupPlayback(null);
+                      lastVodSaveSecondRef.current = 0;
+                      restoredVodChannelRef.current = null;
                       setActiveEpisodePlayback({
-                        channelId: seriesEpisodesModal.channel.id,
+                        channelId: targetChannelId,
+                        episodeId: ep.id,
                         title: `S${String(ep.season).padStart(2, "0")}E${String(ep.episodeNum).padStart(2, "0")} · ${ep.title}`,
                         url: ep.url,
+                      });
+                      const existingRecent = settingsRef.current.recentChannelIds ?? [];
+                      const nextRecent = [
+                        targetChannelId,
+                        ...existingRecent.filter((id) => id !== targetChannelId),
+                      ].slice(0, 12);
+                      updateSettings({
+                        selectedChannelId: targetChannelId,
+                        recentChannelIds: nextRecent,
                       });
                       setSeriesEpisodesModal(null);
                     }}

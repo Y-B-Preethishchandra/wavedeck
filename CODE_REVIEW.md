@@ -4,25 +4,25 @@
 
 Status updated: 2026-12-08
 
-- **Open findings (`V19-01`–`V19-14`):** Added from the 2026-12-08 full-project post-feature & Android TV code review. See [Nineteenth-pass full-project audit (Open findings) - 2026-12-08](#nineteenth-pass-full-project-audit-open-findings---2026-12-08) at the end of this file for machine-readable YAML specifications, exact line ranges, root causes, and fix/verification steps.
+- **Nineteenth-pass findings (`V19-01`–`V19-14`):** Resolved (with `App.tsx`/`IPTVScreen.tsx` screen modularization documented as an intentional architectural tradeoff in `V19-14`) and verified on 2026-12-08 (`npm test`: 82/82 passing; `npx tsc --noEmit`: 0 errors; `HOME=/tmp npm run lint`: 0 errors). See [Nineteenth-pass full-project audit - 2026-12-08](#nineteenth-pass-full-project-audit---2026-12-08).
 - **Prior audits (`M*`, `I*`, `C*`, `SP-*`, `RR-*`, `TR-*`, `FR-*`, `V5-*`–`V18-*`):** Previously resolved as of 2026-12-02 (historically verified on 2026-12-02 with 73/73 unit tests passing, 0 TypeScript errors, 0 ESLint errors). Intentional architectural/backward-compatibility tradeoffs are explicitly documented below. Hardware-only native integrations (real VLC native playback, Chromecast receiver transport, Android notification UI, Bluetooth/AirPlay hardware routing, Android TV D-pad hardware remotes, and SAF OS dialogs) require smoke testing on a physical device.
 
 | Finding | Status | Resolution summary |
 |---|---|---|
-| `V19-01` | Open (Critical/High) | Android TV Settings `BackHandler` trap in `App.tsx` leaves neither `IPTVScreen` nor Music/Settings visible. |
-| `V19-02` | Open (High) | Xtream Series immediately plays synthetic `.m3u8` placeholder URL and shares VOD resume keys across episodes. |
-| `V19-03` | Open (High) | `fetchXtreamPlaylistSource` swallows all network/HTTP errors into `[]` and coerces Season/Episode `0` specials to `1`. |
-| `V19-04` | Open (High) | `batchRemoveSelected` loops `removeTrack`, opening N individual dialogs and racing async library/queue/notice updates. |
-| `V19-05` | Open (Medium) | `checkDeadStreams` probes synthetic Xtream Series `.m3u8` URLs and marks series containers as `dead`. |
-| `V19-06` | Open (Medium) | Music resume ignores active background IPTV audio (overlap), `playTrack` stops instead of pausing IPTV, and `display: 'none'` hides active native video views. |
-| `V19-07` | Open (Medium) | Unified backup restore misses `MUSIC_AI_ENABLED_KEY` persistence, leaves manual-only IPTV sources empty (`autoRefreshIntervalHours === -1`), weakly validates media entries, and exports plaintext Xtream credentials. |
-| `V19-08` | Open (Medium) | Main Android `BackHandler` in `App.tsx` omits `isSmartBuilderOpen`, `batchPlaylistModalOpen`, and `batchMetadataModalOpen`. |
-| `V19-09` | Open (Medium) | `autoPruneDuplicates` fires un-awaited `keepDuplicateTrack` calls concurrently across groups, racing queue/notice updates. |
-| `V19-10` | Open (Medium) | `TimelineEpgModal` keeps stale `anchorNow`, stops silently at 45 channels, and uses absolute offsets that complicate TV D-pad vertical navigation. |
-| `V19-11` | Open (Low) | `updateNotification` hardcodes `skipInterval: 15` instead of reading configured `skipIntervalSeconds`. |
-| `V19-12` | Open (Low) | Per-route EQ preset auto-switching omits `preampDb`, resetting manual preamp gain to `0` dB. |
-| `V19-13` | Open (Low) | Batch Add to Playlist modal renders a blank `ScrollView` when no manual playlists exist. |
-| `V19-14` | Open (Low) | `playlistProcessing` runs synchronously despite worker/parallel naming; `App.tsx` (10,825 lines) and `IPTVScreen.tsx` (7,100 lines) remain monolithic. |
+| `V19-01` | Resolved | Consolidated Android TV Settings dismissal into the main `BackHandler` in `App.tsx` (calling `setIsIptvTab(true)` on TV) and removed the shadowed standalone listener. |
+| `V19-02` | Resolved | Deferred `selectedChannelId` updates until episode selection, guarded playback against un-selected series containers, and keyed `vodResumePositions` per episode (`series:${channel.id}:${episodeId}`). |
+| `V19-03` | Resolved | Switched `fetchXtreamPlaylistSource` to `Promise.allSettled` so stream HTTP/network errors surface, and preserved `0` specials in `fetchXtreamSeriesEpisodes`. |
+| `V19-04` | Resolved | Replaced per-track `removeTrack` looping in `batchRemoveSelected` with atomic single-pass `executeBatchRemoval` (single dialog, library, playlist, queue, and storage cleanup). |
+| `V19-05` | Resolved | Filtered `mediaType === 'series'` containers out of `checkDeadStreams` HTTP probing. |
+| `V19-06` | Resolved | Added `pausePlayback` on `miniControlRef` called from `playTrack` and `resumeActivePlayback`, and replaced `display: 'none'` with off-screen layout when `keepPlayingAcrossTabs` is active. |
+| `V19-07` | Resolved | Persisted `MUSIC_AI_ENABLED_KEY` on backup restore, triggered one-time IPTV restore refresh for uncached remote sources even under Manual mode, reused strict `storage.ts` source validators in `src/backup.ts`, and added Xtream password redaction prompt & option. |
+| `V19-08` | Resolved | Added `batchMetadataModalOpen`, `batchPlaylistModalOpen`, `isSmartBuilderOpen`, `selectionMode`, and `selectedSmartPlaylistId` handling to `App.tsx` `BackHandler`. |
+| `V19-09` | Resolved | Returned `Promise<void>` from `keepDuplicateTrack` and awaited sequential execution in `autoPruneDuplicates`. |
+| `V19-10` | Resolved | Refreshed `anchorNow` on modal open (plus 60s tick without resetting scroll), switched programme blocks to flow layout (`marginLeft`) for predictable TV D-pad traversal, and added paginated `+45 MORE` loading when rows exceed 45. |
+| `V19-11` | Resolved | Wired `updateNotification` and `skipIntervalSeconds` change effects to `skipIntervalRef.current`. |
+| `V19-12` | Resolved | Preserved manual `preampDb` via `equalizerSettingsRef` and added optional `preampDb` support to `CustomEqualizerPreset`. |
+| `V19-13` | Resolved | Added an empty state and `＋ CREATE NEW PLAYLIST` shortcut carrying selected IDs into `PlaylistEditor` inside the Batch Add to Playlist modal. |
+| `V19-14` | Resolved / Tradeoff | Added macrotask event-loop yielding for large M3U processing and deduplicated `src/playlistProcessing.native.ts` via re-export; kept screen JSX local to `App.tsx`/`IPTVScreen.tsx` per `C1`. |
 | M1 | Resolved | Both audio slots now receive `loop={isRepeating}`. |
 | M2 | Resolved | Repeat-all wraps at queue boundaries for gapless and crossfade next-track selection. |
 | M3 | Resolved | Crossfade starts playback on the preloaded incoming slot at volume 0, reads live refs (`playerVolumeRef`, `playbackSpeedRef`), uses `nextAvailableQueueIndex`, and cancels/mutes the inactive slot on pause, seek, manual track change, queue/library removal, repeat-one, sleep timer, and track end. |
@@ -2403,28 +2403,28 @@ Following the addition of explicit Stop controls in Music (`BottomDock` mini-pla
 
 ---
 
-## Nineteenth-pass full-project audit (Open findings) - 2026-12-08
+## Nineteenth-pass full-project audit - 2026-12-08
 
-Static full-project audit following TV UI/accessibility updates and `NEW_FEATURES.md` feature implementations. Findings below are formatted in structured, machine-parseable YAML alongside file links and remediation requirements so AI agents or contributors can implement fixes deterministically.
+Static full-project audit following TV UI/accessibility updates and `NEW_FEATURES.md` feature implementations. All 14 findings below (`V19-01`–`V19-14`) have been addressed in code/tests on 2026-12-08 (`V19-14` keeps screen files modularized by tradeoff per `C1`), while hardware-only TV remote and device-specific playback flows still require device smoke testing.
 
 ### Summary Matrix (`V19-*`)
 
 | ID | Severity | Area | Primary Location(s) | Status |
 |---|---|---|---|---|
-| `V19-01` | Critical/High | Android TV / Navigation | [`App.tsx`](file:///Users/preethishchandray.b/Github/wavedeck/App.tsx#L756-L1031), [`App.tsx`](file:///Users/preethishchandray.b/Github/wavedeck/App.tsx#L7388-L7433) | Open |
-| `V19-02` | High | IPTV / Xtream Series | [`src/xtream.ts`](file:///Users/preethishchandray.b/Github/wavedeck/src/xtream.ts#L224-L235), [`IPTVScreen.tsx`](file:///Users/preethishchandray.b/Github/wavedeck/IPTVScreen.tsx#L537-L1187) | Open |
-| `V19-03` | High | IPTV / Xtream Parser | [`src/xtream.ts`](file:///Users/preethishchandray.b/Github/wavedeck/src/xtream.ts#L285-L386) | Open |
-| `V19-04` | High | Music / Batch Selection | [`App.tsx`](file:///Users/preethishchandray.b/Github/wavedeck/App.tsx#L6934-L6955), [`App.tsx`](file:///Users/preethishchandray.b/Github/wavedeck/App.tsx#L5627-L5744) | Open |
-| `V19-05` | Medium | IPTV / Stream Checker | [`IPTVScreen.tsx`](file:///Users/preethishchandray.b/Github/wavedeck/IPTVScreen.tsx#L2572-L2622) | Open |
-| `V19-06` | Medium | Cross-Tab Playback | [`App.tsx`](file:///Users/preethishchandray.b/Github/wavedeck/App.tsx#L2812-L3369), [`App.tsx`](file:///Users/preethishchandray.b/Github/wavedeck/App.tsx#L7388-L9491) | Open |
-| `V19-07` | Medium | Unified Backup & Restore | [`src/backup.ts`](file:///Users/preethishchandray.b/Github/wavedeck/src/backup.ts#L44-L112), [`App.tsx`](file:///Users/preethishchandray.b/Github/wavedeck/App.tsx#L6188-L6190), [`IPTVScreen.tsx`](file:///Users/preethishchandray.b/Github/wavedeck/IPTVScreen.tsx#L2129-L2141) | Open |
-| `V19-08` | Medium | Android / Back Navigation | [`App.tsx`](file:///Users/preethishchandray.b/Github/wavedeck/App.tsx#L952-L1031), [`App.tsx`](file:///Users/preethishchandray.b/Github/wavedeck/App.tsx#L8815-L9020) | Open |
-| `V19-09` | Medium | Music / Duplicate Pruner | [`App.tsx`](file:///Users/preethishchandray.b/Github/wavedeck/App.tsx#L6957-L6964), [`App.tsx`](file:///Users/preethishchandray.b/Github/wavedeck/App.tsx#L6434-L6510) | Open |
-| `V19-10` | Medium | IPTV / Timeline EPG Modal | [`TimelineEpgModal.tsx`](file:///Users/preethishchandray.b/Github/wavedeck/src/components/TimelineEpgModal.tsx#L59-L162) | Open |
-| `V19-11` | Low | Music / Notifications | [`App.tsx`](file:///Users/preethishchandray.b/Github/wavedeck/App.tsx#L1245-L1273) | Open |
-| `V19-12` | Low | Music / Equalizer | [`src/musicTypes.ts`](file:///Users/preethishchandray.b/Github/wavedeck/src/musicTypes.ts#L15-L20), [`App.tsx`](file:///Users/preethishchandray.b/Github/wavedeck/App.tsx#L2545-L2562) | Open |
-| `V19-13` | Low | Music / Batch Playlist UI | [`App.tsx`](file:///Users/preethishchandray.b/Github/wavedeck/App.tsx#L8965-L9015) | Open |
-| `V19-14` | Low | Architecture / Performance | [`src/playlistProcessing.ts`](file:///Users/preethishchandray.b/Github/wavedeck/src/playlistProcessing.ts#L1-L33), [`src/playlistProcessing.native.ts`](file:///Users/preethishchandray.b/Github/wavedeck/src/playlistProcessing.native.ts#L1-L33) | Open |
+| `V19-01` | Critical/High | Android TV / Navigation | [`App.tsx`](file:///Users/preethishchandray.b/Github/wavedeck/App.tsx) | Resolved |
+| `V19-02` | High | IPTV / Xtream Series | [`src/xtream.ts`](file:///Users/preethishchandray.b/Github/wavedeck/src/xtream.ts), [`IPTVScreen.tsx`](file:///Users/preethishchandray.b/Github/wavedeck/IPTVScreen.tsx) | Resolved |
+| `V19-03` | High | IPTV / Xtream Parser | [`src/xtream.ts`](file:///Users/preethishchandray.b/Github/wavedeck/src/xtream.ts), [`tests/newFeatures.test.ts`](file:///Users/preethishchandray.b/Github/wavedeck/tests/newFeatures.test.ts) | Resolved |
+| `V19-04` | High | Music / Batch Selection | [`App.tsx`](file:///Users/preethishchandray.b/Github/wavedeck/App.tsx) | Resolved |
+| `V19-05` | Medium | IPTV / Stream Checker | [`IPTVScreen.tsx`](file:///Users/preethishchandray.b/Github/wavedeck/IPTVScreen.tsx) | Resolved |
+| `V19-06` | Medium | Cross-Tab Playback | [`App.tsx`](file:///Users/preethishchandray.b/Github/wavedeck/App.tsx), [`IPTVScreen.tsx`](file:///Users/preethishchandray.b/Github/wavedeck/IPTVScreen.tsx) | Resolved |
+| `V19-07` | Medium | Unified Backup & Restore | [`src/backup.ts`](file:///Users/preethishchandray.b/Github/wavedeck/src/backup.ts), [`src/storage.ts`](file:///Users/preethishchandray.b/Github/wavedeck/src/storage.ts), [`App.tsx`](file:///Users/preethishchandray.b/Github/wavedeck/App.tsx), [`IPTVScreen.tsx`](file:///Users/preethishchandray.b/Github/wavedeck/IPTVScreen.tsx) | Resolved |
+| `V19-08` | Medium | Android / Back Navigation | [`App.tsx`](file:///Users/preethishchandray.b/Github/wavedeck/App.tsx) | Resolved |
+| `V19-09` | Medium | Music / Duplicate Pruner | [`App.tsx`](file:///Users/preethishchandray.b/Github/wavedeck/App.tsx) | Resolved |
+| `V19-10` | Medium | IPTV / Timeline EPG Modal | [`TimelineEpgModal.tsx`](file:///Users/preethishchandray.b/Github/wavedeck/src/components/TimelineEpgModal.tsx) | Resolved |
+| `V19-11` | Low | Music / Notifications | [`App.tsx`](file:///Users/preethishchandray.b/Github/wavedeck/App.tsx) | Resolved |
+| `V19-12` | Low | Music / Equalizer | [`src/musicTypes.ts`](file:///Users/preethishchandray.b/Github/wavedeck/src/musicTypes.ts), [`App.tsx`](file:///Users/preethishchandray.b/Github/wavedeck/App.tsx) | Resolved |
+| `V19-13` | Low | Music / Batch Playlist UI | [`App.tsx`](file:///Users/preethishchandray.b/Github/wavedeck/App.tsx) | Resolved |
+| `V19-14` | Low | Architecture / Performance | [`src/playlistProcessing.ts`](file:///Users/preethishchandray.b/Github/wavedeck/src/playlistProcessing.ts), [`src/playlistProcessing.native.ts`](file:///Users/preethishchandray.b/Github/wavedeck/src/playlistProcessing.native.ts) | Resolved (async yield) / Tradeoff (`C1`) |
 
 ### Machine-Readable Findings Specification (YAML)
 
@@ -2788,3 +2788,9 @@ findings:
       native/worker threads if multi-10k playlists show UI jank, and incrementally extract standalone
       modals/hooks into src/components/ and src/hooks/.
 ```
+
+### Nineteenth-pass Verification (Executed in `/Users/preethishchandray.b/Github/wavedeck` on 2026-12-08)
+
+- `npm test`: **82/82 passed** (`tests/musicUtils.test.ts`, `tests/newFeatures.test.ts`, `tests/parsers.test.ts`, `tests/playbackState.test.ts`, `tests/reviewHelpers.test.cjs`, `tests/storage.test.ts`, `tests/webAudioLibrary.test.ts`, `tests/withTimeout.test.ts`).
+- `npx tsc --noEmit`: **passed (0 errors)**.
+- `HOME=/tmp npm run lint`: **passed (0 errors, 0 warnings)**.

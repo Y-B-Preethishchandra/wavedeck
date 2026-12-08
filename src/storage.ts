@@ -161,6 +161,9 @@ function validGuide(value: unknown): value is GuideSource {
   return validSource(value);
 }
 
+export const isValidPlaylistSource = validSource;
+export const isValidGuideSource = validGuide;
+
 function readArray<T>(
   raw: string | null,
   validate: (value: unknown) => value is T,

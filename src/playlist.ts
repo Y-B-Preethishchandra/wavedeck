@@ -51,7 +51,7 @@ export type Channel = {
   };
 };
 
-const MAX_PLAYLIST_CHARS = 3_000_000;
+export const MAX_PLAYLIST_CHARS = 3_000_000;
 const MAX_FALLBACK_STREAMS = 3;
 
 export type SupportedDrmType =

@@ -16,6 +16,7 @@ export type CustomEqualizerPreset = {
   id: string;
   name: string;
   bands: number[];
+  preampDb?: number;
   routeName?: string;
 };
 

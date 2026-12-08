@@ -18,6 +18,8 @@ function formatClock(ms: number): string {
   return new Date(ms).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 }
 
+const DEFAULT_ROW_LIMIT = 45;
+
 export function TimelineEpgModal({
   visible,
   onClose,
@@ -57,12 +59,32 @@ export function TimelineEpgModal({
   onToggleReminder: (programme: Programme, channel: Channel) => void;
 }) {
   const [anchorNow, setAnchorNow] = useState(() => Date.now());
+  const [rowLimit, setRowLimit] = useState(DEFAULT_ROW_LIMIT);
   const [statusNote, setStatusNote] = useState("");
   const timelineScrollRef = useRef<ComponentRef<typeof ScrollView> | null>(null);
+  const didAutoScrollOpenRef = useRef(false);
   const handleClose = () => {
     setStatusNote("");
+    setRowLimit(DEFAULT_ROW_LIMIT);
     onClose();
   };
+
+  useEffect(() => {
+    if (!visible) {
+      didAutoScrollOpenRef.current = false;
+      return;
+    }
+    const immediate = setTimeout(() => {
+      setAnchorNow(Date.now());
+    }, 0);
+    const interval = setInterval(() => {
+      setAnchorNow(Date.now());
+    }, 60_000);
+    return () => {
+      clearTimeout(immediate);
+      clearInterval(interval);
+    };
+  }, [visible]);
 
   const windowStartMs = useMemo(() => {
     const roundedNow = new Date(anchorNow);
@@ -76,7 +98,8 @@ export function TimelineEpgModal({
   );
 
   useEffect(() => {
-    if (!visible) return;
+    if (!visible || didAutoScrollOpenRef.current) return;
+    didAutoScrollOpenRef.current = true;
     const timer = setTimeout(() => {
       timelineScrollRef.current?.scrollTo({
         x: Math.max(0, nowOffsetPx - 140),
@@ -94,8 +117,10 @@ export function TimelineEpgModal({
     return slots;
   }, [windowStartMs]);
 
-  const rows = useMemo(() => {
-    if (!visible || loadedGuides.length === 0) return [];
+  const { rows, hasMoreRows } = useMemo(() => {
+    if (!visible || loadedGuides.length === 0) {
+      return { rows: [], hasMoreRows: false };
+    }
     const allGuideChannels = loadedGuides.flatMap((g) => g.channels);
     const allProgrammes = loadedGuides.flatMap((g) => g.programmes);
     const sourceById = new Map(sources.map((s) => [s.id, s]));
@@ -105,61 +130,76 @@ export function TimelineEpgModal({
       channel: Channel;
       programmes: {
         programme: Programme;
-        left: number;
+        marginLeft: number;
         width: number;
         status: "past" | "live" | "future";
         catchupUrl: string | null;
         isReminded: boolean;
       }[];
     }[] = [];
+    let truncated = false;
 
     for (const channel of channels) {
       if (channel.streamError) continue;
-      if (results.length >= 45) break;
       const resolution = findGuideChannelMatches(channel, allGuideChannels);
       if (resolution.matches.length === 0) continue;
       const matchKeys = new Set(resolution.matches.map((m) => `${m.sourceId}:${m.id}`));
       const creds = sourceById.get(channel.sourceId)?.xtream;
 
-      const channelProgrammes = allProgrammes
+      let cursorPx = 0;
+      const sortedProgrammes = allProgrammes
         .filter(
           (p) =>
             matchKeys.has(`${p.sourceId}:${p.channelId}`) &&
             p.stop > windowStartMs &&
             p.start < windowEndMs,
         )
-        .sort((a, b) => a.start - b.start)
-        .map((programme) => {
-          const clampedStart = Math.max(windowStartMs, programme.start);
-          const clampedStop = Math.min(windowEndMs, programme.stop);
-          const left = ((clampedStart - windowStartMs) / 60_000) * PX_PER_MINUTE;
-          const width = Math.max(48, ((clampedStop - clampedStart) / 60_000) * PX_PER_MINUTE - 2);
-          const status: "past" | "live" | "future" =
-            programme.stop <= anchorNow
-              ? "past"
-              : programme.start <= anchorNow
-                ? "live"
-                : "future";
-          const catchupUrl =
-            status === "past"
-              ? buildCatchupUrl(channel, programme.start, programme.stop, creds)
-              : null;
-          return {
-            programme,
-            left,
-            width,
-            status,
-            catchupUrl,
-            isReminded: reminderSet.has(programme.id),
-          };
+        .sort((a, b) => a.start - b.start);
+      const channelProgrammes: {
+        programme: Programme;
+        marginLeft: number;
+        width: number;
+        status: "past" | "live" | "future";
+        catchupUrl: string | null;
+        isReminded: boolean;
+      }[] = [];
+      for (const programme of sortedProgrammes) {
+        const clampedStart = Math.max(windowStartMs, programme.start);
+        const clampedStop = Math.min(windowEndMs, programme.stop);
+        const left = ((clampedStart - windowStartMs) / 60_000) * PX_PER_MINUTE;
+        const width = Math.max(48, ((clampedStop - clampedStart) / 60_000) * PX_PER_MINUTE - 2);
+        const marginLeft = Math.max(0, left - cursorPx);
+        cursorPx += marginLeft + width;
+        const status: "past" | "live" | "future" =
+          programme.stop <= anchorNow
+            ? "past"
+            : programme.start <= anchorNow
+              ? "live"
+              : "future";
+        const catchupUrl =
+          status === "past"
+            ? buildCatchupUrl(channel, programme.start, programme.stop, creds)
+            : null;
+        channelProgrammes.push({
+          programme,
+          marginLeft,
+          width,
+          status,
+          catchupUrl,
+          isReminded: reminderSet.has(programme.id),
         });
+      }
 
       if (channelProgrammes.length > 0) {
+        if (results.length >= rowLimit) {
+          truncated = true;
+          break;
+        }
         results.push({ channel, programmes: channelProgrammes });
       }
     }
-    return results;
-  }, [anchorNow, channels, loadedGuides, reminders, sources, visible, windowEndMs, windowStartMs]);
+    return { rows: results, hasMoreRows: truncated };
+  }, [anchorNow, channels, loadedGuides, reminders, rowLimit, sources, visible, windowEndMs, windowStartMs]);
 
   return (
     <Modal visible={visible} transparent animationType="fade" onRequestClose={handleClose}>
@@ -321,7 +361,7 @@ export function TimelineEpgModal({
                           { borderColor: colors.line },
                         ]}
                       >
-                        {programmes.map(({ programme, left, width, status, catchupUrl, isReminded }) => {
+                        {programmes.map(({ programme, marginLeft, width, status, catchupUrl, isReminded }) => {
                           const actionHint =
                             status === "past"
                               ? catchupUrl
@@ -362,7 +402,7 @@ export function TimelineEpgModal({
                               style={[
                                 styles.programBlock,
                                 {
-                                  left,
+                                  marginLeft,
                                   width,
                                   borderColor:
                                     status === "live"
@@ -420,6 +460,27 @@ export function TimelineEpgModal({
               </View>
             </ScrollView>
           )}
+          {hasMoreRows ? (
+            <View style={styles.footerMoreRow}>
+              <Text style={[styles.legendText, isAndroidTv && styles.tvMetaText, { color: colors.muted }]}>
+                Showing {rows.length} channels with schedule data
+              </Text>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Load 45 more EPG channels"
+                onPress={() => setRowLimit((current) => current + DEFAULT_ROW_LIMIT)}
+                style={[
+                  styles.nowButton,
+                  isAndroidTv && styles.tvNowButton,
+                  { backgroundColor: colors.panelRaised, borderColor: colors.line },
+                ]}
+              >
+                <Text style={[styles.nowButtonText, isAndroidTv && styles.tvMetaText, { color: colors.ink }]}>
+                  LOAD +{DEFAULT_ROW_LIMIT} MORE
+                </Text>
+              </Pressable>
+            </View>
+          ) : null}
         </View>
       </View>
     </Modal>
@@ -540,16 +601,22 @@ const styles = StyleSheet.create({
     height: 58,
     borderBottomWidth: 1,
     position: "relative",
-    justifyContent: "center",
+    flexDirection: "row",
+    alignItems: "stretch",
   },
   programBlock: {
-    position: "absolute",
-    top: 4,
-    bottom: 4,
+    marginVertical: 4,
     borderRadius: 8,
     borderWidth: 1,
     paddingHorizontal: 8,
     justifyContent: "center",
+  },
+  footerMoreRow: {
+    marginTop: 10,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 10,
   },
   programTitle: {
     fontSize: 12,

@@ -6,6 +6,8 @@ import {
   type PlayerSettings,
   type ProgrammeReminder,
   isProgrammeReminder,
+  isValidGuideSource,
+  isValidPlaylistSource,
   parsePlayerSettings,
 } from "./storage";
 
@@ -41,12 +43,21 @@ export type UnifiedAppBackup = {
   };
 };
 
-function stripCachedMediaSource<T extends { cachedContents?: string; cachedAt?: number }>(
+function sanitizeExportSource<
+  T extends { cachedContents?: string; cachedAt?: number; xtream?: PlaylistSource["xtream"] },
+>(
   source: T,
+  includeXtreamCredentials: boolean,
 ): T {
   const copy = { ...source };
   delete copy.cachedContents;
   delete copy.cachedAt;
+  if (!includeXtreamCredentials && copy.xtream) {
+    copy.xtream = {
+      ...copy.xtream,
+      password: "",
+    };
+  }
   return copy;
 }
 
@@ -57,6 +68,7 @@ export function buildUnifiedBackupPayload({
   customEqPresets,
   appSettings,
   iptv,
+  includeXtreamCredentials = true,
 }: {
   tracks: unknown[];
   playlists: unknown[];
@@ -70,6 +82,7 @@ export function buildUnifiedBackupPayload({
     settings: PlayerSettings;
     reminders: ProgrammeReminder[];
   };
+  includeXtreamCredentials?: boolean;
 }): UnifiedAppBackup {
   return {
     version: BACKUP_SCHEMA_VERSION,
@@ -80,8 +93,12 @@ export function buildUnifiedBackupPayload({
     customEqPresets,
     appSettings,
     iptv: {
-      sources: iptv.sources.map(stripCachedMediaSource),
-      guides: iptv.guides.map(stripCachedMediaSource),
+      sources: iptv.sources.map((source) =>
+        sanitizeExportSource(source, includeXtreamCredentials),
+      ),
+      guides: iptv.guides.map((guide) =>
+        sanitizeExportSource(guide, includeXtreamCredentials),
+      ),
       favoriteChannelIds: iptv.favoriteChannelIds,
       settings: iptv.settings,
       reminders: iptv.reminders,
@@ -102,14 +119,13 @@ export function parseUnifiedBackupPayload(rawText: string): UnifiedAppBackup {
   let sanitizedIptv: UnifiedAppBackup["iptv"];
   if (candidate.iptv && typeof candidate.iptv === "object") {
     const rawIptv = candidate.iptv as Record<string, unknown>;
-    const validMediaEntry = (item: unknown): item is PlaylistSource =>
-      typeof item === "object" &&
-      item !== null &&
-      typeof (item as { id?: unknown }).id === "string" &&
-      typeof (item as { name?: unknown }).name === "string";
     sanitizedIptv = {
-      sources: Array.isArray(rawIptv.sources) ? rawIptv.sources.filter(validMediaEntry) : [],
-      guides: Array.isArray(rawIptv.guides) ? rawIptv.guides.filter(validMediaEntry) : [],
+      sources: Array.isArray(rawIptv.sources)
+        ? rawIptv.sources.filter(isValidPlaylistSource)
+        : [],
+      guides: Array.isArray(rawIptv.guides)
+        ? rawIptv.guides.filter(isValidGuideSource)
+        : [],
       favoriteChannelIds: Array.isArray(rawIptv.favoriteChannelIds)
         ? rawIptv.favoriteChannelIds.filter((id): id is string => typeof id === "string" && id.trim().length > 0)
         : [],

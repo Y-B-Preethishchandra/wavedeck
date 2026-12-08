@@ -282,54 +282,63 @@ export async function fetchXtreamPlaylistSource(
     throw new Error("Xtream Codes login failed. Check username or password.");
   }
 
-  const [
-    liveCategories,
-    liveStreams,
-    vodCategories,
-    vodStreams,
-    seriesCategories,
-    seriesList,
-  ] = await Promise.all([
+  const results = await Promise.allSettled([
     fetchJsonWithTimeout<XtreamCategory[]>(
       buildXtreamApiUrl(creds, "get_live_categories"),
       `${source.name} live categories`,
       timeoutMs,
-    ).catch(() => []),
+    ),
     fetchJsonWithTimeout<XtreamLiveStream[]>(
       buildXtreamApiUrl(creds, "get_live_streams"),
       `${source.name} live streams`,
       timeoutMs,
-    ).catch(() => []),
+    ),
     fetchJsonWithTimeout<XtreamCategory[]>(
       buildXtreamApiUrl(creds, "get_vod_categories"),
       `${source.name} VOD categories`,
       timeoutMs,
-    ).catch(() => []),
+    ),
     fetchJsonWithTimeout<XtreamVodStream[]>(
       buildXtreamApiUrl(creds, "get_vod_streams"),
       `${source.name} VOD streams`,
       timeoutMs,
-    ).catch(() => []),
+    ),
     fetchJsonWithTimeout<XtreamCategory[]>(
       buildXtreamApiUrl(creds, "get_series_categories"),
       `${source.name} series categories`,
       timeoutMs,
-    ).catch(() => []),
+    ),
     fetchJsonWithTimeout<XtreamSeriesItem[]>(
       buildXtreamApiUrl(creds, "get_series"),
       `${source.name} series`,
       timeoutMs,
-    ).catch(() => []),
+    ),
   ]);
 
-  return buildXtreamChannels(source.id, creds, {
-    liveCategories: Array.isArray(liveCategories) ? liveCategories : [],
-    liveStreams: Array.isArray(liveStreams) ? liveStreams : [],
-    vodCategories: Array.isArray(vodCategories) ? vodCategories : [],
-    vodStreams: Array.isArray(vodStreams) ? vodStreams : [],
-    seriesCategories: Array.isArray(seriesCategories) ? seriesCategories : [],
-    seriesList: Array.isArray(seriesList) ? seriesList : [],
+  const readSettledArray = <T,>(result: PromiseSettledResult<T[]>): T[] =>
+    result.status === "fulfilled" && Array.isArray(result.value) ? result.value : [];
+
+  const liveStreamsResult = results[1];
+  const vodStreamsResult = results[3];
+  const seriesResult = results[5];
+  const streamFailures = [liveStreamsResult, vodStreamsResult, seriesResult].filter(
+    (item): item is PromiseRejectedResult => item.status === "rejected",
+  );
+  if (streamFailures.length === 3) {
+    throw streamFailures[0].reason instanceof Error
+      ? streamFailures[0].reason
+      : new Error(`Could not load streams for "${source.name}".`);
+  }
+
+  const parsed = buildXtreamChannels(source.id, creds, {
+    liveCategories: readSettledArray(results[0]),
+    liveStreams: readSettledArray(liveStreamsResult),
+    vodCategories: readSettledArray(results[2]),
+    vodStreams: readSettledArray(vodStreamsResult),
+    seriesCategories: readSettledArray(results[4]),
+    seriesList: readSettledArray(seriesResult),
   });
+  return parsed;
 }
 
 export type XtreamEpisodeItem = {
@@ -371,8 +380,24 @@ export async function fetchXtreamSeriesEpisodes(
       const epId = String(ep.id ?? "");
       if (!epId) continue;
       const ext = (ep.container_extension || "mp4").replace(/^\./, "");
-      const season = Number(ep.season ?? seasonKey) || 1;
-      const episodeNum = Number(ep.episode_num ?? 0) || 1;
+      const rawSeason = ep.season ?? seasonKey;
+      const parsedSeason = Number(rawSeason);
+      const season =
+        rawSeason !== undefined &&
+        String(rawSeason).trim() !== "" &&
+        Number.isFinite(parsedSeason) &&
+        parsedSeason >= 0
+          ? parsedSeason
+          : 1;
+      const rawEpisode = ep.episode_num;
+      const parsedEpisode = Number(rawEpisode);
+      const episodeNum =
+        rawEpisode !== undefined &&
+        String(rawEpisode).trim() !== "" &&
+        Number.isFinite(parsedEpisode) &&
+        parsedEpisode >= 0
+          ? parsedEpisode
+          : 1;
       items.push({
         id: epId,
         season,

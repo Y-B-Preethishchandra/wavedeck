@@ -30,6 +30,9 @@ export function useIptvRemindersAndHealth({
 }) {
   const [reminders, setReminders] = useState<ProgrammeReminder[]>([]);
   const remindersRef = useRef<ProgrammeReminder[]>([]);
+  useEffect(() => {
+    remindersRef.current = reminders;
+  }, [reminders]);
   const reminderWriteQueueRef = useRef(Promise.resolve());
   const [isCheckingStreams, setIsCheckingStreams] = useState(false);
   const [streamHealthByChannelId, setStreamHealthByChannelId] = useState<

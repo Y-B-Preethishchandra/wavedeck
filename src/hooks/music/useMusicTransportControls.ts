@@ -160,6 +160,10 @@ export function useMusicTransportControls({
       }
 
       crossfade.selectSlot('a');
+      setActiveSlotHandle('a');
+      if (Platform.OS !== 'web' && audioContext?.state === 'suspended') {
+        void audioContext.resume().catch(() => undefined);
+      }
       try {
         getSlotHandle('b')?.pause();
         getSlotHandle('b')?.setVolume(0);

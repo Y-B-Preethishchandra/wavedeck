@@ -7,10 +7,12 @@ import {
   clampRestoredPosition,
   computeCrossfadeStepVolumes,
   computeEffectiveTrackVolume,
+  getAudioSlotPreload,
   nextAvailableQueueIndex,
   resolveErrorFallbackQueue,
   resolveNotificationNavigationFlags,
   resolveSessionRestore,
+  shouldCreateMediaElementSource,
   shouldDeferZeroStatusDuringRestore,
 } from '../src/utils/music/playbackState';
 import type { Track } from '../src/types/music';
@@ -217,4 +219,60 @@ test('notification helpers compute queue bounds and normalized metadata payloads
       skipInterval: 15,
     },
   );
+});
+
+test('recreates MediaElementAudioSourceNode when Audio handle swaps underlying file source', () => {
+  const handle = { id: 'audio-slot-a' };
+  const sourceNode = { id: 'media-source-1' };
+  const fileSource1 = { id: 'file-1', routedThroughMediaElement: true };
+  const fileSource2 = { id: 'file-2', routedThroughMediaElement: false };
+  const unroutedSameFile = { id: 'file-1', routedThroughMediaElement: false };
+
+  // Initial mount without source node or with a different handle must create.
+  assert.equal(
+    shouldCreateMediaElementSource(null, null, null, handle, fileSource1),
+    true,
+  );
+  assert.equal(
+    shouldCreateMediaElementSource(sourceNode, { id: 'other' }, fileSource1, handle, fileSource1),
+    true,
+  );
+
+  // Same handle and routed file source reuses existing MediaElementAudioSourceNode.
+  assert.equal(
+    shouldCreateMediaElementSource(sourceNode, handle, fileSource1, handle, fileSource1),
+    false,
+  );
+
+  // Same Audio handle with a newly spawned AudioFileSourceNode on track change must recreate.
+  assert.equal(
+    shouldCreateMediaElementSource(sourceNode, handle, fileSource1, handle, fileSource2),
+    true,
+  );
+
+  // Same file source whose routedThroughMediaElement flag is false must recreate.
+  assert.equal(
+    shouldCreateMediaElementSource(
+      sourceNode,
+      handle,
+      unroutedSameFile,
+      handle,
+      unroutedSameFile,
+    ),
+    true,
+  );
+
+  // Missing current file source preserves existing binding when element identity matches.
+  assert.equal(
+    shouldCreateMediaElementSource(sourceNode, handle, fileSource1, handle, null),
+    false,
+  );
+});
+
+test('forces active and preloading audio slots to eager preload while keeping empty inactive slots deferred', () => {
+  assert.equal(getAudioSlotPreload(true, false, false), 'auto');
+  assert.equal(getAudioSlotPreload(true, true, false), 'auto');
+  assert.equal(getAudioSlotPreload(false, true, false), 'auto');
+  assert.equal(getAudioSlotPreload(false, false, true), 'auto');
+  assert.equal(getAudioSlotPreload(false, false, false), 'metadata');
 });

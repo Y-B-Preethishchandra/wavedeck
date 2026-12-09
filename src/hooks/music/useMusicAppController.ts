@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef } from 'react';
 import { THEME_COLORS } from '../../constants/theme';
 import { createMusicStyles } from '../../styles/music/musicStyles';
+import { type EqualizerSettings } from '../../types/equalizer';
 import { type Track } from '../../types/music';
 import { useMusicAiSync } from './useMusicAiSync';
 import { useMusicAudioGraph } from './useMusicAudioGraph';
@@ -50,9 +51,13 @@ export function useMusicAppController() {
   const syncSnapshotsBridgeRef = useRef<(tracks: Track[]) => void>(() => {});
   const setAudioRouteNameBridgeRef = useRef<(name: string) => void>(() => {});
 
+  const handleReconcileQueue = useCallback((ids: Set<string>) => {
+    reconcileQueueBridgeRef.current(ids);
+  }, []);
+
   const persistence = useMusicPersistence({
     setNotice,
-    onReconcileQueue: (ids) => reconcileQueueBridgeRef.current(ids),
+    onReconcileQueue: handleReconcileQueue,
   });
 
   const isLightTheme = persistence.theme === 'light';
@@ -61,40 +66,76 @@ export function useMusicAppController() {
 
   const audioGraph = useMusicAudioGraph({ setNotice });
 
-  const notifications = useMusicNotifications({
-    setNotice,
-    setAudioRouteName: (name) => setAudioRouteNameBridgeRef.current(name),
-    getCurrentTrack: () => notificationBridgeRef.current.getCurrentTrack(),
-    getPlaybackQueue: () => notificationBridgeRef.current.getPlaybackQueue(),
-    getPlaybackTiming: () => notificationBridgeRef.current.getPlaybackTiming(),
-    getPlaybackSpeed: () => notificationBridgeRef.current.getPlaybackSpeed(),
-    getSkipInterval: () => notificationBridgeRef.current.getSkipInterval(),
-    getIsRepeatAll: () => notificationBridgeRef.current.getIsRepeatAll(),
-    actionHandlers: {
+  const setAudioRouteNameBridge = useCallback((name: string) => {
+    setAudioRouteNameBridgeRef.current(name);
+  }, []);
+  const getNotificationCurrentTrack = useCallback(
+    () => notificationBridgeRef.current.getCurrentTrack(),
+    [],
+  );
+  const getNotificationPlaybackQueue = useCallback(
+    () => notificationBridgeRef.current.getPlaybackQueue(),
+    [],
+  );
+  const getNotificationPlaybackTiming = useCallback(
+    () => notificationBridgeRef.current.getPlaybackTiming(),
+    [],
+  );
+  const getNotificationPlaybackSpeed = useCallback(
+    () => notificationBridgeRef.current.getPlaybackSpeed(),
+    [],
+  );
+  const getNotificationSkipInterval = useCallback(
+    () => notificationBridgeRef.current.getSkipInterval(),
+    [],
+  );
+  const getNotificationIsRepeatAll = useCallback(
+    () => notificationBridgeRef.current.getIsRepeatAll(),
+    [],
+  );
+  const notificationActionHandlers = useMemo(
+    () => ({
       play: () => notificationBridgeRef.current.play(),
       pause: () => notificationBridgeRef.current.pause(),
       next: () => notificationBridgeRef.current.next(),
       previous: () => notificationBridgeRef.current.previous(),
-      seek: (s) => notificationBridgeRef.current.seek(s),
-      skipForward: (s) => notificationBridgeRef.current.skipForward(s),
-      skipBackward: (s) => notificationBridgeRef.current.skipBackward(s),
+      seek: (s: number) => notificationBridgeRef.current.seek(s),
+      skipForward: (s: number) => notificationBridgeRef.current.skipForward(s),
+      skipBackward: (s: number) => notificationBridgeRef.current.skipBackward(s),
       stop: () => notificationBridgeRef.current.stop(),
       dismiss: () => notificationBridgeRef.current.dismiss(),
       getInterruptedCheck: () => notificationBridgeRef.current.getInterruptedCheck(),
-    },
+    }),
+    [],
+  );
+
+  const notifications = useMusicNotifications({
+    setNotice,
+    setAudioRouteName: setAudioRouteNameBridge,
+    getCurrentTrack: getNotificationCurrentTrack,
+    getPlaybackQueue: getNotificationPlaybackQueue,
+    getPlaybackTiming: getNotificationPlaybackTiming,
+    getPlaybackSpeed: getNotificationPlaybackSpeed,
+    getSkipInterval: getNotificationSkipInterval,
+    getIsRepeatAll: getNotificationIsRepeatAll,
+    actionHandlers: notificationActionHandlers,
   });
+
+  const handleSleepTimerExpire = useCallback(() => {
+    sleepExpireBridgeRef.current();
+  }, []);
 
   const prefs = useMusicPreferences({
     setNotice,
-    getCurrentTrack: () => notificationBridgeRef.current.getCurrentTrack(),
-    getPlaybackTiming: () => notificationBridgeRef.current.getPlaybackTiming(),
+    getCurrentTrack: getNotificationCurrentTrack,
+    getPlaybackTiming: getNotificationPlaybackTiming,
     equalizerSettings: audioGraph.equalizerSettings,
     equalizerSettingsRef: audioGraph.equalizerSettingsRef,
     onApplyEqualizerSettings: audioGraph.applyEqualizerSettings,
     onSyncPreampGain: audioGraph.syncPreampGain,
     onSyncWebVolume: audioGraph.syncWebVolume,
-    onSleepTimerExpire: () => sleepExpireBridgeRef.current(),
-    onUpdateNotificationState: (state, elapsed) => notifications.updateNotification(state, elapsed),
+    onSleepTimerExpire: handleSleepTimerExpire,
+    onUpdateNotificationState: notifications.updateNotification,
     isNotificationActive: notifications.isNotificationActive,
   });
 
@@ -102,16 +143,34 @@ export function useMusicAppController() {
     setAudioRouteNameBridgeRef.current = prefs.setAudioRouteName;
   }, [prefs.setAudioRouteName]);
 
+  const { applyEqualizerSettings, equalizerSettingsRef, getActiveHandle } = audioGraph;
+  const { playerVolumeRef, playbackSpeedRef, replayGainEnabledRef } = prefs;
+  const { isNotificationActive, updateNotification } = notifications;
+
   const changeEqualizerSettings = useCallback(
-    (settings: typeof audioGraph.equalizerSettings) => {
-      audioGraph.applyEqualizerSettings(
+    (settings: EqualizerSettings) => {
+      applyEqualizerSettings(
         settings,
         notificationBridgeRef.current.getCurrentTrack(),
         prefs.replayGainEnabled,
       );
     },
-    [audioGraph, prefs.replayGainEnabled],
+    [applyEqualizerSettings, prefs.replayGainEnabled],
   );
+
+  const getEqualizerSettingsBridge = useCallback(
+    () => equalizerSettingsRef.current,
+    [equalizerSettingsRef],
+  );
+  const getPlayerVolumeBridge = useCallback(() => playerVolumeRef.current, [playerVolumeRef]);
+  const getPlaybackSpeedBridge = useCallback(() => playbackSpeedRef.current, [playbackSpeedRef]);
+  const getReplayGainEnabledBridge = useCallback(
+    () => replayGainEnabledRef.current,
+    [replayGainEnabledRef],
+  );
+  const getSortedTracksBridge = useCallback(() => sortedTracksBridgeRef.current, []);
+  const handleClosePlayer = useCallback(() => setIsPlayerOpen(false), [setIsPlayerOpen]);
+  const handlePersistSessionNow = useCallback(() => persistSessionBridgeRef.current(), []);
 
   const engine = useMusicPlaybackEngine({
     setNotice,
@@ -119,16 +178,16 @@ export function useMusicAppController() {
     tracksRef: persistence.tracksRef,
     audioContext: audioGraph.audioContext,
     getSlotHandle: audioGraph.getSlotHandle,
-    getActiveHandle: audioGraph.getActiveHandle,
+    getActiveHandle,
     setActiveSlotHandle: audioGraph.setActiveSlotHandle,
     disconnectSlotSources: audioGraph.disconnectSlotSources,
     connectSlotToAudioGraph: audioGraph.connectSlotToAudioGraph,
     syncPreampGain: audioGraph.syncPreampGain,
     setLinearPreampGain: audioGraph.setLinearPreampGain,
-    getEqualizerSettings: () => audioGraph.equalizerSettingsRef.current,
-    getPlayerVolume: () => prefs.playerVolumeRef.current,
-    getPlaybackSpeed: () => prefs.playbackSpeedRef.current,
-    getReplayGainEnabled: () => prefs.replayGainEnabledRef.current,
+    getEqualizerSettings: getEqualizerSettingsBridge,
+    getPlayerVolume: getPlayerVolumeBridge,
+    getPlaybackSpeed: getPlaybackSpeedBridge,
+    getReplayGainEnabled: getReplayGainEnabledBridge,
     isShuffling: prefs.isShuffling,
     isRepeating: prefs.isRepeating,
     isRepeatAll: prefs.isRepeatAll,
@@ -136,14 +195,14 @@ export function useMusicAppController() {
     crossfadeSeconds: prefs.crossfadeSeconds,
     stopAfterCurrentTrackRef: prefs.stopAfterCurrentTrackRef,
     setStopAfterCurrentTrack: prefs.setStopAfterCurrentTrack,
-    sortedTracks: () => sortedTracksBridgeRef.current,
-    onClosePlayer: () => setIsPlayerOpen(false),
+    sortedTracks: getSortedTracksBridge,
+    onClosePlayer: handleClosePlayer,
     onPauseIptvIfPlaying: shell.pauseIptvIfPlaying,
     hideNotification: notifications.hideNotification,
-    updateNotification: notifications.updateNotification,
-    isNotificationActive: notifications.isNotificationActive,
+    updateNotification,
+    isNotificationActive,
     resetInterruption: notifications.resetInterruption,
-    onPersistSessionNow: () => persistSessionBridgeRef.current(),
+    onPersistSessionNow: handlePersistSessionNow,
   });
 
   const libraryView = useMusicLibraryView({
@@ -226,6 +285,17 @@ export function useMusicAppController() {
     setNotice,
   });
 
+  const syncSnapshotsBridge = useCallback(
+    (nextTracks: Track[]) => syncSnapshotsBridgeRef.current(nextTracks),
+    [],
+  );
+  const handleForegroundTransition = useCallback(() => {
+    if (!isPickingSystemMediaRef.current) dropScanBridgeRef.current();
+  }, [isPickingSystemMediaRef]);
+  const handleBackgroundTransition = useCallback(() => {
+    backgroundPauseBridgeRef.current();
+  }, []);
+
   const aiSync = useMusicAiSync({
     tracks: persistence.tracks,
     tracksRef: persistence.tracksRef,
@@ -237,11 +307,9 @@ export function useMusicAppController() {
     replaceTracksState: persistence.replaceTracksState,
     replacePlaylistsState: persistence.replacePlaylistsState,
     savePlaylists: persistence.savePlaylists,
-    syncActiveTrackSnapshots: (nextTracks) => syncSnapshotsBridgeRef.current(nextTracks),
-    onForegroundTransition: () => {
-      if (!isPickingSystemMediaRef.current) dropScanBridgeRef.current();
-    },
-    onBackgroundTransition: () => backgroundPauseBridgeRef.current(),
+    syncActiveTrackSnapshots: syncSnapshotsBridge,
+    onForegroundTransition: handleForegroundTransition,
+    onBackgroundTransition: handleBackgroundTransition,
     setNotice,
   });
 
@@ -372,25 +440,26 @@ export function useMusicAppController() {
 
   useEffect(() => {
     try {
-      audioGraph.getActiveHandle()?.setPlaybackRate(prefs.playbackSpeed);
+      getActiveHandle()?.setPlaybackRate(prefs.playbackSpeed);
     } catch {
       // Playback speed is best-effort if the platform handle rejects it.
     }
-    if (notifications.isNotificationActive() && engine.currentTrackRef.current) {
-      notifications.updateNotification(
+    if (isNotificationActive() && engine.currentTrackRef.current) {
+      updateNotification(
         engine.playbackPlayingRef.current ? 'playing' : 'paused',
         engine.playbackCurrentTimeRef.current,
         engine.currentTrackRef.current,
       );
     }
   }, [
-    audioGraph,
     engine.currentTrack?.id,
     engine.currentTrackRef,
     engine.playbackCurrentTimeRef,
     engine.playbackPlayingRef,
-    notifications,
+    getActiveHandle,
+    isNotificationActive,
     prefs.playbackSpeed,
+    updateNotification,
   ]);
 
   useEffect(() => {

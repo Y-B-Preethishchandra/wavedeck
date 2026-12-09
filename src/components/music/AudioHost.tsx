@@ -7,6 +7,7 @@ import {
 } from 'react-native-audio-api';
 
 import type { Track } from '../../types/music';
+import { getAudioSlotPreload } from '../../utils/music/playbackState';
 import { AudioStatusBridge } from './PlaybackPrimitives';
 
 export function AudioHost({
@@ -74,7 +75,11 @@ export function AudioHost({
         preservesPitch
         ref={refA}
         source={activeSlot === 'a' ? track.uri : incomingTrack?.uri ?? ''}
-        preload={gaplessPlayback ? 'auto' : 'metadata'}
+        preload={getAudioSlotPreload(
+          activeSlot === 'a',
+          gaplessPlayback,
+          activeSlot !== 'a' && incomingTrack !== null,
+        )}
       >
         {activeSlot === 'a' && (
           <AudioStatusBridge onStatus={onStatus} trackId={track.id} />
@@ -105,7 +110,11 @@ export function AudioHost({
         preservesPitch
         ref={refB}
         source={activeSlot === 'b' ? track.uri : incomingTrack?.uri ?? ''}
-        preload={gaplessPlayback ? 'auto' : 'metadata'}
+        preload={getAudioSlotPreload(
+          activeSlot === 'b',
+          gaplessPlayback,
+          activeSlot !== 'b' && incomingTrack !== null,
+        )}
       >
         {activeSlot === 'b' && (
           <AudioStatusBridge onStatus={onStatus} trackId={track.id} />

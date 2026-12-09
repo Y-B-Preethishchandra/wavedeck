@@ -18,6 +18,12 @@ import {
   effectiveTrackVolume,
 } from '../../utils/music/importHelpers';
 import { errorMessage, replayGainToLinear } from '../../utils/music/musicUtils';
+import { shouldCreateMediaElementSource } from '../../utils/music/playbackState';
+
+type SlotFileSource = { routedThroughMediaElement?: boolean } | null;
+type MaybeInternalAudioTagHandle = AudioTagHandle & {
+  getFileSourceNode?: () => SlotFileSource;
+};
 
 interface UseMusicAudioGraphParams {
   setNotice: (message: string) => void;
@@ -35,6 +41,8 @@ export function useMusicAudioGraph({ setNotice }: UseMusicAudioGraphParams) {
   const equalizerSourceB = useRef<MediaElementAudioSourceNode | null>(null);
   const equalizerElementA = useRef<AudioTagHandle | null>(null);
   const equalizerElementB = useRef<AudioTagHandle | null>(null);
+  const equalizerFileSourceA = useRef<SlotFileSource>(null);
+  const equalizerFileSourceB = useRef<SlotFileSource>(null);
   const equalizerPreampGainRef = useRef<GainNode | null>(null);
   const equalizerFilters = useRef<BiquadFilterNode[]>([]);
   const analyserNodeRef = useRef<AnalyserNode | null>(null);
@@ -114,6 +122,8 @@ export function useMusicAudioGraph({ setNotice }: UseMusicAudioGraphParams) {
     equalizerSourceB.current = null;
     equalizerElementA.current = null;
     equalizerElementB.current = null;
+    equalizerFileSourceA.current = null;
+    equalizerFileSourceB.current = null;
   }, []);
 
   const connectSlotToAudioGraph = useCallback(
@@ -153,20 +163,36 @@ export function useMusicAudioGraph({ setNotice }: UseMusicAudioGraphParams) {
 
       const slotSourceRef = slot === 'a' ? equalizerSourceA : equalizerSourceB;
       const slotElementRef = slot === 'a' ? equalizerElementA : equalizerElementB;
+      const slotFileSourceRef = slot === 'a' ? equalizerFileSourceA : equalizerFileSourceB;
       const otherSourceRef = slot === 'a' ? equalizerSourceB : equalizerSourceA;
+      const currentFileSource =
+        (element as MaybeInternalAudioTagHandle).getFileSourceNode?.() ?? null;
       let newlyCreatedSource: MediaElementAudioSourceNode | null = null;
       let nextPreamp: GainNode | null = null;
       const nextFilters: BiquadFilterNode[] = [];
       try {
-        if (!slotSourceRef.current || slotElementRef.current !== element) {
+        if (
+          shouldCreateMediaElementSource(
+            slotSourceRef.current,
+            slotElementRef.current,
+            slotFileSourceRef.current,
+            element,
+            currentFileSource,
+          )
+        ) {
           slotSourceRef.current?.disconnect();
           newlyCreatedSource = audioContext.createMediaElementSource(element);
           slotSourceRef.current = newlyCreatedSource;
           slotElementRef.current = element;
-        } else {
+          slotFileSourceRef.current =
+            (element as MaybeInternalAudioTagHandle).getFileSourceNode?.() ?? currentFileSource;
+        } else if (slotSourceRef.current) {
           slotSourceRef.current.disconnect();
         }
         const activeSource = slotSourceRef.current;
+        if (!activeSource) {
+          throw new Error('Could not bind audio element source node.');
+        }
 
         if (!isActiveSlot) {
           if (equalizerPreampGainRef.current) {
@@ -242,6 +268,7 @@ export function useMusicAudioGraph({ setNotice }: UseMusicAudioGraphParams) {
           } catch (fallbackError) {
             slotSourceRef.current = null;
             slotElementRef.current = null;
+            slotFileSourceRef.current = null;
             setNotice(
               `Equalizer and direct audio fallback are unavailable: ${errorMessage(fallbackError)}`,
             );

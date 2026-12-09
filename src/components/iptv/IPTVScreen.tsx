@@ -102,6 +102,27 @@ export default function IPTVScreen({
   const remindersRefBridge = useRef<Parameters<typeof useIptvSources>[0]["remindersRef"]["current"]>([]);
   const setRemindersBridgeRef = useRef<(next: Parameters<typeof useIptvSources>[0]["remindersRef"]["current"]) => void>(() => undefined);
   const setHealthBridgeRef = useRef<Parameters<typeof useIptvSources>[0]["setStreamHealthByChannelId"]>(() => undefined);
+  const selectSourceBridge = useCallback(
+    (id: string, extra?: Partial<PlayerSettings>) => selectSourceBridgeRef.current(id, extra),
+    [],
+  );
+  const setRemindersBridge = useCallback(
+    (next: Parameters<typeof useIptvSources>[0]["remindersRef"]["current"]) =>
+      setRemindersBridgeRef.current(next),
+    [],
+  );
+  const setHealthBridge = useCallback<Parameters<typeof useIptvSources>[0]["setStreamHealthByChannelId"]>(
+    (updater) => setHealthBridgeRef.current(updater),
+    [],
+  );
+  const selectChannelBridge = useCallback(
+    (id: string | null) => selectChannelBridgeRef.current(id),
+    [],
+  );
+  const { setSeriesEpisodesModal } = ui;
+  const closeSeriesEpisodesModal = useCallback(() => {
+    setSeriesEpisodesModal(null);
+  }, [setSeriesEpisodesModal]);
 
   const {
     sources,
@@ -127,14 +148,14 @@ export default function IPTVScreen({
     isParentalLocked,
     onSettingsChange,
     updateSettings,
-    selectSource: (id, extra) => selectSourceBridgeRef.current(id, extra),
+    selectSource: selectSourceBridge,
     setCountryFilter: ui.setCountryFilter,
     setLanguageFilter: ui.setLanguageFilter,
     setNotice: ui.setNotice,
     setError: ui.setError,
-    setReminders: (next) => setRemindersBridgeRef.current(next),
+    setReminders: setRemindersBridge,
     remindersRef: remindersRefBridge,
-    setStreamHealthByChannelId: (updater) => setHealthBridgeRef.current(updater),
+    setStreamHealthByChannelId: setHealthBridge,
     setSourceModalOpen: ui.setSourceModalOpen,
   });
 
@@ -233,7 +254,7 @@ export default function IPTVScreen({
     stopCastRef,
     settingsRef,
     updateSettings,
-    selectChannel: (id) => selectChannelBridgeRef.current(id),
+    selectChannel: selectChannelBridge,
     setNotice: ui.setNotice,
     setPlayerMenu: ui.setPlayerMenu,
     setIsPlayerFullscreen: ui.setIsPlayerFullscreen,
@@ -273,7 +294,7 @@ export default function IPTVScreen({
     epgGridOpen: ui.epgGridOpen,
     setEpgGridOpen: ui.setEpgGridOpen,
     seriesEpisodesModalOpen: Boolean(ui.seriesEpisodesModal),
-    closeSeriesEpisodesModal: () => ui.setSeriesEpisodesModal(null),
+    closeSeriesEpisodesModal,
     sourceModalOpen: ui.sourceModalOpen,
     filterPicker: ui.filterPicker,
     utilityModal: ui.utilityModal,

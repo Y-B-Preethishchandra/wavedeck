@@ -128,11 +128,14 @@ export function useMusicPlaybackEngine(params: UseMusicPlaybackEngineParams) {
     onCrossfadeComplete: handleCrossfadeComplete,
   });
 
+  const { setIncomingTrack } = crossfade;
+  const { currentTrack: sessionCurrentTrack, playbackQueue: sessionPlaybackQueue } = session;
+
   useEffect(() => {
     setActiveSlotHandle(crossfade.activeAudioSlot);
   }, [
     crossfade.activeAudioSlot,
-    session.currentTrack?.id,
+    sessionCurrentTrack?.id,
     crossfade.incomingTrack?.id,
     setActiveSlotHandle,
   ]);
@@ -140,15 +143,19 @@ export function useMusicPlaybackEngine(params: UseMusicPlaybackEngineParams) {
   useEffect(() => {
     let timeout: ReturnType<typeof setTimeout> | null = null;
     if (!gaplessPlayback && crossfadeSeconds === 0) {
-      timeout = setTimeout(() => crossfade.setIncomingTrack(null), 0);
-    } else if (isRepeating || stopAfterCurrentTrackRef.current || !session.currentTrack) {
-      timeout = setTimeout(() => crossfade.setIncomingTrack(null), 0);
+      timeout = setTimeout(() => setIncomingTrack(null), 0);
+    } else if (isRepeating || stopAfterCurrentTrackRef.current || !sessionCurrentTrack) {
+      timeout = setTimeout(() => setIncomingTrack(null), 0);
     } else {
-      const queue = session.getPlaybackQueue();
-      const nextIndex = nextAvailableQueueIndex(queue, session.currentTrack.id, 1, isRepeatAll);
-      const nextTrack = nextIndex >= 0 ? queue[nextIndex] : undefined;
+      const nextIndex = nextAvailableQueueIndex(
+        sessionPlaybackQueue,
+        sessionCurrentTrack.id,
+        1,
+        isRepeatAll,
+      );
+      const nextTrack = nextIndex >= 0 ? sessionPlaybackQueue[nextIndex] : undefined;
       timeout = setTimeout(
-        () => crossfade.setIncomingTrack(nextTrack?.unavailable !== true ? nextTrack ?? null : null),
+        () => setIncomingTrack(nextTrack?.unavailable !== true ? nextTrack ?? null : null),
         0,
       );
     }
@@ -156,12 +163,13 @@ export function useMusicPlaybackEngine(params: UseMusicPlaybackEngineParams) {
       if (timeout !== null) clearTimeout(timeout);
     };
   }, [
-    crossfade,
     crossfadeSeconds,
     gaplessPlayback,
     isRepeatAll,
     isRepeating,
-    session,
+    sessionCurrentTrack,
+    sessionPlaybackQueue,
+    setIncomingTrack,
     stopAfterCurrentTrackRef,
   ]);
 

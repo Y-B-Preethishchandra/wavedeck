@@ -31,23 +31,34 @@ export function useIptvLibrarySelections({
   updateSettings: (patch: Partial<PlayerSettings>) => void;
   allChannelsRef: MutableRefObject<Channel[]>;
 }) {
+  const {
+    setGroupFilter,
+    setCountryFilter,
+    setLanguageFilter,
+    setCatchupPlayback,
+    setActiveEpisodePlayback,
+    setNotice,
+    setSeriesEpisodesModal,
+    setError,
+  } = ui;
+
   const selectSource = useCallback(
     (activeSourceId: string, additionalSettings: Partial<PlayerSettings> = {}) => {
       if (settingsRef.current.activeSourceId !== activeSourceId) {
-        ui.setGroupFilter(null);
-        ui.setCountryFilter(null);
-        ui.setLanguageFilter(null);
+        setGroupFilter(null);
+        setCountryFilter(null);
+        setLanguageFilter(null);
       }
       updateSettings({ ...additionalSettings, activeSourceId });
     },
-    [settingsRef, ui, updateSettings],
+    [setCountryFilter, setGroupFilter, setLanguageFilter, settingsRef, updateSettings],
   );
 
   const selectChannel = useCallback(
     (channelId: string | null) => {
       if (!channelId) {
-        ui.setCatchupPlayback(null);
-        ui.setActiveEpisodePlayback(null);
+        setCatchupPlayback(null);
+        setActiveEpisodePlayback(null);
         resetVodResumeRef.current();
         updateSettings({ selectedChannelId: null });
         return;
@@ -56,18 +67,18 @@ export function useIptvLibrarySelections({
       if (target?.mediaType === "series" && target.seriesId) {
         const source = sourcesRefBridge.current.find((s) => s.id === target.sourceId);
         if (source?.xtream) {
-          ui.setNotice(`Loading episodes for "${target.name}"…`);
+          setNotice(`Loading episodes for "${target.name}"…`);
           void fetchXtreamSeriesEpisodes(source.xtream, target.seriesId, REQUEST_TIMEOUT_MS)
             .then((episodes) => {
               if (episodes.length > 0) {
-                ui.setNotice("");
-                ui.setSeriesEpisodesModal({ channel: target, episodes });
+                setNotice("");
+                setSeriesEpisodesModal({ channel: target, episodes });
               } else {
-                ui.setNotice(`No episodes returned for "${target.name}".`);
+                setNotice(`No episodes returned for "${target.name}".`);
               }
             })
             .catch((epError: unknown) => {
-              ui.setError(
+              setError(
                 epError instanceof Error
                   ? epError.message
                   : `Could not load episodes for "${target.name}".`,
@@ -76,8 +87,8 @@ export function useIptvLibrarySelections({
           return;
         }
       }
-      ui.setCatchupPlayback(null);
-      ui.setActiveEpisodePlayback(null);
+      setCatchupPlayback(null);
+      setActiveEpisodePlayback(null);
       resetVodResumeRef.current();
       const existingRecent = settingsRef.current.recentChannelIds ?? [];
       const nextRecent = [
@@ -89,7 +100,18 @@ export function useIptvLibrarySelections({
         recentChannelIds: nextRecent,
       });
     },
-    [allChannelsRef, resetVodResumeRef, settingsRef, sourcesRefBridge, ui, updateSettings],
+    [
+      allChannelsRef,
+      resetVodResumeRef,
+      setActiveEpisodePlayback,
+      setCatchupPlayback,
+      setError,
+      setNotice,
+      setSeriesEpisodesModal,
+      settingsRef,
+      sourcesRefBridge,
+      updateSettings,
+    ],
   );
 
   const allChannels = useMemo(

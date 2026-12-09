@@ -254,3 +254,34 @@ export function buildPlaybackNotificationPayload(
     skipInterval: input.skipInterval ?? 15,
   };
 }
+
+/**
+ * Determines whether a MediaElementAudioSourceNode must be (re)created for an audio slot.
+ * Because react-native-audio-api keeps the AudioTagHandle identity stable while replacing
+ * the underlying AudioFileSourceNode on source changes, reusing an old MediaElementAudioSourceNode
+ * across file source replacements leaves the new node unrouted to the audio graph.
+ */
+export function shouldCreateMediaElementSource(
+  slotSource: unknown,
+  slotElement: unknown,
+  slotFileSource: unknown,
+  element: unknown,
+  currentFileSource: { routedThroughMediaElement?: boolean } | null | undefined,
+): boolean {
+  if (!slotSource || slotElement !== element) return true;
+  if (!currentFileSource) return false;
+  return slotFileSource !== currentFileSource || !currentFileSource.routedThroughMediaElement;
+}
+
+/**
+ * Computes the preload mode for an Audio slot. Active slots and slots preparing an incoming
+ * track must eagerly load ('auto') so onLoad fires even when native FFmpeg metadata preloading
+ * is unavailable.
+ */
+export function getAudioSlotPreload(
+  isActiveSlot: boolean,
+  gaplessPlayback: boolean,
+  hasIncomingTrack = false,
+): 'auto' | 'metadata' {
+  return isActiveSlot || gaplessPlayback || hasIncomingTrack ? 'auto' : 'metadata';
+}

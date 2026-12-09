@@ -69,6 +69,47 @@ export function useIptvRefresh({
   setError: (message: string) => void;
 }) {
   const pendingOnlineRefreshRef = useRef(false);
+  const callbacksRef = useRef({
+    setIsLoading,
+    setSources,
+    setLoadedSources,
+    setGuideSources,
+    setLoadedGuides,
+    setFavoriteChannelIds,
+    setReminders,
+    onSettingsChange,
+    updateSettings,
+    setNotice,
+    setError,
+  });
+
+  useEffect(() => {
+    callbacksRef.current = {
+      setIsLoading,
+      setSources,
+      setLoadedSources,
+      setGuideSources,
+      setLoadedGuides,
+      setFavoriteChannelIds,
+      setReminders,
+      onSettingsChange,
+      updateSettings,
+      setNotice,
+      setError,
+    };
+  }, [
+    onSettingsChange,
+    setError,
+    setFavoriteChannelIds,
+    setGuideSources,
+    setIsLoading,
+    setLoadedGuides,
+    setLoadedSources,
+    setNotice,
+    setReminders,
+    setSources,
+    updateSettings,
+  ]);
 
   const refreshAll = useCallback(
     async (
@@ -79,14 +120,14 @@ export function useIptvRefresh({
       if (isOfflineRef.current) {
         pendingOnlineRefreshRef.current = true;
         if (showLoading) {
-          setNotice(
+          callbacksRef.current.setNotice(
             'You are offline. Showing saved playlists and guides; refresh will run when you reconnect.',
           );
         }
         return;
       }
       const refreshGeneration = ++refreshGenerationRef.current;
-      if (showLoading) setIsLoading(true);
+      if (showLoading) callbacksRef.current.setIsLoading(true);
       const failures: string[] = [];
 
       try {
@@ -190,7 +231,7 @@ export function useIptvRefresh({
               await writePersistentValue(AsyncStorage, PLAYLISTS_KEY, serialized);
               if (refreshGeneration !== refreshGenerationRef.current) return;
               sourcesRef.current = nextSources;
-              setSources(nextSources);
+              callbacksRef.current.setSources(nextSources);
             });
           sourceWriteQueueRef.current = writeSources.catch(() => undefined);
           await writeSources;
@@ -221,7 +262,7 @@ export function useIptvRefresh({
               await writePersistentValue(AsyncStorage, GUIDES_KEY, serializedGuides);
               if (refreshGeneration !== refreshGenerationRef.current) return;
               guideSourcesRef.current = nextGuides;
-              setGuideSources(nextGuides);
+              callbacksRef.current.setGuideSources(nextGuides);
             });
           guideWriteQueueRef.current = writeGuides.catch(() => undefined);
           await writeGuides;
@@ -239,9 +280,9 @@ export function useIptvRefresh({
           (sourcesPersisted && refreshedPlaylists.size > 0) ||
           (guidesPersisted && refreshedGuides.size > 0)
         ) {
-          updateSettings({ lastRefreshedAt: Date.now() });
+          callbacksRef.current.updateSettings({ lastRefreshedAt: Date.now() });
         }
-        setLoadedSources((current) =>
+        callbacksRef.current.setLoadedSources((current) =>
           sourcesRef.current.flatMap((source) => {
             const refreshed = sourcesPersisted ? refreshedPlaylists.get(source.id) : undefined;
             const previous = current.find((item) => item.source.id === source.id);
@@ -249,7 +290,7 @@ export function useIptvRefresh({
             return loaded ? [{ ...loaded, source }] : [];
           }),
         );
-        setLoadedGuides((current) =>
+        callbacksRef.current.setLoadedGuides((current) =>
           guideSourcesRef.current.flatMap((source) => {
             const refreshed = guidesPersisted ? refreshedGuides.get(source.id) : undefined;
             const previous = current.find((item) => item.source.id === source.id);
@@ -262,9 +303,9 @@ export function useIptvRefresh({
         } else if (isOfflineRef.current) {
           pendingOnlineRefreshRef.current = true;
         }
-        setError(failures.join(' '));
+        callbacksRef.current.setError(failures.join(' '));
       } finally {
-        if (showLoading) setIsLoading(false);
+        if (showLoading) callbacksRef.current.setIsLoading(false);
       }
     },
     [
@@ -273,18 +314,15 @@ export function useIptvRefresh({
       isOfflineRef,
       maxSerializedChars,
       refreshGenerationRef,
-      setError,
-      setGuideSources,
-      setIsLoading,
-      setLoadedGuides,
-      setLoadedSources,
-      setNotice,
-      setSources,
       sourceWriteQueueRef,
       sourcesRef,
-      updateSettings,
     ],
   );
+
+  const refreshAllRef = useRef(refreshAll);
+  useEffect(() => {
+    refreshAllRef.current = refreshAll;
+  }, [refreshAll]);
 
   useEffect(() => {
     let cancelled = false;
@@ -296,18 +334,18 @@ export function useIptvRefresh({
         guideSourcesRef.current = result.restoredGuides;
         favoriteChannelIdsRef.current = result.favoriteChannelIds;
         settingsRef.current = result.normalizedSettings;
-        setSources(result.restoredSources);
-        setGuideSources(result.restoredGuides);
-        setFavoriteChannelIds(result.favoriteChannelIds);
+        callbacksRef.current.setSources(result.restoredSources);
+        callbacksRef.current.setGuideSources(result.restoredGuides);
+        callbacksRef.current.setFavoriteChannelIds(result.favoriteChannelIds);
         if (result.upcomingReminders) {
           remindersRef.current = result.upcomingReminders;
-          setReminders(result.upcomingReminders);
+          callbacksRef.current.setReminders(result.upcomingReminders);
         }
-        onSettingsChange(result.normalizedSettings);
-        setLoadedSources(result.cachedPlaylists);
-        setLoadedGuides(result.cachedGuides);
-        setError(result.cacheFailures.join(' '));
-        setIsLoading(false);
+        callbacksRef.current.onSettingsChange(result.normalizedSettings);
+        callbacksRef.current.setLoadedSources(result.cachedPlaylists);
+        callbacksRef.current.setLoadedGuides(result.cachedGuides);
+        callbacksRef.current.setError(result.cacheFailures.join(' '));
+        callbacksRef.current.setIsLoading(false);
         if (
           result.shouldAutoRefresh &&
           (result.restoredSources.length > 0 || result.restoredGuides.length > 0)
@@ -315,17 +353,17 @@ export function useIptvRefresh({
           if (isOfflineRef.current) {
             pendingOnlineRefreshRef.current = true;
           } else {
-            void refreshAll(result.restoredSources, result.restoredGuides, false);
+            void refreshAllRef.current(result.restoredSources, result.restoredGuides, false);
           }
         }
       } catch (restoreError) {
         if (!cancelled) {
-          setError(
+          callbacksRef.current.setError(
             restoreError instanceof Error
               ? `Could not restore saved data: ${restoreError.message}`
               : 'Could not restore saved data.',
           );
-          setIsLoading(false);
+          callbacksRef.current.setIsLoading(false);
         }
       }
     };
@@ -337,18 +375,8 @@ export function useIptvRefresh({
     favoriteChannelIdsRef,
     guideSourcesRef,
     isOfflineRef,
-    onSettingsChange,
-    refreshAll,
     remindersRef,
     restoreVersion,
-    setError,
-    setFavoriteChannelIds,
-    setGuideSources,
-    setIsLoading,
-    setLoadedGuides,
-    setLoadedSources,
-    setReminders,
-    setSources,
     settingsRef,
     sourcesRef,
   ]);

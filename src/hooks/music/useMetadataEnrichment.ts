@@ -12,7 +12,7 @@ import {
   TRACK_METADATA_VERSION,
 } from '../../utils/music/audioMetadata';
 import { yieldToUi } from '../../utils/music/importHelpers';
-import { errorMessage } from '../../utils/music/musicUtils';
+import { errorMessage, mergeTrackMetadataWithOverrides } from '../../utils/music/musicUtils';
 
 interface UseMetadataEnrichmentParams {
   tracksRef: React.RefObject<Track[]>;
@@ -44,16 +44,20 @@ export function useMetadataEnrichment({
       if (metadataQueueRef.current.length === 0 || metadataWorkerRunningRef.current) return;
       metadataWorkerRunningRef.current = true;
       void (async () => {
-        const enrichedBatch: Track[] = [];
+        type MetadataPatch = {
+          id: string;
+          apply: (current: Track) => Track;
+        };
+        const enrichedBatch: MetadataPatch[] = [];
         const flushBatch = async () => {
           if (enrichedBatch.length === 0) return;
           const toSave = enrichedBatch.splice(0, enrichedBatch.length);
-          const byId = new Map(toSave.map((item) => [item.id, item]));
+          const byId = new Map(toSave.map((item) => [item.id, item.apply]));
           try {
             await updateLibrary((currentTracks) =>
               currentTracks.map((current) => {
-                const updated = byId.get(current.id);
-                return updated ? { ...current, ...updated } : current;
+                const applyPatch = byId.get(current.id);
+                return applyPatch ? applyPatch(current) : current;
               }),
             );
           } catch (error) {
@@ -82,36 +86,26 @@ export function useMetadataEnrichment({
                   ) {
                     revokeWebObjectUrl(latestTrack.artworkUri);
                   }
-                  const overrides = latestTrack.metadataOverrides;
                   enrichedBatch.push({
-                    ...latestTrack,
-                    ...metadata,
-                    lyrics: metadata.lyrics ?? latestTrack.lyrics,
-                    ...(overrides
-                      ? {
-                          title: overrides.title?.trim() || metadata.title,
-                          artist: overrides.artist?.trim() || metadata.artist,
-                          album: overrides.album ?? metadata.album,
-                          albumArtist: overrides.albumArtist ?? metadata.albumArtist,
-                          composer: overrides.composer ?? metadata.composer,
-                          genre: overrides.genre ?? metadata.genre,
-                          year: overrides.year ?? latestTrack.year,
-                          bpm: overrides.bpm ?? latestTrack.bpm,
-                          trackNumber: overrides.trackNumber ?? latestTrack.trackNumber,
-                          discNumber: overrides.discNumber ?? latestTrack.discNumber,
-                          comments: overrides.comments ?? latestTrack.comments,
-                        }
-                      : {}),
-                    artworkUri: metadata.artworkUri ?? latestTrack.artworkUri,
+                    id: latestTrack.id,
+                    apply: (current) =>
+                      mergeTrackMetadataWithOverrides(current, {
+                        ...metadata,
+                        lyrics: metadata.lyrics ?? current.lyrics,
+                        artworkUri: metadata.artworkUri ?? current.artworkUri,
+                      }),
                   });
                 } catch {
                   enrichedBatch.push({
-                    ...latestTrack,
-                    metadata:
-                      latestTrack.metadata ??
-                      fallbackTrackMetadata(metadataFile, latestTrack).metadata,
-                    metadataVersion: TRACK_METADATA_VERSION,
-                    metadataLoaded: true,
+                    id: latestTrack.id,
+                    apply: (current) => ({
+                      ...current,
+                      metadata:
+                        current.metadata ??
+                        fallbackTrackMetadata(metadataFile, current).metadata,
+                      metadataVersion: TRACK_METADATA_VERSION,
+                      metadataLoaded: true,
+                    }),
                   });
                 }
               }),

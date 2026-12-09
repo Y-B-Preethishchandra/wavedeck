@@ -379,6 +379,7 @@ export function MusicWorkspace({ c }: MusicWorkspaceProps) {
             libraryView.setBrowseMode(mode);
             libraryView.setSelectedGroup(null);
             libraryView.setSelectedPlaylistId(null);
+            libraryView.setSelectedSmartPlaylistId(null);
             setIsBrowseMenuOpen(false);
             setIsSettingsOpen(false);
           }}

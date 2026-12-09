@@ -49,6 +49,15 @@ export function useIptvRetryAndFailover({
   const nativeLoadingTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const activeStreamUrlRef = useRef<string | null>(null);
   const sourceLoadingRef = useRef(false);
+  const staleErrorRef = useRef<{ ignore: boolean; message: string | undefined }>({
+    ignore: false,
+    message: undefined,
+  });
+  const playbackErrorMessageRef = useRef(playbackErrorMessage);
+  useEffect(() => {
+    playbackErrorMessageRef.current = playbackErrorMessage;
+  }, [playbackErrorMessage]);
+  const [loadingAttemptTick, setLoadingAttemptTick] = useState(0);
 
   const [diagnostics, setDiagnostics] = useState<{
     activeStreamUrl: string | null;
@@ -91,9 +100,13 @@ export function useIptvRetryAndFailover({
       qualityLimitIndexRef.current = 0;
       activeStreamUrlRef.current = initialUrl;
       sourceLoadingRef.current = markLoading;
+      staleErrorRef.current =
+        nativeStatusRef.current === 'error'
+          ? { ignore: true, message: playbackErrorMessageRef.current }
+          : { ignore: false, message: undefined };
       queueMicrotask(syncDiagnostics);
     },
-    [clearTimers, syncDiagnostics],
+    [clearTimers, nativeStatusRef, syncDiagnostics],
   );
 
   const switchToNativeUrl = useCallback(
@@ -127,12 +140,17 @@ export function useIptvRetryAndFailover({
         vlcDesiredPlayingRef.current = false;
       }
       if (syncSourceLoadingFromStatus) {
-        sourceLoadingRef.current = nativeStatusRef.current !== 'error';
+        sourceLoadingRef.current = true;
+        staleErrorRef.current =
+          nativeStatusRef.current === 'error'
+            ? { ignore: true, message: playbackErrorMessageRef.current }
+            : { ignore: false, message: undefined };
       }
       systemPausedNativeRef.current = false;
       nativeDesiredPlayingRef.current = true;
       playerRef.current.replace(buildVideoSource(channel, nextUrl));
       playerRef.current.play();
+      setLoadingAttemptTick((tick) => tick + 1);
       setPlaybackOverride({
         channelId: channel.id,
         mode: 'native',
@@ -160,6 +178,7 @@ export function useIptvRetryAndFailover({
 
     if (status === 'idle' || status === 'loading' || status === 'readyToPlay') {
       sourceLoadingRef.current = true;
+      staleErrorRef.current = { ignore: false, message: undefined };
     }
 
     if (status === 'loading') {
@@ -195,6 +214,11 @@ export function useIptvRetryAndFailover({
             setRecoveryMessage(result.error);
           }
         } else {
+          if (Platform.OS === 'web') {
+            systemPausedNativeRef.current = true;
+            nativeDesiredPlayingRef.current = false;
+            playerRef.current.pause();
+          }
           activateVlcCandidate(
             selectedChannel,
             activeStreamUrlRef.current ?? selectedChannel.url,
@@ -232,6 +256,13 @@ export function useIptvRetryAndFailover({
     }
 
     if (status !== 'error' || !sourceLoadingRef.current) return;
+    if (
+      staleErrorRef.current.ignore &&
+      playbackErrorMessage === staleErrorRef.current.message
+    ) {
+      return;
+    }
+    staleErrorRef.current = { ignore: false, message: undefined };
 
     queueMicrotask(() => setIsRetrying(false));
     if (retryTimerRef.current) {
@@ -272,6 +303,7 @@ export function useIptvRetryAndFailover({
         if (activeStreamUrlRef.current) {
           playerRef.current.replace(buildVideoSource(selectedChannel, activeStreamUrlRef.current));
           playerRef.current.play();
+          setLoadingAttemptTick((tick) => tick + 1);
         }
       }, delay);
       return;
@@ -337,6 +369,8 @@ export function useIptvRetryAndFailover({
     isCasting,
     isOffline,
     isUsingVlc,
+    loadingAttemptTick,
+    nativeDesiredPlayingRef,
     playbackErrorMessage,
     playerRef,
     selectedChannel,
@@ -346,6 +380,7 @@ export function useIptvRetryAndFailover({
     status,
     switchToNativeUrl,
     syncDiagnostics,
+    systemPausedNativeRef,
   ]);
 
   const retryPlayback = useCallback(() => {

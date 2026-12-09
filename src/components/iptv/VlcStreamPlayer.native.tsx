@@ -52,13 +52,15 @@ export default function VlcStreamPlayer({
       loadingTimer.current = null;
       if (terminalAttemptRef.current) return;
       terminalAttemptRef.current = true;
+      onLoading(false);
+      onPlaying(false);
       onError("VLC timed out while opening this stream.");
     }, 15_000);
     return () => {
       if (loadingTimer.current) clearTimeout(loadingTimer.current);
       loadingTimer.current = null;
     };
-  }, [onError, onLoading, paused, retryKey, uri]);
+  }, [onError, onLoading, onPlaying, paused, retryKey, uri]);
 
   return (
     <VLCPlayer

@@ -1,5 +1,5 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { useCallback, useEffect, useRef } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { PLAYBACK_SESSION_KEY } from '../../constants/music';
 import { type Track } from '../../types/music';
 import { errorMessage } from '../../utils/music/musicUtils';
@@ -49,6 +49,8 @@ export function useMusicSessionPersistence({
   setIsRepeatAll,
   setNotice,
 }: UseMusicSessionPersistenceParams) {
+  const [sessionRestored, setSessionRestored] = useState(false);
+  const sessionRestoredRef = useRef(false);
   const callbacksRef = useRef({
     setPlaybackQueueSynced,
     applyRestoredTrackSession,
@@ -72,7 +74,7 @@ export function useMusicSessionPersistence({
   });
 
   const persistPlaybackSession = useCallback(() => {
-    if (isLoading) return;
+    if (isLoading || !sessionRestoredRef.current) return;
     void AsyncStorage.setItem(
       PLAYBACK_SESSION_KEY,
       JSON.stringify({
@@ -100,20 +102,20 @@ export function useMusicSessionPersistence({
   ]);
 
   useEffect(() => {
-    if (isLoading) return;
+    if (isLoading || !sessionRestored) return;
     const timeout = setTimeout(() => {
       persistPlaybackSession();
     }, 250);
     return () => clearTimeout(timeout);
-  }, [currentTrack?.id, isLoading, persistPlaybackSession, playbackPlaying, playbackQueue]);
+  }, [currentTrack?.id, isLoading, persistPlaybackSession, playbackPlaying, playbackQueue, sessionRestored]);
 
   useEffect(() => {
-    if (isLoading || !playbackPlaying) return;
+    if (isLoading || !sessionRestored || !playbackPlaying) return;
     const interval = setInterval(() => {
       persistPlaybackSession();
     }, 10_000);
     return () => clearInterval(interval);
-  }, [isLoading, persistPlaybackSession, playbackPlaying]);
+  }, [isLoading, persistPlaybackSession, playbackPlaying, sessionRestored]);
 
   useEffect(() => {
     if (isLoading) return;
@@ -151,6 +153,12 @@ export function useMusicSessionPersistence({
           callbacksRef.current.setNotice(
             `Could not restore playback session: ${errorMessage(error)}`,
           );
+        }
+      })
+      .finally(() => {
+        if (active) {
+          sessionRestoredRef.current = true;
+          setSessionRestored(true);
         }
       });
     return () => {

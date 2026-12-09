@@ -7,7 +7,7 @@ import {
   type Track,
 } from '../../types/music';
 import { TRACK_METADATA_VERSION } from '../../utils/music/audioMetadata';
-import { errorMessage } from '../../utils/music/musicUtils';
+import { errorMessage, syncTrackMetadataRecord } from '../../utils/music/musicUtils';
 import { useMusicBatchAndSmartPlaylists } from './useMusicBatchAndSmartPlaylists';
 
 interface UseMusicPlaylistsAndBatchParams {
@@ -129,36 +129,30 @@ export function useMusicPlaylistsAndBatch(params: UseMusicPlaylistsAndBatchParam
       setNotice(errorMessage(error));
       return;
     }
+    const overrides = {
+      title,
+      artist,
+      album: metadataEditorFields.album.trim() || undefined,
+      albumArtist: metadataEditorFields.albumArtist.trim() || undefined,
+      composer: metadataEditorFields.composer.trim() || undefined,
+      genre: metadataEditorFields.genre.trim() || undefined,
+      year: year || undefined,
+      bpm,
+      trackNumber,
+      discNumber,
+      comments: metadataEditorFields.comments.trim() || undefined,
+    };
     try {
       const updatedTracks = await updateLibrary((currentTracks) =>
         currentTracks.map((track) =>
           track.id === metadataEditorTrack.id
             ? {
                 ...track,
-                title,
-                artist,
-                album: metadataEditorFields.album.trim() || undefined,
-                albumArtist: metadataEditorFields.albumArtist.trim() || undefined,
-                composer: metadataEditorFields.composer.trim() || undefined,
-                genre: metadataEditorFields.genre.trim() || undefined,
-                year: year || undefined,
-                bpm,
-                trackNumber,
-                discNumber,
-                comments: metadataEditorFields.comments.trim() || undefined,
-                metadataOverrides: {
-                  title,
-                  artist,
-                  album: metadataEditorFields.album.trim() || undefined,
-                  albumArtist: metadataEditorFields.albumArtist.trim() || undefined,
-                  composer: metadataEditorFields.composer.trim() || undefined,
-                  genre: metadataEditorFields.genre.trim() || undefined,
-                  year: year || undefined,
-                  bpm,
-                  trackNumber,
-                  discNumber,
-                  comments: metadataEditorFields.comments.trim() || undefined,
-                },
+                ...overrides,
+                metadata: syncTrackMetadataRecord(track.metadata, overrides, {
+                  clearMissing: true,
+                }),
+                metadataOverrides: overrides,
                 metadataLoaded: true,
                 metadataVersion: TRACK_METADATA_VERSION,
               }

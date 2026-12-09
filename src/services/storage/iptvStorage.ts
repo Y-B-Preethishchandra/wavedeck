@@ -154,11 +154,28 @@ function validSource(value: unknown): value is PlaylistSource {
     !validXtream(value.xtream)) return false;
   // Legacy URL sources may contain both fields; URL/cache precedence is
   // normalized at load time instead of discarding the whole source.
-  return true;
+  return (
+    value.url !== undefined ||
+    value.contents !== undefined ||
+    value.cachedContents !== undefined ||
+    value.xtream !== undefined
+  );
 }
 
 function validGuide(value: unknown): value is GuideSource {
-  return validSource(value);
+  if (!isRecord(value) ||
+    !isNonEmptyString(value.id) ||
+    !isNonEmptyString(value.name) ||
+    value.xtream !== undefined ||
+    !isOptionalHttpUrl(value.url) ||
+    !isOptionalString(value.contents) ||
+    !isOptionalString(value.cachedContents) ||
+    !isOptionalTimestamp(value.cachedAt)) return false;
+  return (
+    value.url !== undefined ||
+    value.contents !== undefined ||
+    value.cachedContents !== undefined
+  );
 }
 
 export const isValidPlaylistSource = validSource;

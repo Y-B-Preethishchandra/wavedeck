@@ -29,6 +29,14 @@ interface MusicSettingsImportCardProps {
   onResetIgnoredDropSources: () => void;
 }
 
+function getDirectoryDisplayName(uri: string): string {
+  try {
+    return new Directory(uri).name || uri;
+  } catch {
+    return uri;
+  }
+}
+
 export function MusicSettingsImportCard({
   notice,
   isLightTheme,
@@ -201,7 +209,7 @@ export function MusicSettingsImportCard({
                             : 'audio files'
                         } found`
                       : 'Scanning folder…'
-                  : `Connected · ${new Directory(dropFolderUri).name}`}
+                  : `Connected · ${getDirectoryDisplayName(dropFolderUri)}`}
               </Text>
               <Pressable
                 accessibilityRole="button"

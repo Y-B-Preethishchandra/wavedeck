@@ -74,7 +74,7 @@ export async function restoreSavedIptvState(restoreVersion: number): Promise<Res
 
   const cachedPlaylistResults = await Promise.allSettled(
     restoredSources.map((source) => {
-      const contents = source.contents ?? source.cachedContents;
+      const contents = source.cachedContents ?? source.contents;
       return contents === undefined ? Promise.resolve(null) : loadPlaylist(source);
     }),
   );
@@ -94,7 +94,7 @@ export async function restoreSavedIptvState(restoreVersion: number): Promise<Res
   }
 
   for (const source of restoredGuides) {
-    const contents = source.contents ?? source.cachedContents;
+    const contents = source.cachedContents ?? source.contents;
     if (contents === undefined) continue;
     try {
       cachedGuides.push({

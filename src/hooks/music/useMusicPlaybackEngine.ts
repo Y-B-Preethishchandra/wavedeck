@@ -34,7 +34,6 @@ interface UseMusicPlaybackEngineParams {
     replayGainEnabled: boolean,
     settings: EqualizerSettings,
   ) => void;
-  setLinearPreampGain: (track: Track | null | undefined, replayGainEnabled: boolean) => void;
   getEqualizerSettings: () => EqualizerSettings;
   getPlayerVolume: () => number;
   getPlaybackSpeed: () => number;
@@ -44,6 +43,7 @@ interface UseMusicPlaybackEngineParams {
   isRepeatAll: boolean;
   gaplessPlayback: boolean;
   crossfadeSeconds: number;
+  stopAfterCurrentTrack: boolean;
   stopAfterCurrentTrackRef: React.RefObject<boolean>;
   setStopAfterCurrentTrack: (value: boolean) => void;
   sortedTracks: () => Track[];
@@ -73,7 +73,6 @@ export function useMusicPlaybackEngine(params: UseMusicPlaybackEngineParams) {
     disconnectSlotSources,
     connectSlotToAudioGraph,
     syncPreampGain,
-    setLinearPreampGain,
     getEqualizerSettings,
     getPlayerVolume,
     getPlaybackSpeed,
@@ -83,6 +82,7 @@ export function useMusicPlaybackEngine(params: UseMusicPlaybackEngineParams) {
     isRepeatAll,
     gaplessPlayback,
     crossfadeSeconds,
+    stopAfterCurrentTrack,
     stopAfterCurrentTrackRef,
     setStopAfterCurrentTrack,
     sortedTracks,
@@ -128,7 +128,7 @@ export function useMusicPlaybackEngine(params: UseMusicPlaybackEngineParams) {
     onCrossfadeComplete: handleCrossfadeComplete,
   });
 
-  const { setIncomingTrack } = crossfade;
+  const { setIncomingTrack, preloadResetVersion } = crossfade;
   const { currentTrack: sessionCurrentTrack, playbackQueue: sessionPlaybackQueue } = session;
 
   useEffect(() => {
@@ -144,7 +144,12 @@ export function useMusicPlaybackEngine(params: UseMusicPlaybackEngineParams) {
     let timeout: ReturnType<typeof setTimeout> | null = null;
     if (!gaplessPlayback && crossfadeSeconds === 0) {
       timeout = setTimeout(() => setIncomingTrack(null), 0);
-    } else if (isRepeating || stopAfterCurrentTrackRef.current || !sessionCurrentTrack) {
+    } else if (
+      isRepeating ||
+      stopAfterCurrentTrack ||
+      stopAfterCurrentTrackRef.current ||
+      !sessionCurrentTrack
+    ) {
       timeout = setTimeout(() => setIncomingTrack(null), 0);
     } else {
       const nextIndex = nextAvailableQueueIndex(
@@ -167,9 +172,11 @@ export function useMusicPlaybackEngine(params: UseMusicPlaybackEngineParams) {
     gaplessPlayback,
     isRepeatAll,
     isRepeating,
+    preloadResetVersion,
     sessionCurrentTrack,
     sessionPlaybackQueue,
     setIncomingTrack,
+    stopAfterCurrentTrack,
     stopAfterCurrentTrackRef,
   ]);
 
@@ -331,7 +338,8 @@ export function useMusicPlaybackEngine(params: UseMusicPlaybackEngineParams) {
     updateLibrary,
     getSlotHandle,
     getActiveHandle,
-    setLinearPreampGain,
+    syncPreampGain,
+    getEqualizerSettings,
     getPlayerVolume,
     getPlaybackSpeed,
     getReplayGainEnabled,

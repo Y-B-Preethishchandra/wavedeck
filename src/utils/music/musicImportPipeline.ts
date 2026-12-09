@@ -17,6 +17,7 @@ import {
 import {
   errorMessage,
   isAudioAsset,
+  mergeTrackMetadataWithOverrides,
   normalizeImportedFileName,
   trackDetails,
 } from './musicUtils';
@@ -159,14 +160,29 @@ export async function importAudioFilesPipeline(
             const uri = deps.makeWebObjectUrl(asset.file);
             createdWebUrl = uri;
             metadataFile = asset.file;
-            importedTrack = {
-              id,
-              uri,
-              fileName: asset.name,
-              sourceUri: asset.sourceUri,
-              ...fallbackTrackMetadata(asset.file, fallback, !deferMetadata),
-              addedAt,
-            };
+            const fallbackMeta = fallbackTrackMetadata(asset.file, fallback, !deferMetadata);
+            importedTrack = unavailableTrack
+              ? {
+                  ...unavailableTrack,
+                  unavailable: false,
+                  unavailableReason: undefined,
+                  id,
+                  uri,
+                  fileName: asset.name,
+                  sourceUri: asset.sourceUri,
+                  title: unavailableTrack.title || fallbackMeta.title,
+                  artist: unavailableTrack.artist || fallbackMeta.artist,
+                  metadata: unavailableTrack.metadata ?? fallbackMeta.metadata,
+                  addedAt,
+                }
+              : {
+                  id,
+                  uri,
+                  fileName: asset.name,
+                  sourceUri: asset.sourceUri,
+                  ...fallbackMeta,
+                  addedAt,
+                };
           } else {
             if (!asset.uri) {
               throw new Error(`The selected audio file ${asset.name} is not available.`);
@@ -185,17 +201,33 @@ export async function importAudioFilesPipeline(
               trackUri = asset.uri;
             }
             metadataFile = sourceFileForMetadata;
-            importedTrack = {
-              ...unavailableTrack,
-              unavailable: false,
-              unavailableReason: undefined,
-              id,
-              uri: trackUri,
-              fileName: asset.name,
-              sourceUri: copyToAppStorage ? asset.sourceUri : trackUri,
-              ...fallbackTrackMetadata(sourceFileForMetadata, fallback, !deferMetadata),
-              addedAt,
-            };
+            const fallbackMeta = fallbackTrackMetadata(
+              sourceFileForMetadata,
+              fallback,
+              !deferMetadata,
+            );
+            importedTrack = unavailableTrack
+              ? {
+                  ...unavailableTrack,
+                  unavailable: false,
+                  unavailableReason: undefined,
+                  id,
+                  uri: trackUri,
+                  fileName: asset.name,
+                  sourceUri: copyToAppStorage ? asset.sourceUri : trackUri,
+                  title: unavailableTrack.title || fallbackMeta.title,
+                  artist: unavailableTrack.artist || fallbackMeta.artist,
+                  metadata: unavailableTrack.metadata ?? fallbackMeta.metadata,
+                  addedAt,
+                }
+              : {
+                  id,
+                  uri: trackUri,
+                  fileName: asset.name,
+                  sourceUri: copyToAppStorage ? asset.sourceUri : trackUri,
+                  ...fallbackMeta,
+                  addedAt,
+                };
           }
 
           batchPrepared.push({ track: importedTrack, metadataFile, name: asset.name });
@@ -259,7 +291,13 @@ export async function importAudioFilesPipeline(
               ) {
                 deps.revokeWebObjectUrl(track.artworkUri);
               }
-              enrichedTracks.push({ ...track, ...metadata });
+              enrichedTracks.push(
+                mergeTrackMetadataWithOverrides(track, {
+                  ...metadata,
+                  lyrics: metadata.lyrics ?? track.lyrics,
+                  artworkUri: metadata.artworkUri ?? track.artworkUri,
+                }),
+              );
             } catch (error) {
               metadataReadFailures += 1;
               firstMetadataReadError ||= `${name}: ${errorMessage(error)}`;

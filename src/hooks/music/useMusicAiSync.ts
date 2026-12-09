@@ -54,6 +54,11 @@ export function useMusicAiSync({
   const [isAiAnalyzing, setIsAiAnalyzing] = useState(false);
   const [isAiReanalyzingAll, setIsAiReanalyzingAll] = useState(false);
   const aiAnalysisEffectRunRef = useRef(0);
+  const playlistsReadyRef = useRef(playlistsReady);
+
+  useEffect(() => {
+    playlistsReadyRef.current = playlistsReady;
+  }, [playlistsReady]);
 
   const callbacksRef = useRef({
     syncActiveTrackSnapshots,
@@ -223,15 +228,17 @@ export function useMusicAiSync({
         } catch {
           throw new Error('Saved music data is malformed.');
         }
-        if (!Array.isArray(parsedLibrary) || !parsedLibrary.every(isTrack)) {
+        if (!Array.isArray(parsedLibrary)) {
           throw new Error('The saved music library could not be refreshed.');
         }
-        if (!Array.isArray(parsedPlaylists) || !parsedPlaylists.every(isPlaylist)) {
+        if (!Array.isArray(parsedPlaylists)) {
           throw new Error('The saved playlists could not be refreshed.');
         }
+        const validSavedTracks = parsedLibrary.filter(isTrack);
+        const validSavedPlaylists = parsedPlaylists.filter(isPlaylist);
         if (!active) return;
 
-        const savedTracksById = new Map(parsedLibrary.map((track) => [track.id, track]));
+        const savedTracksById = new Map(validSavedTracks.map((track) => [track.id, track]));
         const currentTracks = tracksRef.current;
         let tracksChanged = false;
         const nextTracks = currentTracks.map((track) => {
@@ -260,9 +267,27 @@ export function useMusicAiSync({
           replaceTracksState(nextTracks);
           callbacksRef.current.syncActiveTrackSnapshots(nextTracks);
         }
+        if (!playlistsReadyRef.current) return;
+        const nextAiPlaylists = validSavedPlaylists.filter((playlist) => playlist.generatedByAi);
+        const currentPlaylists = playlistsRef.current;
+        const currentAiPlaylists = currentPlaylists.filter((playlist) => playlist.generatedByAi);
+        const aiPlaylistsChanged =
+          nextAiPlaylists.length !== currentAiPlaylists.length ||
+          nextAiPlaylists.some((playlist, index) => {
+            const currentAi = currentAiPlaylists[index];
+            return (
+              !currentAi ||
+              currentAi.id !== playlist.id ||
+              currentAi.updatedAt !== playlist.updatedAt ||
+              currentAi.name !== playlist.name ||
+              currentAi.trackIds.length !== playlist.trackIds.length ||
+              currentAi.trackIds.some((id, idIndex) => id !== playlist.trackIds[idIndex])
+            );
+          });
+        if (!aiPlaylistsChanged) return;
         const updatedPlaylists = [
-          ...playlistsRef.current.filter((playlist) => !playlist.generatedByAi),
-          ...parsedPlaylists.filter((playlist) => playlist.generatedByAi),
+          ...currentPlaylists.filter((playlist) => !playlist.generatedByAi),
+          ...nextAiPlaylists,
         ];
         await savePlaylists(updatedPlaylists);
         replacePlaylistsState(updatedPlaylists);

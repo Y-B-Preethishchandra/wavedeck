@@ -62,7 +62,12 @@ export function trackSortValue(track: Track, sortMode: SortMode): string {
     case 'albumArtist': return track.albumArtist ?? track.metadata?.['Album artist'] ?? '';
     case 'composer': return track.composer ?? track.metadata?.Composer ?? '';
     case 'genre':
-      return track.aiTags?.find((tag) => tag.category === 'genre')?.label ?? track.genre ?? track.metadata?.Genre ?? '';
+      return (
+        track.genre?.trim() ||
+        track.metadata?.Genre?.trim() ||
+        track.aiTags?.find((tag) => tag.category === 'genre')?.label ||
+        ''
+      );
     case 'year': return track.year ?? track.metadata?.Date ?? '';
     case 'track': return track.trackNumber?.toString() ?? track.metadata?.Track ?? '';
     case 'disc': return track.discNumber?.toString() ?? track.metadata?.Disc ?? '';
@@ -140,7 +145,7 @@ export function groupDetails(
       case 'composers':
         return track.composer?.trim() || 'Unknown composer';
       case 'genres':
-        return aiTag?.label || track.genre?.trim() || 'Unknown genre';
+        return track.genre?.trim() || track.metadata?.Genre?.trim() || aiTag?.label || 'Unknown genre';
       case 'moods':
       case 'themes':
         return aiTag?.label ?? '';

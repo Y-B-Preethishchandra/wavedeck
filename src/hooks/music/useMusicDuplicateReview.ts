@@ -24,7 +24,7 @@ interface UseMusicDuplicateReviewParams {
   playTrack: (
     track: Track,
     queue?: Track[],
-    opts?: { preserveRestore?: boolean },
+    opts?: { preserveRestore?: boolean; initialPositionSec?: number },
   ) => void;
   applyRestoredTrackSession: (track: Track, pos: number) => void;
   setNotice: (message: string) => void;
@@ -159,13 +159,17 @@ export function useMusicDuplicateReview({
           if (currentTrackRef.current && duplicateIds.has(currentTrackRef.current.id)) {
             const keeperFromQueue = nextQueue.find((track) => track.id === keeper.id);
             if (keeperFromQueue) {
+              const restoredPosition = reviewHelpers.boundedRestoredPosition(
+                playbackCurrentTimeRef.current,
+                keeperFromQueue.duration,
+              );
               if (playbackPlayingRef.current) {
-                playTrack(keeperFromQueue, nextQueue, { preserveRestore: true });
+                if (currentTrackRef.current.id !== keeperFromQueue.id) {
+                  playTrack(keeperFromQueue, nextQueue, {
+                    initialPositionSec: restoredPosition,
+                  });
+                }
               } else {
-                const restoredPosition = reviewHelpers.boundedRestoredPosition(
-                  playbackCurrentTimeRef.current,
-                  keeperFromQueue.duration,
-                );
                 applyRestoredTrackSession(keeperFromQueue, restoredPosition);
               }
             } else {

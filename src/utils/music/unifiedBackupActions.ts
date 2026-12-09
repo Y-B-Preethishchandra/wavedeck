@@ -30,6 +30,7 @@ import {
   isPlaylist,
   isTrackBookmark,
   sanitizeMetadataOverrides,
+  syncTrackMetadataRecord,
 } from './musicUtils';
 import { isSmartPlaylist } from './smartPlaylists';
 
@@ -231,6 +232,11 @@ export function mergeTracksFromBackup(
     const backedLastPlayed = finiteNonNeg(entry.lastPlayedAt);
     const backedResume = finiteNonNeg(entry.resumePosition);
 
+    const mergedOverrides = overrides ?? target.metadataOverrides;
+    const syncedMetadata = mergedOverrides
+      ? syncTrackMetadataRecord(target.metadata, mergedOverrides)
+      : target.metadata;
+
     updatesById.set(target.id, {
       ...target,
       favorite: typeof entry.favorite === 'boolean' ? entry.favorite : target.favorite,
@@ -247,7 +253,8 @@ export function mergeTracksFromBackup(
         entry.replayGainDb <= 24
           ? entry.replayGainDb
           : target.replayGainDb,
-      metadataOverrides: overrides ?? target.metadataOverrides,
+      metadata: syncedMetadata,
+      metadataOverrides: mergedOverrides,
       title: overrides?.title?.trim() || target.title,
       artist: overrides?.artist?.trim() || target.artist,
       album: overrides?.album ?? target.album,
@@ -369,6 +376,11 @@ export async function applyUnifiedBackupPayload(
         Array.isArray(candidate.bands) &&
         candidate.bands.length === EQUALIZER_BANDS.length &&
         candidate.bands.every((b) => typeof b === 'number' && Number.isFinite(b) && b >= -12 && b <= 12) &&
+        (candidate.preampDb === undefined ||
+          (typeof candidate.preampDb === 'number' &&
+            Number.isFinite(candidate.preampDb) &&
+            candidate.preampDb >= -12 &&
+            candidate.preampDb <= 12)) &&
         (candidate.routeName === undefined || typeof candidate.routeName === 'string')
       );
     });

@@ -48,6 +48,7 @@ export function useMusicCrossfade({
   const [activeAudioSlot, setActiveAudioSlot] = useState<'a' | 'b'>('a');
   const activeAudioSlotRef = useRef<'a' | 'b'>('a');
   const [incomingTrack, setIncomingTrack] = useState<Track | null>(null);
+  const [preloadResetVersion, setPreloadResetVersion] = useState(0);
   const incomingTrackRef = useRef<Track | null>(null);
   const incomingSlotLoadedTrackIdRef = useRef<string | null>(null);
   const crossfadeTriggeredRef = useRef(false);
@@ -127,6 +128,7 @@ export function useMusicCrossfade({
     incomingTrackRef.current = null;
     pauseInactiveSlot();
     setIncomingTrack(null);
+    setPreloadResetVersion((version) => version + 1);
   }, [pauseInactiveSlot]);
 
   const isCrossfadeBusy = useCallback(
@@ -358,6 +360,7 @@ export function useMusicCrossfade({
     activeAudioSlotRef,
     incomingTrack,
     setIncomingTrack,
+    preloadResetVersion,
     incomingTrackRef,
     incomingSlotLoadedTrackIdRef,
     crossfadeTriggeredRef,

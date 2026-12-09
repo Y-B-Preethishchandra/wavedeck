@@ -348,7 +348,7 @@ export function useIptvPlayerEngine({
     }
     systemPausedNativeRef.current = false;
     nativeDesiredPlayingRef.current = true;
-    resetRetryState(selectedChannel.url, nativeStatusRef.current !== "error");
+    resetRetryState(selectedChannel.url, true);
     activePlayer.replace(buildVideoSource(selectedChannel, selectedChannel.url));
     activePlayer.play();
     queueMicrotask(() => {

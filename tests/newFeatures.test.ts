@@ -22,7 +22,12 @@ import {
   buildUnifiedBackupPayload,
   parseUnifiedBackupPayload,
 } from '../src/utils/backup';
-import { migrateStoredData, SETTINGS_KEY } from '../src/services/storage/iptvStorage';
+import {
+  isValidGuideSource,
+  isValidPlaylistSource,
+  migrateStoredData,
+  SETTINGS_KEY,
+} from '../src/services/storage/iptvStorage';
 import type { Track } from '../src/types/music';
 
 const makeTrack = (overrides: Partial<Track> = {}): Track => ({
@@ -332,4 +337,44 @@ test('parseM3uParallel parses large yielding playlists without dropping entries'
   assert.ok(large.length > 150_000);
   const parsed = await parseM3uParallel(large, 'large-src');
   assert.equal(parsed.channels.length, 2400);
+});
+
+test('Xtream skips missing IDs, gates catchup on tv_archive, and storage validates guide/source locators', () => {
+  const creds = {
+    serverUrl: 'https://xtream.example.com',
+    username: 'alice',
+    password: 'secret',
+  };
+  const parsed = buildXtreamChannels('xt-2', creds, {
+    liveStreams: [
+      { name: 'Missing Id Stream', stream_id: undefined as unknown as number },
+      { stream_id: 55, name: 'No Archive Channel', tv_archive: 0 },
+    ],
+    vodStreams: [{ name: 'Missing Id Movie', stream_id: null as unknown as number }],
+    seriesList: [{ name: 'Missing Id Series', series_id: undefined as unknown as number }],
+  });
+
+  assert.equal(parsed.channels.length, 1);
+  assert.equal(parsed.channels[0].streamId, '55');
+  assert.equal(parsed.channels[0].catchup, undefined);
+  assert.equal(
+    buildCatchupUrl(parsed.channels[0], 1_700_000_000_000, 1_700_000_600_000, creds),
+    null,
+  );
+
+  assert.equal(isValidPlaylistSource({ id: 's1', name: 'Empty' }), false);
+  assert.equal(isValidGuideSource({ id: 'g1', name: 'Empty' }), false);
+  assert.equal(
+    isValidGuideSource({
+      id: 'g2',
+      name: 'Guide With Xtream',
+      url: 'https://example.com/epg.xml',
+      xtream: creds,
+    }),
+    false,
+  );
+  assert.equal(
+    isValidGuideSource({ id: 'g3', name: 'Valid EPG', url: 'https://example.com/epg.xml' }),
+    true,
+  );
 });

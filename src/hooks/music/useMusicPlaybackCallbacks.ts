@@ -1,5 +1,6 @@
 import { useCallback, useRef } from 'react';
 import { type AudioTagHandle } from 'react-native-audio-api';
+import { type EqualizerSettings } from '../../types/equalizer';
 import { type Track } from '../../types/music';
 import { effectiveTrackVolume } from '../../utils/music/importHelpers';
 import { monotonicWallTime, normalizeAbLoopBounds } from '../../utils/music/musicUtils';
@@ -21,7 +22,12 @@ interface UseMusicPlaybackCallbacksParams {
   updateLibrary: (updater: (currentTracks: Track[]) => Track[]) => Promise<Track[]>;
   getSlotHandle: (slot: 'a' | 'b') => AudioTagHandle | null;
   getActiveHandle: () => AudioTagHandle | null;
-  setLinearPreampGain: (track: Track | null | undefined, replayGainEnabled: boolean) => void;
+  syncPreampGain: (
+    track: Track | null | undefined,
+    replayGainEnabled: boolean,
+    settings: EqualizerSettings,
+  ) => void;
+  getEqualizerSettings: () => EqualizerSettings;
   getPlayerVolume: () => number;
   getPlaybackSpeed: () => number;
   getReplayGainEnabled: () => boolean;
@@ -75,7 +81,8 @@ export function useMusicPlaybackCallbacks({
   updateLibrary,
   getSlotHandle,
   getActiveHandle,
-  setLinearPreampGain,
+  syncPreampGain,
+  getEqualizerSettings,
   getPlayerVolume,
   getPlaybackSpeed,
   getReplayGainEnabled,
@@ -285,20 +292,23 @@ export function useMusicPlaybackCallbacks({
     (trackId: string) => {
       if (getCurrentTrackId() !== trackId) return;
       if (isRepeating) return;
+      const currentSlot = crossfade.getActiveAudioSlotSnapshot();
+      const nextIncomingTrack = crossfade.getIncomingTrackSnapshot();
+      const wasCrossfadeInProgress =
+        crossfade.isCrossfadeTriggered() || crossfade.isCrossfadeIncomingActive();
       listening.flushPendingListeningSeconds();
       recordTrackCompletion(updateLibrary, trackId, setNotice);
       crossfade.clearFlagsOnEnd();
-      const currentSlot = crossfade.getActiveAudioSlotSnapshot();
-      crossfade.pauseInactiveSlot();
       listening.resetListeningCursor();
-      applySafeTrackVolume(
-        getActiveHandle(),
-        getPlayerVolume(),
-        getCurrentTrack(),
-        getReplayGainEnabled(),
-      );
       setPlaybackPlayingState(false);
       if (stopAfterCurrentTrackRef.current) {
+        crossfade.pauseInactiveSlot();
+        applySafeTrackVolume(
+          getActiveHandle(),
+          getPlayerVolume(),
+          getCurrentTrack(),
+          getReplayGainEnabled(),
+        );
         setStopAfterCurrentTrack(false);
         completePlaybackAtEnd();
         setNotice('Playback stopped after the current song.');
@@ -306,13 +316,42 @@ export function useMusicPlaybackCallbacks({
         return;
       }
       resetAbLoopState();
-      const nextIncomingTrack = crossfade.getIncomingTrackSnapshot();
+      if (wasCrossfadeInProgress && nextIncomingTrack && nextIncomingTrack.unavailable !== true) {
+        const incomingSlot = currentSlot === 'a' ? 'b' : 'a';
+        const incomingHandle = getSlotHandle(incomingSlot);
+        const outgoingHandle = getSlotHandle(currentSlot);
+        try {
+          outgoingHandle?.pause();
+          outgoingHandle?.setVolume(0);
+        } catch {
+          // Outgoing slot cleanup is best-effort.
+        }
+        promoteGaplessTrackState(nextIncomingTrack);
+        crossfade.promoteIncomingSlot(incomingSlot);
+        syncPreampGain(nextIncomingTrack, getReplayGainEnabled(), getEqualizerSettings());
+        incomingHandle?.setVolume(
+          effectiveTrackVolume(getPlayerVolume(), nextIncomingTrack, getReplayGainEnabled()),
+        );
+        incomingHandle?.setPlaybackRate(getPlaybackSpeed());
+        incomingHandle?.play();
+        setLastRecordedPlayTrack(nextIncomingTrack.id);
+        recordTrackPlayStart(updateLibrary, nextIncomingTrack.id, setNotice);
+        updateNotification('playing', 0, nextIncomingTrack, nextIncomingTrack.duration ?? 0);
+        return;
+      }
+      crossfade.pauseInactiveSlot();
+      applySafeTrackVolume(
+        getActiveHandle(),
+        getPlayerVolume(),
+        getCurrentTrack(),
+        getReplayGainEnabled(),
+      );
       if (gaplessPlayback && nextIncomingTrack && nextIncomingTrack.unavailable !== true) {
         const incomingSlot = currentSlot === 'a' ? 'b' : 'a';
         const incomingHandle = getSlotHandle(incomingSlot);
         promoteGaplessTrackState(nextIncomingTrack);
         crossfade.promoteIncomingSlot(incomingSlot);
-        setLinearPreampGain(nextIncomingTrack, getReplayGainEnabled());
+        syncPreampGain(nextIncomingTrack, getReplayGainEnabled(), getEqualizerSettings());
         try {
           incomingHandle?.seekToTime(0);
         } catch {
@@ -342,6 +381,7 @@ export function useMusicPlaybackCallbacks({
       getActiveHandle,
       getCurrentTrack,
       getCurrentTrackId,
+      getEqualizerSettings,
       getPlaybackQueue,
       getPlaybackSpeed,
       getPlayerVolume,
@@ -354,11 +394,12 @@ export function useMusicPlaybackCallbacks({
       playTrack,
       promoteGaplessTrackState,
       resetAbLoopState,
-      setLinearPreampGain,
+      setLastRecordedPlayTrack,
       setNotice,
       setPlaybackPlayingState,
       setStopAfterCurrentTrack,
       stopAfterCurrentTrackRef,
+      syncPreampGain,
       updateLibrary,
       updateNotification,
     ],

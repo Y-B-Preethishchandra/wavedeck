@@ -119,24 +119,32 @@ export function useMusicListeningTracker({
   useEffect(
     () => () => {
       if (pendingListeningSecondsRef.current.size === 0) return;
-      const pendingEntries = [...pendingListeningSecondsRef.current.entries()];
+      const pendingById = new Map(pendingListeningSecondsRef.current.entries());
       pendingListeningSecondsRef.current.clear();
+      const date = new Date();
+      const day = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
       void withMusicStorageLock(async () => {
         const saved = await AsyncStorage.getItem(MUSIC_LIBRARY_KEY);
         const parsed: unknown = saved ? JSON.parse(saved) : [];
-        if (!Array.isArray(parsed) || !parsed.every(isTrack)) return;
-        await AsyncStorage.setItem(
-          MUSIC_LIBRARY_KEY,
-          JSON.stringify(
-            parsed.map((track) => {
-              const pending = pendingEntries.find(([trackId]) => trackId === track.id)?.[1] ?? 0;
-              const seconds = Math.floor(pending);
-              return seconds > 0
-                ? { ...track, listeningSeconds: (track.listeningSeconds ?? 0) + seconds }
-                : track;
-            }),
-          ),
-        );
+        if (!Array.isArray(parsed)) return;
+        let changed = false;
+        const nextTracks = parsed.map((item) => {
+          if (!isTrack(item)) return item;
+          const seconds = Math.floor(pendingById.get(item.id) ?? 0);
+          if (seconds <= 0) return item;
+          changed = true;
+          const dailyListening = {
+            ...(item.dailyListening ?? {}),
+            [day]: ((item.dailyListening ?? {})[day] ?? 0) + seconds,
+          };
+          return {
+            ...item,
+            listeningSeconds: (item.listeningSeconds ?? 0) + seconds,
+            dailyListening,
+          };
+        });
+        if (!changed) return;
+        await AsyncStorage.setItem(MUSIC_LIBRARY_KEY, JSON.stringify(nextTracks));
       }).catch(() => undefined);
     },
     [],

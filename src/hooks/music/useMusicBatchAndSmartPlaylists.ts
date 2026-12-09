@@ -7,7 +7,11 @@ import {
   type SmartPlaylistRule,
   type Track,
 } from '../../types/music';
-import { errorMessage, sanitizeMetadataOverrides } from '../../utils/music/musicUtils';
+import {
+  errorMessage,
+  sanitizeMetadataOverrides,
+  syncTrackMetadataRecord,
+} from '../../utils/music/musicUtils';
 import { SMART_PLAYLIST_FIELDS } from '../../utils/music/smartPlaylists';
 import { cleanupRemovedTracksFiles } from '../../utils/music/trackFileCleanup';
 
@@ -165,12 +169,15 @@ export function useMusicBatchAndSmartPlaylists({
       const updatedTracks = await updateLibrary((currentTracks) =>
         currentTracks.map((track) => {
           if (!ids.has(track.id)) return track;
-          const nextOverrides = sanitizeMetadataOverrides({
-            ...(track.metadataOverrides ?? {}),
+          const patch = {
             ...(artistVal ? { artist: artistVal } : {}),
             ...(albumVal ? { album: albumVal } : {}),
             ...(genreVal ? { genre: genreVal } : {}),
             ...(year ? { year } : {}),
+          };
+          const nextOverrides = sanitizeMetadataOverrides({
+            ...(track.metadataOverrides ?? {}),
+            ...patch,
           });
           return {
             ...track,
@@ -178,6 +185,7 @@ export function useMusicBatchAndSmartPlaylists({
             album: albumVal || track.album,
             genre: genreVal || track.genre,
             year: year || track.year,
+            metadata: syncTrackMetadataRecord(track.metadata, patch),
             metadataOverrides: nextOverrides,
           };
         }),

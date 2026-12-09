@@ -80,6 +80,10 @@ export function useMusicPreferences({
   const [audioRouteName, setAudioRouteName] = useState('System default');
   const [audioRoutePreference, setAudioRoutePreference] =
     useState<'systemDefault' | 'speaker' | 'earpiece'>('systemDefault');
+  const [audioRouteLoaded, setAudioRouteLoaded] = useState(false);
+  const [playbackSettingsLoaded, setPlaybackSettingsLoaded] = useState(false);
+  const [repeatModeLoaded, setRepeatModeLoaded] = useState(false);
+  const lastSavedAudioRouteRef = useRef<'systemDefault' | 'speaker' | 'earpiece' | null>(null);
 
   useEffect(() => {
     playerVolumeRef.current = playerVolume;
@@ -114,11 +118,45 @@ export function useMusicPreferences({
 
   useEffect(() => {
     if (Platform.OS !== 'android') return;
-    void AsyncStorage.setItem(AUDIO_ROUTE_KEY, audioRoutePreference).catch(
-      (error: unknown) => setNotice(`Could not save audio route preference: ${errorMessage(error)}`),
-    );
+    let active = true;
+    void AsyncStorage.getItem(AUDIO_ROUTE_KEY)
+      .then((saved) => {
+        if (!active) return;
+        const resolved =
+          saved === 'speaker' || saved === 'earpiece' || saved === 'systemDefault'
+            ? saved
+            : 'systemDefault';
+        lastSavedAudioRouteRef.current = resolved;
+        setAudioRoutePreference(resolved);
+      })
+      .catch((error: unknown) => {
+        if (active) {
+          setNotice(`Could not restore audio route preference: ${errorMessage(error)}`);
+        }
+      })
+      .finally(() => {
+        if (active) setAudioRouteLoaded(true);
+      });
+    return () => {
+      active = false;
+    };
+  }, [setNotice]);
+
+  useEffect(() => {
+    if (Platform.OS !== 'android' || !audioRouteLoaded) return;
+    const isInitialHydration = lastSavedAudioRouteRef.current === audioRoutePreference;
+    lastSavedAudioRouteRef.current = null;
+    if (!isInitialHydration) {
+      void AsyncStorage.setItem(AUDIO_ROUTE_KEY, audioRoutePreference).catch(
+        (error: unknown) => setNotice(`Could not save audio route preference: ${errorMessage(error)}`),
+      );
+    }
+    if (isInitialHydration && audioRoutePreference === 'systemDefault') {
+      return;
+    }
     void AudioManager.setCommunicationDevice(audioRoutePreference)
       .then(() => {
+        if (isInitialHydration) return;
         setNotice(
           audioRoutePreference === 'speaker'
             ? 'Audio output preference set to speaker.'
@@ -130,20 +168,7 @@ export function useMusicPreferences({
       .catch((error: unknown) => {
         setNotice(`Could not change audio route: ${errorMessage(error)}`);
       });
-  }, [audioRoutePreference, setNotice]);
-
-  useEffect(() => {
-    if (Platform.OS !== 'android') return;
-    void AsyncStorage.getItem(AUDIO_ROUTE_KEY)
-      .then((saved) => {
-        if (saved === 'speaker' || saved === 'earpiece' || saved === 'systemDefault') {
-          setAudioRoutePreference(saved);
-        }
-      })
-      .catch((error: unknown) => {
-        setNotice(`Could not restore audio route preference: ${errorMessage(error)}`);
-      });
-  }, [setNotice]);
+  }, [audioRouteLoaded, audioRoutePreference, setNotice]);
 
   useEffect(() => {
     if (Platform.OS === 'web') return;
@@ -213,6 +238,9 @@ export function useMusicPreferences({
       })
       .catch((error: unknown) => {
         if (active) setNotice(`Could not load playback preferences: ${errorMessage(error)}`);
+      })
+      .finally(() => {
+        if (active) setPlaybackSettingsLoaded(true);
       });
     return () => {
       active = false;
@@ -225,6 +253,7 @@ export function useMusicPreferences({
       const { currentTime, playing } = getPlaybackTiming();
       onUpdateNotificationState(playing ? 'playing' : 'paused', currentTime);
     }
+    if (!playbackSettingsLoaded) return;
     void AsyncStorage.setItem(
       PLAYBACK_SETTINGS_KEY,
       JSON.stringify({
@@ -243,6 +272,7 @@ export function useMusicPreferences({
     getPlaybackTiming,
     isNotificationActive,
     onUpdateNotificationState,
+    playbackSettingsLoaded,
     replayGainEnabled,
     setNotice,
     skipIntervalSeconds,
@@ -260,20 +290,24 @@ export function useMusicPreferences({
   }, [equalizerSettings, getCurrentTrack, onSyncPreampGain, onSyncWebVolume, playerVolume, replayGainEnabled]);
 
   useEffect(() => {
+    if (!playbackSettingsLoaded) return;
     void AsyncStorage.setItem(PLAYER_THEME_KEY, playerTheme).catch((error: unknown) => {
       setNotice(`Could not save player theme: ${errorMessage(error)}`);
     });
-  }, [playerTheme, setNotice]);
+  }, [playbackSettingsLoaded, playerTheme, setNotice]);
 
   useEffect(() => {
+    if (!playbackSettingsLoaded) return;
     void AsyncStorage.setItem(PLAYBACK_SPEED_KEY, String(playbackSpeed)).catch(
       (error: unknown) => setNotice(`Could not save playback speed: ${errorMessage(error)}`),
     );
-  }, [playbackSpeed, setNotice]);
+  }, [playbackSettingsLoaded, playbackSpeed, setNotice]);
 
   useEffect(() => {
+    let active = true;
     void AsyncStorage.getItem(REPEAT_MODE_KEY)
       .then((saved) => {
+        if (!active) return;
         const normalized = reviewHelpers.normalizeRepeatMode(
           saved === 'true' ? 'one' : saved === 'false' ? 'off' : saved,
         );
@@ -284,16 +318,23 @@ export function useMusicPreferences({
         );
       })
       .catch((error: unknown) => {
-        setNotice(`Could not load repeat preference: ${errorMessage(error)}`);
+        if (active) setNotice(`Could not load repeat preference: ${errorMessage(error)}`);
+      })
+      .finally(() => {
+        if (active) setRepeatModeLoaded(true);
       });
+    return () => {
+      active = false;
+    };
   }, [setNotice]);
 
   useEffect(() => {
+    if (!repeatModeLoaded) return;
     const repeatMode = isRepeating ? 'one' : isRepeatAll ? 'all' : 'off';
     void AsyncStorage.setItem(REPEAT_MODE_KEY, repeatMode).catch(
       (error: unknown) => setNotice(`Could not save repeat preference: ${errorMessage(error)}`),
     );
-  }, [isRepeatAll, isRepeating, setNotice]);
+  }, [isRepeatAll, isRepeating, repeatModeLoaded, setNotice]);
 
   const sleepAndEq = useMusicSleepAndEqPresets({
     setNotice,

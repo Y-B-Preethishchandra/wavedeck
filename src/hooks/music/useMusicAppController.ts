@@ -183,7 +183,6 @@ export function useMusicAppController() {
     disconnectSlotSources: audioGraph.disconnectSlotSources,
     connectSlotToAudioGraph: audioGraph.connectSlotToAudioGraph,
     syncPreampGain: audioGraph.syncPreampGain,
-    setLinearPreampGain: audioGraph.setLinearPreampGain,
     getEqualizerSettings: getEqualizerSettingsBridge,
     getPlayerVolume: getPlayerVolumeBridge,
     getPlaybackSpeed: getPlaybackSpeedBridge,
@@ -193,6 +192,7 @@ export function useMusicAppController() {
     isRepeatAll: prefs.isRepeatAll,
     gaplessPlayback: prefs.gaplessPlayback,
     crossfadeSeconds: prefs.crossfadeSeconds,
+    stopAfterCurrentTrack: prefs.stopAfterCurrentTrack,
     stopAfterCurrentTrackRef: prefs.stopAfterCurrentTrackRef,
     setStopAfterCurrentTrack: prefs.setStopAfterCurrentTrack,
     sortedTracks: getSortedTracksBridge,
@@ -277,6 +277,8 @@ export function useMusicAppController() {
 
   const dropFolder = useMusicDropFolder({
     isLoading: persistence.isLoading,
+    isImporting: musicImport.isImporting,
+    isImportingRef: musicImport.isImportingRef,
     tracksRef: persistence.tracksRef,
     trackSourceIndexRef: persistence.trackSourceIndexRef,
     isPickingSystemMediaRef,
@@ -504,6 +506,7 @@ export function useMusicAppController() {
     setIsBrowseMenuOpen: shell.setIsBrowseMenuOpen,
     isSettingsOpen: shell.isSettingsOpen,
     setIsSettingsOpen: shell.setIsSettingsOpen,
+    isIptvTab: shell.isIptvTab,
     isTvDevice: shell.isTvDevice,
     setIsIptvTab: shell.setIsIptvTab,
     selectionMode: playlistsAndBatch.selectionMode,

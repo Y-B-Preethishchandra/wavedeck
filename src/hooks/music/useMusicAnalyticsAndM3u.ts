@@ -6,6 +6,7 @@ import { type Playlist, type Track } from '../../types/music';
 import {
   epochTime,
   errorMessage,
+  isPickerCancelled,
   matchM3uLibraryEntryDetailed,
   monotonicWallTime,
   parseLocalDayTimestamp,
@@ -41,37 +42,55 @@ export function useMusicAnalyticsAndM3u({
   }, []);
 
   const analyticsTracks = useMemo(() => {
+    if (analyticsRange === 'all') return tracks;
     const cutoff =
       analyticsRange === 'week'
         ? nowEpochMs - 7 * 24 * 60 * 60_000
-        : analyticsRange === 'month'
-          ? nowEpochMs - 30 * 24 * 60 * 60_000
-          : 0;
-    return tracks.filter((track) => cutoff === 0 || (track.lastPlayedAt ?? 0) >= cutoff);
+        : nowEpochMs - 30 * 24 * 60 * 60_000;
+    const results: Track[] = [];
+    for (const track of tracks) {
+      let windowSeconds = 0;
+      let hasDailyBuckets = false;
+      for (const [day, seconds] of Object.entries(track.dailyListening ?? {})) {
+        hasDailyBuckets = true;
+        const timestamp = parseLocalDayTimestamp(day);
+        if (timestamp !== null && timestamp + 86_400_000 > cutoff) {
+          windowSeconds += seconds;
+        }
+      }
+      if (windowSeconds > 0 || (track.lastPlayedAt ?? 0) >= cutoff) {
+        results.push(
+          hasDailyBuckets
+            ? { ...track, listeningSeconds: windowSeconds }
+            : track,
+        );
+      }
+    }
+    return results;
   }, [analyticsRange, nowEpochMs, tracks]);
 
-  const dailyListeningHistory = useMemo(() => {
+  const dailyListeningBuckets = useMemo(() => {
     const buckets = new Map<string, number>();
-    for (const track of analyticsTracks) {
+    for (const track of tracks) {
       for (const [day, seconds] of Object.entries(track.dailyListening ?? {})) {
         buckets.set(day, (buckets.get(day) ?? 0) + seconds);
       }
     }
-    return [...buckets.entries()]
-      .sort(([first], [second]) => first.localeCompare(second))
-      .slice(-30);
-  }, [analyticsTracks]);
+    return [...buckets.entries()].sort(([first], [second]) => first.localeCompare(second));
+  }, [tracks]);
 
   const listeningHistorySummary = useMemo(() => {
     const totals = { week: 0, month: 0 };
-    for (const [day, seconds] of dailyListeningHistory) {
+    const weekCutoff = nowEpochMs - 7 * 24 * 60 * 60_000;
+    const monthCutoff = nowEpochMs - 30 * 24 * 60 * 60_000;
+    for (const [day, seconds] of dailyListeningBuckets) {
       const timestamp = parseLocalDayTimestamp(day);
       if (timestamp === null) continue;
-      if (timestamp >= nowEpochMs - 7 * 24 * 60 * 60_000) totals.week += seconds;
-      if (timestamp >= nowEpochMs - 30 * 24 * 60 * 60_000) totals.month += seconds;
+      if (timestamp + 86_400_000 > weekCutoff) totals.week += seconds;
+      if (timestamp + 86_400_000 > monthCutoff) totals.month += seconds;
     }
     return totals;
-  }, [dailyListeningHistory, nowEpochMs]);
+  }, [dailyListeningBuckets, nowEpochMs]);
 
   const exportAnalytics = useCallback(async () => {
     const analytics = {
@@ -301,6 +320,7 @@ export function useMusicAnalyticsAndM3u({
         `Imported ${matchedIds.length} track${matchedIds.length === 1 ? '' : 's'}${missing.length ? `; ${missing.length} missing` : ''}${ambiguous.length ? `; ${ambiguous.length} ambiguous skipped` : ''}${duplicates.length ? `; ${duplicates.length} duplicate` : ''}${unsupported.length ? `; ${unsupported.length} unavailable/unsupported` : ''}.`,
       );
     } catch (error) {
+      if (isPickerCancelled(error)) return;
       setNotice(`Could not import playlist: ${errorMessage(error)}`);
     }
   }, [isPickingSystemMediaRef, playlistsRef, setNotice, tracksRef, updatePlaylists]);

@@ -52,6 +52,7 @@ export function useMusicPersistence({
   const [isLoading, setIsLoading] = useState(true);
 
   const tracksRef = useRef<Track[]>([]);
+  const libraryLoadFailedRef = useRef(false);
   const trackSourceIndexRef = useRef(buildTrackSourceIndex([]));
   const playlistsRef = useRef<Playlist[]>([]);
   const webObjectUrls = useRef(new Set<string>());
@@ -137,6 +138,9 @@ export function useMusicPersistence({
   const updateLibrary = useCallback(
     (update: (currentTracks: Track[]) => Track[]) => {
       const persist = withMusicStorageLock(async () => {
+        if (libraryLoadFailedRef.current) {
+          throw new Error('Cannot modify the music library while saved data could not be loaded.');
+        }
         const currentTracks = tracksRef.current;
         const updatedTracks = update(currentTracks);
         if (updatedTracks === currentTracks) return currentTracks;
@@ -244,13 +248,18 @@ export function useMusicPersistence({
 
   useEffect(() => {
     let active = true;
+    let loadSucceeded = false;
     const load = withMusicStorageLock(async () => {
       const saved = await AsyncStorage.getItem(PLAYLISTS_KEY);
-      if (!saved) return;
+      if (!saved) {
+        loadSucceeded = true;
+        return;
+      }
       const parsed: unknown = JSON.parse(saved);
       if (!Array.isArray(parsed)) {
         throw new Error('Your saved playlists could not be read.');
       }
+      loadSucceeded = true;
       if (active) {
         const loadedPlaylists = parsed.filter(isPlaylist);
         replacePlaylistsState(loadedPlaylists);
@@ -261,7 +270,7 @@ export function useMusicPersistence({
         if (active) setNotice(`Could not load playlists: ${errorMessage(error)}`);
       })
       .finally(() => {
-        if (active) setPlaylistsReady(true);
+        if (active && loadSucceeded) setPlaylistsReady(true);
       });
     return () => {
       active = false;
@@ -272,6 +281,7 @@ export function useMusicPersistence({
     let active = true;
     void restoreMusicLibraryFromStorage({ makeWebObjectUrl, saveLibrary })
       .then((result) => {
+        libraryLoadFailedRef.current = false;
         if (active) {
           replaceTracksState(result.retainedTracks);
           onReconcileQueueRef.current(
@@ -296,6 +306,7 @@ export function useMusicPersistence({
         }
       })
       .catch((error: unknown) => {
+        libraryLoadFailedRef.current = true;
         if (active) setNotice(`Could not load your music library: ${errorMessage(error)}`);
       })
       .finally(() => {

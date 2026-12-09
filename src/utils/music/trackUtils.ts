@@ -193,6 +193,7 @@ export function isTrack(value: unknown): value is Track {
     track.id.trim().length > 0 &&
     typeof track.uri === 'string' &&
     track.uri.trim().length > 0 &&
+    (track.sourceUri === undefined || typeof track.sourceUri === 'string') &&
     typeof track.fileName === 'string' &&
     typeof track.title === 'string' &&
     typeof track.artist === 'string' &&
@@ -428,4 +429,74 @@ export function normalizeAbLoopBounds(
   const b = Math.max(clampedA, clampedB);
   if (b - a < 0.25) return null;
   return { a, b };
+}
+
+const TRACK_METADATA_KEY_MAP: {
+  overrideKey: keyof NonNullable<Track['metadataOverrides']>;
+  metadataKey: string;
+}[] = [
+  { overrideKey: 'title', metadataKey: 'Title' },
+  { overrideKey: 'artist', metadataKey: 'Artist' },
+  { overrideKey: 'album', metadataKey: 'Album' },
+  { overrideKey: 'albumArtist', metadataKey: 'Album artist' },
+  { overrideKey: 'composer', metadataKey: 'Composer' },
+  { overrideKey: 'genre', metadataKey: 'Genre' },
+  { overrideKey: 'year', metadataKey: 'Date' },
+  { overrideKey: 'trackNumber', metadataKey: 'Track' },
+  { overrideKey: 'discNumber', metadataKey: 'Disc' },
+  { overrideKey: 'bpm', metadataKey: 'BPM' },
+  { overrideKey: 'comments', metadataKey: 'Comment' },
+];
+
+export function syncTrackMetadataRecord(
+  existing: Record<string, string> | undefined,
+  fields: Partial<NonNullable<Track['metadataOverrides']>>,
+  { clearMissing = false }: { clearMissing?: boolean } = {},
+): Record<string, string> | undefined {
+  const next: Record<string, string> = { ...(existing ?? {}) };
+  for (const { overrideKey, metadataKey } of TRACK_METADATA_KEY_MAP) {
+    if (!(overrideKey in fields)) continue;
+    const raw = fields[overrideKey];
+    const normalized =
+      typeof raw === 'number' ? String(raw) : typeof raw === 'string' ? raw.trim() : '';
+    if (normalized) {
+      next[metadataKey] = normalized;
+    } else if (clearMissing) {
+      delete next[metadataKey];
+    }
+  }
+  return Object.keys(next).length > 0 ? next : undefined;
+}
+
+export function mergeTrackMetadataWithOverrides<T extends Partial<Track>>(
+  current: Track,
+  extracted: T,
+): Track {
+  const overrides = current.metadataOverrides;
+  if (!overrides) {
+    return {
+      ...current,
+      ...extracted,
+    };
+  }
+  const mergedMetadata = syncTrackMetadataRecord(
+    extracted.metadata ?? current.metadata,
+    overrides,
+  );
+  return {
+    ...current,
+    ...extracted,
+    title: overrides.title?.trim() || extracted.title || current.title,
+    artist: overrides.artist?.trim() || extracted.artist || current.artist,
+    album: overrides.album ?? extracted.album ?? current.album,
+    albumArtist: overrides.albumArtist ?? extracted.albumArtist ?? current.albumArtist,
+    composer: overrides.composer ?? extracted.composer ?? current.composer,
+    genre: overrides.genre ?? extracted.genre ?? current.genre,
+    year: overrides.year ?? extracted.year ?? current.year,
+    bpm: overrides.bpm ?? extracted.bpm ?? current.bpm,
+    trackNumber: overrides.trackNumber ?? extracted.trackNumber ?? current.trackNumber,
+    discNumber: overrides.discNumber ?? extracted.discNumber ?? current.discNumber,
+    comments: overrides.comments ?? extracted.comments ?? current.comments,
+    ...(mergedMetadata ? { metadata: mergedMetadata } : {}),
+  };
 }

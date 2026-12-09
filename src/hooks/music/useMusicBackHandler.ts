@@ -33,6 +33,7 @@ interface UseMusicBackHandlerParams {
   setIsBrowseMenuOpen: (open: boolean) => void;
   isSettingsOpen: boolean;
   setIsSettingsOpen: (open: boolean) => void;
+  isIptvTab: boolean;
   isTvDevice: boolean;
   setIsIptvTab: (tab: boolean) => void;
   selectionMode: boolean;
@@ -77,6 +78,7 @@ export function useMusicBackHandler({
   setIsBrowseMenuOpen,
   isSettingsOpen,
   setIsSettingsOpen,
+  isIptvTab,
   isTvDevice,
   setIsIptvTab,
   selectionMode,
@@ -89,7 +91,7 @@ export function useMusicBackHandler({
   resetBrowseModeToSongs,
 }: UseMusicBackHandlerParams) {
   useEffect(() => {
-    if (Platform.OS !== 'android') return;
+    if (Platform.OS !== 'android' || isIptvTab) return;
     const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
       if (batchMetadataModalOpen) {
         setBatchMetadataModalOpen(false);
@@ -183,6 +185,7 @@ export function useMusicBackHandler({
     duplicateReviewCount,
     isBrowseMenuOpen,
     isEqualizerOpen,
+    isIptvTab,
     isMetadataEditorOpen,
     isPlayerOpen,
     isPlaylistEditorOpen,

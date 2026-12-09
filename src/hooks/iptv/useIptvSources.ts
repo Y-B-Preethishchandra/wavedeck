@@ -21,6 +21,7 @@ import type { GuideSource } from "../../utils/iptv/guide";
 import { type Channel, type PlaylistSource, validateHttpUrl } from "../../utils/iptv/playlist";
 import { serializePlaylistSources } from "../../utils/iptv/playlistProcessing";
 import { createIptvId, loadGuide, loadPlaylist } from "../../utils/iptv/videoSource";
+import { isPickerCancelled } from "../../utils/music/musicUtils";
 import { buildXtreamXmltvUrl, normalizeXtreamServerUrl } from "../../utils/iptv/xtream";
 import { useIptvRefresh } from "./useIptvRefresh";
 
@@ -51,6 +52,7 @@ export function useIptvSources({
   setError,
   setReminders,
   remindersRef,
+  saveReminders,
   setStreamHealthByChannelId,
   setSourceModalOpen,
 }: {
@@ -68,6 +70,7 @@ export function useIptvSources({
   setError: (message: string) => void;
   setReminders: (next: ProgrammeReminder[]) => void;
   remindersRef: MutableRefObject<ProgrammeReminder[]>;
+  saveReminders: (next: ProgrammeReminder[]) => void;
   setStreamHealthByChannelId: React.Dispatch<React.SetStateAction<Record<string, StreamHealthStatus>>>;
   setSourceModalOpen: (open: boolean) => void;
 }) {
@@ -274,7 +277,7 @@ export function useIptvSources({
         setCountryFilter(null);
         setLanguageFilter(null);
         selectSource("all", {
-          selectedChannelId: loaded.channels[0].id,
+          selectedChannelId: loaded.channels[0]?.id ?? null,
         });
         setNotice(
           `Added ${loaded.channels.length} channels from ${source.name}.` +
@@ -341,14 +344,52 @@ export function useIptvSources({
           return next;
         });
       }
-      if (settingsRef.current.activeSourceId === source.id) {
-        selectSource("all");
-      }
+      const settingsPatch: Partial<PlayerSettings> = {};
       const selectedChannel = allChannels.find((channel) =>
         channel.id === settingsRef.current.selectedChannelId
       );
       if (selectedChannel?.sourceId === source.id) {
-        updateSettings({ selectedChannelId: null });
+        settingsPatch.selectedChannelId = null;
+      }
+      if ((settingsRef.current.lockedSourceIds ?? []).includes(source.id)) {
+        settingsPatch.lockedSourceIds = (settingsRef.current.lockedSourceIds ?? []).filter(
+          (id) => id !== source.id,
+        );
+      }
+      if (removedChannelIds.size > 0) {
+        const currentRecent = settingsRef.current.recentChannelIds ?? [];
+        const nextRecent = currentRecent.filter((id) => !removedChannelIds.has(id));
+        if (nextRecent.length !== currentRecent.length) {
+          settingsPatch.recentChannelIds = nextRecent;
+        }
+        const currentVod = settingsRef.current.vodResumePositions;
+        if (currentVod) {
+          const nextVod: Record<string, number> = {};
+          let vodChanged = false;
+          for (const [key, pos] of Object.entries(currentVod)) {
+            const channelId = key.startsWith("series:") ? key.split(":")[1] : key;
+            if (channelId && removedChannelIds.has(channelId)) {
+              vodChanged = true;
+            } else {
+              nextVod[key] = pos;
+            }
+          }
+          if (vodChanged) settingsPatch.vodResumePositions = nextVod;
+        }
+        const currentReminders = remindersRef.current;
+        const nextReminders = currentReminders.filter(
+          (reminder) => !removedChannelIds.has(reminder.channelId),
+        );
+        if (nextReminders.length !== currentReminders.length) {
+          saveReminders(nextReminders);
+        }
+      }
+      if (settingsRef.current.activeSourceId === source.id) {
+        selectSource("all", settingsPatch);
+        setCountryFilter(null);
+        setLanguageFilter(null);
+      } else if (Object.keys(settingsPatch).length > 0) {
+        updateSettings(settingsPatch);
       }
       setNotice(`Removed ${source.name}.`);
       setError("");
@@ -422,6 +463,7 @@ export function useIptvSources({
       });
       setNotice(`Loaded local file "${asset.name}". Review name and tap Import.`);
     } catch (pickError) {
+      if (isPickerCancelled(pickError)) return;
       setError(
         pickError instanceof Error
           ? `Could not read local file: ${pickError.message}`

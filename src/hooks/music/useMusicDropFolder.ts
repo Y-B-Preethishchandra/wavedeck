@@ -10,6 +10,8 @@ import { errorMessage, isPickerCancelled } from '../../utils/music/musicUtils';
 
 interface UseMusicDropFolderParams {
   isLoading: boolean;
+  isImporting: boolean;
+  isImportingRef: React.RefObject<boolean>;
   tracksRef: React.RefObject<Track[]>;
   trackSourceIndexRef: React.RefObject<{
     knownSourceUris: Set<string>;
@@ -40,6 +42,8 @@ interface UseMusicDropFolderParams {
 
 export function useMusicDropFolder({
   isLoading,
+  isImporting,
+  isImportingRef,
   tracksRef,
   trackSourceIndexRef,
   isPickingSystemMediaRef,
@@ -99,12 +103,19 @@ export function useMusicDropFolder({
   }, [setNotice]);
 
   const requestDropFolderScan = useCallback(() => {
-    if (!dropFolderScanLockRef.current) {
+    if (!dropFolderScanLockRef.current && !isImportingRef.current) {
       setDropFolderScanRequest((request) => request + 1);
     } else {
       dropFolderScanQueuedRef.current = true;
     }
-  }, []);
+  }, [isImportingRef]);
+
+  useEffect(() => {
+    if (!isImporting && dropFolderScanQueuedRef.current && !dropFolderScanLockRef.current) {
+      dropFolderScanQueuedRef.current = false;
+      setDropFolderScanRequest((request) => request + 1);
+    }
+  }, [isImporting]);
 
   const triggerManualDropFolderScan = useCallback(() => {
     manualDropFolderScanPendingRef.current = true;
@@ -239,8 +250,8 @@ export function useMusicDropFolder({
   );
 
   const scanExistingMusicFolder = useCallback(async () => {
-    if (dropFolderScanLockRef.current) {
-      setNotice('A folder scan is already running.');
+    if (dropFolderScanLockRef.current || isImportingRef.current) {
+      setNotice('An import or folder scan is already running.');
       return;
     }
     try {
@@ -251,8 +262,8 @@ export function useMusicDropFolder({
       } finally {
         isPickingSystemMediaRef.current = false;
       }
-      if (dropFolderScanLockRef.current) {
-        setNotice('A folder scan is already running.');
+      if (dropFolderScanLockRef.current || isImportingRef.current) {
+        setNotice('An import or folder scan is already running.');
         return;
       }
       dropFolderScanLockRef.current = true;
@@ -327,7 +338,7 @@ export function useMusicDropFolder({
         setNotice(`Could not scan existing music folder: ${errorMessage(error)}`);
       }
     }
-  }, [executeDirectoryScan, isPickingSystemMediaRef, setNotice, trackSourceIndexRef, tracksRef]);
+  }, [executeDirectoryScan, isImportingRef, isPickingSystemMediaRef, setNotice, trackSourceIndexRef, tracksRef]);
 
   const chooseDropFolder = useCallback(async () => {
     try {
@@ -375,7 +386,7 @@ export function useMusicDropFolder({
 
     let active = true;
     const scanDropFolder = async () => {
-      if (dropFolderScanLockRef.current) {
+      if (dropFolderScanLockRef.current || isImportingRef.current) {
         if (isManualScan) manualDropFolderScanPendingRef.current = true;
         dropFolderScanQueuedRef.current = true;
         return;
@@ -460,7 +471,7 @@ export function useMusicDropFolder({
     return () => {
       active = false;
     };
-  }, [dropFolderReady, dropFolderScanRequest, dropFolderUri, executeDirectoryScan, isLoading, setNotice, tracksRef]);
+  }, [dropFolderReady, dropFolderScanRequest, dropFolderUri, executeDirectoryScan, isImportingRef, isLoading, setNotice, tracksRef]);
 
   return {
     dropFolderUri,

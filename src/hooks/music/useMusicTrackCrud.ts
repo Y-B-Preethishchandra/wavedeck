@@ -10,7 +10,7 @@ import {
 } from '../../services/storage/webAudioLibrary';
 import { type Playlist, type Track, type TrackBookmark } from '../../types/music';
 import { copySourceFileToDestination } from '../../utils/music/importHelpers';
-import { errorMessage, formatTime } from '../../utils/music/musicUtils';
+import { errorMessage, formatTime, isPickerCancelled } from '../../utils/music/musicUtils';
 import { cleanupRemovedTracksFiles } from '../../utils/music/trackFileCleanup';
 import { useMusicDuplicateReview } from './useMusicDuplicateReview';
 
@@ -34,7 +34,7 @@ interface UseMusicTrackCrudParams {
   playTrack: (
     track: Track,
     queue?: Track[],
-    opts?: { preserveRestore?: boolean },
+    opts?: { preserveRestore?: boolean; initialPositionSec?: number },
   ) => void;
   applyRestoredTrackSession: (track: Track, pos: number) => void;
   addIgnoredDropSources: (uris: string[]) => Promise<void>;
@@ -261,7 +261,9 @@ export function useMusicTrackCrud({
         }
         setNotice(`Artwork updated for “${track.title}”.`);
       } catch (error) {
-        setNotice(`Could not update artwork: ${errorMessage(error)}`);
+        if (!isPickerCancelled(error)) {
+          setNotice(`Could not update artwork: ${errorMessage(error)}`);
+        }
       }
     },
     [

@@ -17,7 +17,7 @@ import {
   computeCombinedPreampGain,
   effectiveTrackVolume,
 } from '../../utils/music/importHelpers';
-import { errorMessage, replayGainToLinear } from '../../utils/music/musicUtils';
+import { errorMessage } from '../../utils/music/musicUtils';
 import { shouldCreateMediaElementSource } from '../../utils/music/playbackState';
 
 type SlotFileSource = { routedThroughMediaElement?: boolean } | null;
@@ -68,14 +68,6 @@ export function useMusicAudioGraph({ setNotice }: UseMusicAudioGraphParams) {
     },
     [],
   );
-
-  const setLinearPreampGain = useCallback((track: Track | null | undefined, replayGainEnabled: boolean) => {
-    if (equalizerPreampGainRef.current) {
-      equalizerPreampGainRef.current.gain.value = replayGainEnabled
-        ? replayGainToLinear(track?.replayGainDb)
-        : 1;
-    }
-  }, []);
 
   const applyEqualizerSettings = useCallback(
     (
@@ -338,7 +330,6 @@ export function useMusicAudioGraph({ setNotice }: UseMusicAudioGraphParams) {
     equalizerSettings,
     equalizerSettingsRef,
     syncPreampGain,
-    setLinearPreampGain,
     applyEqualizerSettings,
     setActiveSlotHandle,
     getSlotHandle,

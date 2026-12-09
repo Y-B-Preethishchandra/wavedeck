@@ -89,6 +89,7 @@ export function EqualizerPresetsBar({
                     ...settings,
                     enabled: true,
                     bands: [...preset.bands],
+                    preampDb: preset.preampDb ?? settings.preampDb ?? 0,
                   })
                 }
                 style={[styles.customPreset, selected && styles.presetSelected]}

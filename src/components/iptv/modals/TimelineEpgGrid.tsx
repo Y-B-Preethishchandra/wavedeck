@@ -1,4 +1,4 @@
-import type { ComponentRef, RefObject } from "react";
+import { useEffect, useRef, type ComponentRef, type RefObject } from "react";
 import { ScrollView, Text, View } from "react-native";
 
 import type { Programme } from "../../../utils/iptv/guide";
@@ -37,6 +37,13 @@ export function TimelineEpgGrid({
   onStatusNote: (note: string) => void;
   onClose: () => void;
 }) {
+  const didInitialScrollRef = useRef(false);
+  useEffect(() => {
+    if (rows.length === 0) {
+      didInitialScrollRef.current = false;
+    }
+  }, [rows.length]);
+
   return (
     <ScrollView style={styles.verticalScroll}>
       <View style={styles.gridFrame}>
@@ -83,6 +90,8 @@ export function TimelineEpgGrid({
           showsHorizontalScrollIndicator
           contentOffset={{ x: Math.max(0, nowOffsetPx - 140), y: 0 }}
           onLayout={() => {
+            if (didInitialScrollRef.current) return;
+            didInitialScrollRef.current = true;
             timelineScrollRef.current?.scrollTo({
               x: Math.max(0, nowOffsetPx - 140),
               animated: false,

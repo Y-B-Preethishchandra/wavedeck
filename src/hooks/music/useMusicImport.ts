@@ -376,6 +376,7 @@ export function useMusicImport({
 
   return {
     isImporting,
+    isImportingRef,
     importProgress,
     importAudioFiles,
     scanDirectoryInBatches,

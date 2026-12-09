@@ -15,6 +15,7 @@ export const MUSIC_AI_ENABLED_KEY = 'soundroom.ai-enabled.v1';
 export type MusicAiTrack = {
   id: string;
   uri: string;
+  unavailable?: boolean;
   aiTags?: MusicAiTag[];
   aiAnalyzedAt?: number;
   aiAnalysisVersion?: number;
@@ -183,6 +184,7 @@ async function processPendingMusicAiTracksInternal(
     const track = tracks[index];
     if (
       !track ||
+      track.unavailable === true ||
       (track.aiAnalysisVersion === MUSIC_AI_ANALYSIS_VERSION &&
         track.aiAnalyzedAt !== undefined) ||
       track.aiError

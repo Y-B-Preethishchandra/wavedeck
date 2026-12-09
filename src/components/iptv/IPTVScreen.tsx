@@ -101,6 +101,7 @@ export default function IPTVScreen({
   const isParentalLocked = Boolean(settings.parentalPinHash) && !ui.parentalUnlocked;
   const remindersRefBridge = useRef<Parameters<typeof useIptvSources>[0]["remindersRef"]["current"]>([]);
   const setRemindersBridgeRef = useRef<(next: Parameters<typeof useIptvSources>[0]["remindersRef"]["current"]) => void>(() => undefined);
+  const saveRemindersBridgeRef = useRef<(next: Parameters<typeof useIptvSources>[0]["remindersRef"]["current"]) => void>(() => undefined);
   const setHealthBridgeRef = useRef<Parameters<typeof useIptvSources>[0]["setStreamHealthByChannelId"]>(() => undefined);
   const selectSourceBridge = useCallback(
     (id: string, extra?: Partial<PlayerSettings>) => selectSourceBridgeRef.current(id, extra),
@@ -109,6 +110,11 @@ export default function IPTVScreen({
   const setRemindersBridge = useCallback(
     (next: Parameters<typeof useIptvSources>[0]["remindersRef"]["current"]) =>
       setRemindersBridgeRef.current(next),
+    [],
+  );
+  const saveRemindersBridge = useCallback(
+    (next: Parameters<typeof useIptvSources>[0]["remindersRef"]["current"]) =>
+      saveRemindersBridgeRef.current(next),
     [],
   );
   const setHealthBridge = useCallback<Parameters<typeof useIptvSources>[0]["setStreamHealthByChannelId"]>(
@@ -155,6 +161,7 @@ export default function IPTVScreen({
     setError: ui.setError,
     setReminders: setRemindersBridge,
     remindersRef: remindersRefBridge,
+    saveReminders: saveRemindersBridge,
     setStreamHealthByChannelId: setHealthBridge,
     setSourceModalOpen: ui.setSourceModalOpen,
   });
@@ -226,8 +233,9 @@ export default function IPTVScreen({
   useEffect(() => {
     remindersRefBridge.current = remindersRef.current;
     setRemindersBridgeRef.current = setReminders;
+    saveRemindersBridgeRef.current = saveReminders;
     setHealthBridgeRef.current = setStreamHealthByChannelId;
-  }, [remindersRef, setReminders, setStreamHealthByChannelId]);
+  }, [remindersRef, saveReminders, setReminders, setStreamHealthByChannelId]);
 
   const isPlaybackActiveHere =
     active ||

@@ -96,7 +96,10 @@ export function useMusicTransportControls({
     (
       track: Track,
       queue?: Track[],
-      { preserveRestore = false }: { preserveRestore?: boolean } = {},
+      {
+        preserveRestore = false,
+        initialPositionSec,
+      }: { preserveRestore?: boolean; initialPositionSec?: number } = {},
     ) => {
       if (track.unavailable === true) {
         setNotice('This track is unavailable. Restore source access or rescan the folder.');
@@ -147,7 +150,10 @@ export function useMusicTransportControls({
 
       let restoredPosition: number | null = null;
       let restorePlayOnLoad = false;
-      if (!preserveRestore) {
+      if (initialPositionSec !== undefined) {
+        restoredPosition = Math.max(0, initialPositionSec);
+        restorePlayOnLoad = true;
+      } else if (!preserveRestore) {
         if (
           track.rememberPosition &&
           typeof track.resumePosition === 'number' &&

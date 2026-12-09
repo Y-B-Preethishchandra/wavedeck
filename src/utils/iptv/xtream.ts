@@ -79,10 +79,7 @@ export function buildCatchupUrl(
   stopMs: number,
   xtreamCreds?: XtreamCredentials,
 ): string | null {
-  if (
-    !channel.catchup &&
-    !(xtreamCreds && channel.streamId && channel.mediaType === "live")
-  ) {
+  if (!channel.catchup) {
     return null;
   }
   const safeStopMs = stopMs > startMs ? stopMs : startMs + 3_600_000;
@@ -132,7 +129,7 @@ export function buildCatchupUrl(
     }
   }
 
-  if (xtreamCreds && channel.streamId) {
+  if (xtreamCreds && channel.streamId && channel.mediaType === "live") {
     const base = normalizeXtreamServerUrl(xtreamCreds.serverUrl);
     const stamp = `${tokens["{Y}"]}-${tokens["{m}"]}-${tokens["{d}"]}:${tokens["{H}"]}-${tokens["{M}"]}`;
     return `${base}/timeshift/${encodeURIComponent(xtreamCreds.username)}/${encodeURIComponent(xtreamCreds.password)}/${durationMin}/${stamp}/${channel.streamId}.m3u8`;
@@ -182,7 +179,7 @@ export function buildXtreamChannels(
   const channels: Omit<Channel, "id" | "sourceId" | "fallbackUrls">[] = [];
 
   for (const stream of liveStreams) {
-    const streamId = String(stream.stream_id);
+    const streamId = stream.stream_id == null ? "" : String(stream.stream_id).trim();
     if (!streamId) continue;
     const categoryName = liveCatMap.get(String(stream.category_id ?? ""));
     const archiveDays = Number(stream.tv_archive_duration ?? 0);
@@ -207,7 +204,7 @@ export function buildXtreamChannels(
   }
 
   for (const vod of vodStreams) {
-    const streamId = String(vod.stream_id);
+    const streamId = vod.stream_id == null ? "" : String(vod.stream_id).trim();
     if (!streamId) continue;
     const ext = (vod.container_extension || "mp4").replace(/^\./, "");
     const categoryName = vodCatMap.get(String(vod.category_id ?? ""));
@@ -222,7 +219,7 @@ export function buildXtreamChannels(
   }
 
   for (const series of seriesList) {
-    const seriesId = String(series.series_id);
+    const seriesId = series.series_id == null ? "" : String(series.series_id).trim();
     if (!seriesId) continue;
     const categoryName = seriesCatMap.get(String(series.category_id ?? ""));
     channels.push({

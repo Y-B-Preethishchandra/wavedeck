@@ -45,6 +45,7 @@ export function useMusicNotifications({
   actionHandlers,
 }: UseMusicNotificationsParams) {
   const notificationPermissionRequested = useRef(false);
+  const notificationPermissionDenied = useRef(false);
   const notificationQueueRef = useRef(Promise.resolve());
   const notificationGenerationRef = useRef(0);
   const notificationActiveRef = useRef(false);
@@ -83,22 +84,29 @@ export function useMusicNotifications({
     interruptedPlaybackRef.current = false;
   }, []);
 
-  const ensureNotificationPermission = useCallback(async () => {
-    if (Platform.OS !== 'android') return;
+  const ensureNotificationPermission = useCallback(async (): Promise<boolean> => {
+    if (Platform.OS !== 'android') return true;
     try {
       const existingPermission = await AudioManager.checkNotificationPermissions();
       if (existingPermission === 'Granted') {
         notificationPermissionRequested.current = false;
-        return;
+        notificationPermissionDenied.current = false;
+        return true;
       }
-      if (notificationPermissionRequested.current) return;
+      if (notificationPermissionDenied.current) return false;
+      if (notificationPermissionRequested.current) return false;
       notificationPermissionRequested.current = true;
       const permission = await AudioManager.requestNotificationPermissions();
       if (permission !== 'Granted') {
+        notificationPermissionDenied.current = true;
         setNotice('Allow notifications to use Android background playback controls.');
+        return false;
       }
+      notificationPermissionDenied.current = false;
+      return true;
     } catch (error) {
       setNotice(`Could not request playback notifications: ${errorMessage(error)}`);
+      return false;
     }
   }, [setNotice]);
 
@@ -213,8 +221,13 @@ export function useMusicNotifications({
         .catch(() => undefined)
         .then(async () => {
           if (showGeneration !== notificationGenerationRef.current) return;
-          await ensureNotificationPermission();
-          if (showGeneration !== notificationGenerationRef.current) return;
+          const granted = await ensureNotificationPermission();
+          if (!granted || showGeneration !== notificationGenerationRef.current) {
+            if (!granted && showGeneration === notificationGenerationRef.current) {
+              notificationActiveRef.current = false;
+            }
+            return;
+          }
           await PlaybackNotificationManager.show(payload);
           if (showGeneration !== notificationGenerationRef.current) return;
           const prevControls = notificationControlsStateRef.current;

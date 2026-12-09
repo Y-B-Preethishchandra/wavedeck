@@ -144,6 +144,11 @@ export function useMusicSleepAndEqPresets({
             candidate.bands.every(
               (band) => typeof band === 'number' && Number.isFinite(band) && band >= -12 && band <= 12,
             ) &&
+            (candidate.preampDb === undefined ||
+              (typeof candidate.preampDb === 'number' &&
+                Number.isFinite(candidate.preampDb) &&
+                candidate.preampDb >= -12 &&
+                candidate.preampDb <= 12)) &&
             (candidate.routeName === undefined || typeof candidate.routeName === 'string')
           );
         });
@@ -220,12 +225,13 @@ export function useMusicSleepAndEqPresets({
         id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
         name: trimmed,
         bands: [...equalizerSettings.bands],
+        preampDb: equalizerSettings.preampDb ?? 0,
         ...(routeName ? { routeName } : {}),
       };
       setCustomEqPresets((current) => [...current, nextPreset]);
       setNotice(`Equalizer preset “${trimmed}” saved.`);
     },
-    [equalizerSettings.bands, setNotice],
+    [equalizerSettings.bands, equalizerSettings.preampDb, setNotice],
   );
 
   const deleteCustomEqPreset = useCallback(

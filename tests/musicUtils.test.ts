@@ -6,6 +6,7 @@ import {
   findActiveLrcIndex,
   formatTime,
   getTrackArtworkUri,
+  groupDetails,
   groupSortValue,
   insertTrackNextInQueue,
   isAudioAsset,
@@ -15,6 +16,7 @@ import {
   isTrackBookmark,
   matchM3uLibraryEntry,
   matchM3uLibraryEntryDetailed,
+  mergeTrackMetadataWithOverrides,
   normalizeAbLoopBounds,
   normalizeImportedFileName,
   parseLocalDayTimestamp,
@@ -22,7 +24,9 @@ import {
   parseReplayGainDb,
   replayGainToLinear,
   sanitizeMetadataOverrides,
+  syncTrackMetadataRecord,
   trackDetails,
+  trackSortValue,
 } from '../src/utils/music/musicUtils';
 
 test('detects audio assets by MIME type or supported filename', () => {
@@ -292,4 +296,46 @@ test('validates Playlist records strictly', () => {
   assert.equal(isPlaylist({ ...validPlaylist, createdAt: Number.NaN }), false);
   assert.equal(isPlaylist({ ...validPlaylist, updatedAt: -1 }), false);
   assert.equal(isPlaylist({ ...validPlaylist, trackIds: ['t1', 123] }), false);
+});
+
+test('syncTrackMetadataRecord and mergeTrackMetadataWithOverrides keep tags consistent and prioritize edited genre over AI tags', () => {
+  const synced = syncTrackMetadataRecord(
+    { Title: 'Old', Album: 'Keep', Genre: 'Rock', Comment: 'DeleteMe' },
+    { title: 'New', genre: 'Synthwave', comments: undefined },
+    { clearMissing: true },
+  );
+  assert.deepEqual(synced, { Title: 'New', Album: 'Keep', Genre: 'Synthwave' });
+
+  const track = {
+    id: 't-genre',
+    fileName: 'song.mp3',
+    title: 'Original',
+    artist: 'Artist',
+    uri: 'file:///song.mp3',
+    sourceUri: 'content://song/1',
+    genre: 'Synthwave',
+    metadata: synced,
+    metadataOverrides: { title: 'Edited Title', genre: 'Synthwave' },
+    aiTags: [{ category: 'genre' as const, label: 'Classical', score: 0.99 }],
+    addedAt: 100,
+  };
+  assert.equal(isTrack(track), true);
+  assert.equal(isTrack({ ...track, sourceUri: 123 }), false);
+
+  assert.equal(trackSortValue(track, 'genre'), 'Synthwave');
+  assert.equal(groupDetails(track, 'genres')?.title, 'Synthwave');
+
+  const merged = mergeTrackMetadataWithOverrides(track, {
+    title: 'Extracted Title',
+    artist: 'Extracted Artist',
+    genre: 'Pop',
+    album: 'Extracted Album',
+    metadata: { Title: 'Extracted Title', Genre: 'Pop', Album: 'Extracted Album' },
+  });
+  assert.equal(merged.title, 'Edited Title');
+  assert.equal(merged.genre, 'Synthwave');
+  assert.equal(merged.album, 'Extracted Album');
+  assert.equal(merged.metadata?.Title, 'Edited Title');
+  assert.equal(merged.metadata?.Genre, 'Synthwave');
+  assert.equal(merged.metadata?.Album, 'Extracted Album');
 });

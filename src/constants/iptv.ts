@@ -42,6 +42,8 @@ export type LoadedGuide = {
 
 export type ChannelFilterPicker = ChannelMetadataField | "playlist";
 
+export type PlayerMenuKind = "speed" | "subtitles" | "audio" | "fit" | "vlc" | "dvr" | null;
+
 export type StreamHealthStatus = "ok" | "fallback-ok" | "dead" | "vlc";
 
 export type IptvMiniPlayerState = {

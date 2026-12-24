@@ -6,14 +6,48 @@ export const GUIDES_KEY = "@iptv-player/guides";
 export const FAVORITES_KEY = "@iptv-player/favorites";
 export const SETTINGS_KEY = "@iptv-player/settings";
 export const REMINDERS_KEY = "@iptv-player/reminders";
+export const RECORDINGS_KEY = "@iptv-player/recordings";
 export const STORAGE_SCHEMA_KEY = "@iptv-player/schema-version";
 export const STORAGE_SCHEMA_VERSION = 1;
 export const MAX_NATIVE_SERIALIZED_IPTV_CHARS = 12_000_000;
 export const MAX_WEB_SERIALIZED_IPTV_CHARS = 4_000_000;
 
 export type VideoContentFitMode = "contain" | "cover" | "fill";
+export type VideoAspectRatioPreset = "auto" | "16:9" | "4:3" | "21:9" | "1:1";
 export type AutoRefreshIntervalHours = 0 | 6 | 24 | -1;
 export type ReminderLeadMinutes = 0 | 5 | 10 | 15;
+export type VlcNetworkCachingMs = 500 | 1500 | 3000 | 5000;
+export type SubtitleFontSize = "small" | "medium" | "large";
+export type SubtitleBackgroundMode = "dark" | "transparent";
+
+export type CustomChannelGroup = {
+  id: string;
+  name: string;
+  channelIds: string[];
+};
+
+export type ChannelOverride = {
+  name?: string;
+  group?: string;
+  number?: number;
+  hidden?: boolean;
+};
+
+export type DvrRecording = {
+  id: string;
+  channelId: string;
+  channelName: string;
+  title: string;
+  fileUri: string;
+  startedAt: number;
+  durationSeconds: number;
+  sizeBytes?: number;
+  status: "recording" | "scheduled" | "completed" | "failed";
+  scheduledStart?: number;
+  scheduledStop?: number;
+  streamUrl?: string;
+  errorMessage?: string;
+};
 
 export type ProgrammeReminder = {
   id: string;
@@ -70,6 +104,7 @@ export type PlayerSettings = {
   hiddenGroups?: string[];
   recentChannelIds?: string[];
   videoContentFit?: VideoContentFitMode;
+  aspectRatioPreset?: VideoAspectRatioPreset;
   autoRefreshIntervalHours?: AutoRefreshIntervalHours;
   lastRefreshedAt?: number;
   reminderLeadMinutes?: ReminderLeadMinutes;
@@ -78,6 +113,19 @@ export type PlayerSettings = {
   lockedSourceIds?: string[];
   vodResumePositions?: Record<string, number>;
   showStreamDiagnostics?: boolean;
+  defaultUserAgent?: string;
+  channelEpgOverrides?: Record<string, string>;
+  epgWatchlistKeywords?: string[];
+  customGroups?: CustomChannelGroup[];
+  channelOverrides?: Record<string, ChannelOverride>;
+  vlcNetworkCachingMs?: VlcNetworkCachingMs;
+  vlcHardwareDecoding?: boolean;
+  vlcDeinterlace?: boolean;
+  audioDelayMs?: number;
+  subtitleDelayMs?: number;
+  subtitleFontSize?: SubtitleFontSize;
+  subtitleBackground?: SubtitleBackgroundMode;
+  playerBrightness?: number;
 };
 
 export const DEFAULT_SETTINGS: PlayerSettings = {
@@ -88,12 +136,25 @@ export const DEFAULT_SETTINGS: PlayerSettings = {
   hiddenGroups: [],
   recentChannelIds: [],
   videoContentFit: "contain",
+  aspectRatioPreset: "auto",
   autoRefreshIntervalHours: 0,
   reminderLeadMinutes: 0,
   lockedGroupKeys: [],
   lockedSourceIds: [],
   vodResumePositions: {},
   showStreamDiagnostics: false,
+  channelEpgOverrides: {},
+  epgWatchlistKeywords: [],
+  customGroups: [],
+  channelOverrides: {},
+  vlcNetworkCachingMs: 1500,
+  vlcHardwareDecoding: true,
+  vlcDeinterlace: false,
+  audioDelayMs: 0,
+  subtitleDelayMs: 0,
+  subtitleFontSize: "medium",
+  subtitleBackground: "dark",
+  playerBrightness: 1,
 };
 
 export type MigratedStorage = {
@@ -143,6 +204,31 @@ function validXtream(value: unknown): boolean {
   );
 }
 
+function validStalker(value: unknown): boolean {
+  if (value === undefined) return true;
+  if (!isRecord(value)) return false;
+  return (
+    isNonEmptyString(value.portalUrl) &&
+    isOptionalHttpUrl(value.portalUrl) &&
+    isNonEmptyString(value.macAddress)
+  );
+}
+
+function validCustomHeaders(value: unknown): boolean {
+  if (value === undefined) return true;
+  if (!isRecord(value)) return false;
+  if (!isOptionalString(value.userAgent) || !isOptionalString(value.referrer)) {
+    return false;
+  }
+  if (value.headers !== undefined) {
+    if (!isRecord(value.headers)) return false;
+    for (const v of Object.values(value.headers)) {
+      if (typeof v !== "string") return false;
+    }
+  }
+  return true;
+}
+
 function validSource(value: unknown): value is PlaylistSource {
   if (!isRecord(value) ||
     !isNonEmptyString(value.id) ||
@@ -151,14 +237,17 @@ function validSource(value: unknown): value is PlaylistSource {
     !isOptionalString(value.contents) ||
     !isOptionalString(value.cachedContents) ||
     !isOptionalTimestamp(value.cachedAt) ||
-    !validXtream(value.xtream)) return false;
+    !validXtream(value.xtream) ||
+    !validStalker(value.stalker) ||
+    !validCustomHeaders(value.customHeaders)) return false;
   // Legacy URL sources may contain both fields; URL/cache precedence is
   // normalized at load time instead of discarding the whole source.
   return (
     value.url !== undefined ||
     value.contents !== undefined ||
     value.cachedContents !== undefined ||
-    value.xtream !== undefined
+    value.xtream !== undefined ||
+    value.stalker !== undefined
   );
 }
 
@@ -253,6 +342,40 @@ function readSettings(raw: string | null): {
     saved.reminderLeadMinutes === 15
       ? saved.reminderLeadMinutes
       : 0;
+  const aspectRatioPreset: VideoAspectRatioPreset =
+    saved.aspectRatioPreset === "auto" ||
+    saved.aspectRatioPreset === "16:9" ||
+    saved.aspectRatioPreset === "4:3" ||
+    saved.aspectRatioPreset === "21:9" ||
+    saved.aspectRatioPreset === "1:1"
+      ? saved.aspectRatioPreset
+      : "auto";
+  const vlcNetworkCachingMs: VlcNetworkCachingMs =
+    saved.vlcNetworkCachingMs === 500 ||
+    saved.vlcNetworkCachingMs === 1500 ||
+    saved.vlcNetworkCachingMs === 3000 ||
+    saved.vlcNetworkCachingMs === 5000
+      ? saved.vlcNetworkCachingMs
+      : 1500;
+  const subtitleFontSize: SubtitleFontSize =
+    saved.subtitleFontSize === "small" ||
+    saved.subtitleFontSize === "medium" ||
+    saved.subtitleFontSize === "large"
+      ? saved.subtitleFontSize
+      : "medium";
+  const subtitleBackground: SubtitleBackgroundMode =
+    saved.subtitleBackground === "dark" ||
+    saved.subtitleBackground === "transparent"
+      ? saved.subtitleBackground
+      : "dark";
+  const boundedInt = (candidate: unknown, min: number, max: number, fallback: number): number =>
+    typeof candidate === "number" && Number.isFinite(candidate)
+      ? Math.max(min, Math.min(max, Math.round(candidate)))
+      : fallback;
+  const playerBrightness =
+    typeof saved.playerBrightness === "number" && Number.isFinite(saved.playerBrightness)
+      ? Math.max(0.2, Math.min(1, Math.round(saved.playerBrightness * 20) / 20))
+      : 1;
   const value: PlayerSettings = {
     activeSourceId: isNonEmptyString(saved.activeSourceId)
       ? saved.activeSourceId
@@ -270,6 +393,7 @@ function readSettings(raw: string | null): {
     hiddenGroups: optionalStringList(saved.hiddenGroups),
     recentChannelIds: optionalStringList(saved.recentChannelIds).slice(0, 12),
     videoContentFit,
+    aspectRatioPreset,
     autoRefreshIntervalHours,
     reminderLeadMinutes,
     ...(typeof saved.lastRefreshedAt === "number" &&
@@ -293,6 +417,69 @@ function readSettings(raw: string | null): {
       return cleaned;
     })(),
     showStreamDiagnostics: saved.showStreamDiagnostics === true,
+    ...(isNonEmptyString(saved.defaultUserAgent)
+      ? { defaultUserAgent: saved.defaultUserAgent.trim() }
+      : {}),
+    channelEpgOverrides: (() => {
+      if (!isRecord(saved.channelEpgOverrides)) return {};
+      const cleaned: Record<string, string> = {};
+      for (const [chId, guideKey] of Object.entries(saved.channelEpgOverrides).slice(-500)) {
+        if (isNonEmptyString(chId) && isNonEmptyString(guideKey)) {
+          cleaned[chId] = guideKey.trim();
+        }
+      }
+      return cleaned;
+    })(),
+    epgWatchlistKeywords: optionalStringList(saved.epgWatchlistKeywords).slice(0, 50),
+    customGroups: (() => {
+      if (!Array.isArray(saved.customGroups)) return [];
+      const cleaned: CustomChannelGroup[] = [];
+      for (const entry of saved.customGroups.slice(0, 50)) {
+        if (
+          isRecord(entry) &&
+          isNonEmptyString(entry.id) &&
+          isNonEmptyString(entry.name)
+        ) {
+          cleaned.push({
+            id: entry.id.trim(),
+            name: entry.name.trim(),
+            channelIds: optionalStringList(entry.channelIds),
+          });
+        }
+      }
+      return cleaned;
+    })(),
+    channelOverrides: (() => {
+      if (!isRecord(saved.channelOverrides)) return {};
+      const cleaned: Record<string, ChannelOverride> = {};
+      for (const [chId, rawOverride] of Object.entries(saved.channelOverrides).slice(-1000)) {
+        if (!isNonEmptyString(chId) || !isRecord(rawOverride)) continue;
+        const item: ChannelOverride = {};
+        if (isNonEmptyString(rawOverride.name)) item.name = rawOverride.name.trim();
+        if (isNonEmptyString(rawOverride.group)) item.group = rawOverride.group.trim();
+        if (
+          typeof rawOverride.number === "number" &&
+          Number.isInteger(rawOverride.number) &&
+          rawOverride.number > 0 &&
+          rawOverride.number <= 99999
+        ) {
+          item.number = rawOverride.number;
+        }
+        if (rawOverride.hidden === true) item.hidden = true;
+        if (Object.keys(item).length > 0) {
+          cleaned[chId] = item;
+        }
+      }
+      return cleaned;
+    })(),
+    vlcNetworkCachingMs,
+    vlcHardwareDecoding: saved.vlcHardwareDecoding !== false,
+    vlcDeinterlace: saved.vlcDeinterlace === true,
+    audioDelayMs: boundedInt(saved.audioDelayMs, -5000, 5000, 0),
+    subtitleDelayMs: boundedInt(saved.subtitleDelayMs, -5000, 5000, 0),
+    subtitleFontSize,
+    subtitleBackground,
+    playerBrightness,
   };
   const canonical = JSON.stringify(value);
   return { value, canonical, changed: raw !== canonical };
@@ -309,6 +496,25 @@ export function isProgrammeReminder(value: unknown): value is ProgrammeReminder 
     typeof value.start === "number" &&
     Number.isFinite(value.start) &&
     value.start > 0
+  );
+}
+
+export function isDvrRecording(value: unknown): value is DvrRecording {
+  if (!isRecord(value)) return false;
+  return (
+    isNonEmptyString(value.id) &&
+    isNonEmptyString(value.channelId) &&
+    isNonEmptyString(value.channelName) &&
+    isNonEmptyString(value.title) &&
+    typeof value.fileUri === "string" &&
+    typeof value.startedAt === "number" &&
+    Number.isFinite(value.startedAt) &&
+    typeof value.durationSeconds === "number" &&
+    Number.isFinite(value.durationSeconds) &&
+    (value.status === "recording" ||
+      value.status === "scheduled" ||
+      value.status === "completed" ||
+      value.status === "failed")
   );
 }
 

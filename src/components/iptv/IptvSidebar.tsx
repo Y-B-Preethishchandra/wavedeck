@@ -23,6 +23,8 @@ export function IptvSidebar({
   onRemoveSource,
   onRemoveGuide,
   onOpenAddGuide,
+  onRefreshXtreamStatus,
+  onExportM3u,
 }: {
   styles: IPTVStyles;
   isCompact: boolean;
@@ -39,6 +41,8 @@ export function IptvSidebar({
   onRemoveSource: (source: PlaylistSource) => void;
   onRemoveGuide: (guide: GuideSource) => void;
   onOpenAddGuide: () => void;
+  onRefreshXtreamStatus?: (source: PlaylistSource) => void;
+  onExportM3u?: () => void;
 }) {
   return (
     <View style={[styles.sidebar, isCompact && styles.sidebarCompact]}>
@@ -107,7 +111,32 @@ export function IptvSidebar({
                   {`Cached ${new Date(source.cachedAt).toLocaleString()}`}
                 </Text>
               ) : null}
+              {source.xtreamAccountInfo && !isSourceLocked ? (
+                <Text style={styles.sourceHint} numberOfLines={2}>
+                  {[
+                    source.xtreamAccountInfo.status,
+                    source.xtreamAccountInfo.maxConnections !== undefined
+                      ? `Conn ${source.xtreamAccountInfo.activeConnections ?? 0}/${source.xtreamAccountInfo.maxConnections}`
+                      : undefined,
+                    source.xtreamAccountInfo.expiresAt
+                      ? `Exp ${new Date(source.xtreamAccountInfo.expiresAt).toLocaleDateString()}`
+                      : undefined,
+                  ]
+                    .filter(Boolean)
+                    .join(" · ")}
+                </Text>
+              ) : null}
             </Pressable>
+            {source.xtream && !isSourceLocked && onRefreshXtreamStatus ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={`Refresh Xtream account info for ${source.name}`}
+                onPress={() => onRefreshXtreamStatus(source)}
+                style={styles.removeSourceButton}
+              >
+                <Text style={styles.removeSourceText}>ℹ</Text>
+              </Pressable>
+            ) : null}
             <Pressable
               accessibilityRole="button"
               accessibilityLabel={`Remove ${source.name}`}
@@ -167,6 +196,16 @@ export function IptvSidebar({
       >
         <Text style={styles.addGuideButtonText}>＋ Add programme guide</Text>
       </Pressable>
+      {onExportM3u && accessibleChannelsCount > 0 ? (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Export M3U playlist"
+          onPress={onExportM3u}
+          style={({ pressed }) => [styles.addGuideButton, { marginTop: 8 }, pressed && styles.pressed]}
+        >
+          <Text style={styles.addGuideButtonText}>⤓ Export M3U playlist</Text>
+        </Pressable>
+      ) : null}
 
       <View style={styles.sidebarDivider} />
       <Text style={styles.tipTitle}>STREAMING TIP</Text>

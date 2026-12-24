@@ -169,6 +169,13 @@ export function parseM3uEntries(
           : rawMediaType === "live"
           ? "live"
           : undefined;
+      const rawChannelNum = attributes["tvg-chno"] || attributes["channel-number"];
+      const parsedChannelNum = rawChannelNum !== undefined
+        ? Number.parseInt(rawChannelNum, 10)
+        : Number.NaN;
+      const channelNumber = Number.isInteger(parsedChannelNum) && parsedChannelNum > 0
+        ? parsedChannelNum
+        : undefined;
       pending = {
         name: attributes["tvg-name"] || title || "Untitled channel",
         logo: attributes["tvg-logo"] || undefined,
@@ -178,6 +185,7 @@ export function parseM3uEntries(
           undefined,
         language: attributes["tvg-language"] || attributes["language"] ||
           attributes["lang"] || undefined,
+        ...(channelNumber !== undefined ? { channelNumber } : {}),
         ...(mediaType ? { mediaType } : {}),
         ...(catchupMode || catchupSource || catchupDays !== undefined
           ? {

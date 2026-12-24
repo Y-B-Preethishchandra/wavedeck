@@ -1,15 +1,35 @@
 import { VideoView, type VideoPlayer } from "expo-video";
-import type { MutableRefObject } from "react";
-import { Platform, Text, View } from "react-native";
+import { type MutableRefObject, useEffect, useMemo, useRef, useState } from "react";
+import {
+  type GestureResponderHandlers,
+  PanResponder,
+  Platform,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+} from "react-native";
 
 import { MAX_RETRIES_PER_STREAM, QUALITY_LIMITS } from "../../constants/iptv";
 import type { PlayerSettings } from "../../services/storage/iptvStorage";
 import type { IPTVStyles } from "../../styles/iptv/iptvStyles";
 import type { Programme } from "../../utils/iptv/guide";
 import type { Channel } from "../../utils/iptv/playlist";
+import { findActiveSubtitleCue, type SubtitleCue } from "../../utils/iptv/subtitles";
+import { formatPlaybackTime } from "../../utils/iptv/videoSource";
+import type { XtreamEpisodeItem } from "../../utils/iptv/xtream";
 import Pressable from "../common/TVFocusablePressable";
 import { IptvTvHud } from "./IptvTvHud";
 import VlcStreamPlayer from "./VlcStreamPlayer";
+import type { VlcStreamPlayerHandle } from "./VlcStreamPlayer.types";
+
+const ASPECT_RATIO_NUMERIC: Record<string, number | undefined> = {
+  auto: undefined,
+  "16:9": 16 / 9,
+  "4:3": 4 / 3,
+  "21:9": 21 / 9,
+  "1:1": 1,
+};
 
 export function IptvPlayerStage({
   styles,
@@ -22,16 +42,25 @@ export function IptvPlayerStage({
   setShowTvOverlayControls,
   selectedChannel,
   isUsingVlc,
+  vlcPlayerRef,
   vlcStreamUrl,
+  vlcPlaybackOptions,
   vlcRetryKey,
   vlcIsPlaying,
   vlcAudioTrackId,
+  vlcTextTrackId,
+  vlcRate,
+  externalSubtitleUri,
+  externalSubtitleCues,
   isPlaybackActiveHere,
   isCasting,
   isMuted,
   isPlaying,
   volumePercent,
+  currentTime,
+  canSeek,
   settings,
+  updateSettings,
   videoViewRef,
   player,
   activeStreamUrl,
@@ -43,11 +72,30 @@ export function IptvPlayerStage({
   showEpgOverlay,
   setShowEpgOverlay,
   programmeGuide,
+  numericZapOsd,
+  livePausedAtMs,
+  onJumpToLive,
+  isRecording,
+  recordingElapsedSec,
+  onToggleRecording,
+  upNextPrompt,
+  onPlayUpNext,
+  onDismissUpNext,
+  fullscreenDrawerOpen,
+  setFullscreenDrawerOpen,
+  surfChannels,
+  onSelectChannel,
+  onSeekBy,
   onClearCatchup,
   onVlcError,
   onVlcLoading,
   onVlcPlaying,
+  onVlcProgress,
+  onVlcEnd,
   onVlcAudioTracksLoaded,
+  onVlcTextTracksLoaded,
+  onVlcRecordingCreated,
+  onVlcSnapshot,
   onTogglePlayPause,
   onStopPlayback,
   onStepChannel,
@@ -68,16 +116,29 @@ export function IptvPlayerStage({
   setShowTvOverlayControls: (show: boolean) => void;
   selectedChannel: Channel | null;
   isUsingVlc: boolean;
+  vlcPlayerRef: MutableRefObject<VlcStreamPlayerHandle | null>;
   vlcStreamUrl: string | null;
+  vlcPlaybackOptions?: {
+    headers?: Record<string, string>;
+    referrer?: string;
+    userAgent?: string;
+  };
   vlcRetryKey: number;
   vlcIsPlaying: boolean;
   vlcAudioTrackId: number | undefined;
+  vlcTextTrackId: number | undefined;
+  vlcRate: number;
+  externalSubtitleUri?: string;
+  externalSubtitleCues?: SubtitleCue[];
   isPlaybackActiveHere: boolean;
   isCasting: boolean;
   isMuted: boolean;
   isPlaying: boolean;
   volumePercent: number;
+  currentTime: number;
+  canSeek: boolean;
   settings: PlayerSettings;
+  updateSettings: (patch: Partial<PlayerSettings>) => void;
   videoViewRef: MutableRefObject<VideoView | null>;
   player: VideoPlayer;
   activeStreamUrl: string | null;
@@ -94,11 +155,34 @@ export function IptvPlayerStage({
   showEpgOverlay: boolean;
   setShowEpgOverlay: React.Dispatch<React.SetStateAction<boolean>>;
   programmeGuide: Programme[];
+  numericZapOsd?: string;
+  livePausedAtMs?: number | null;
+  onJumpToLive?: () => void;
+  isRecording?: boolean;
+  recordingElapsedSec?: number;
+  onToggleRecording?: () => void;
+  upNextPrompt?: {
+    channel: Channel;
+    episode: XtreamEpisodeItem;
+    secondsLeft: number;
+  } | null;
+  onPlayUpNext?: () => void;
+  onDismissUpNext?: () => void;
+  fullscreenDrawerOpen?: boolean;
+  setFullscreenDrawerOpen?: (open: boolean) => void;
+  surfChannels?: Channel[];
+  onSelectChannel?: (channelId: string) => void;
+  onSeekBy?: (seconds: number) => void;
   onClearCatchup: () => void;
   onVlcError: (message: string) => void;
   onVlcLoading: (loading: boolean) => void;
   onVlcPlaying: (playing: boolean) => void;
+  onVlcProgress?: (currSec: number, durSec: number) => void;
+  onVlcEnd?: () => void;
   onVlcAudioTracksLoaded: (tracks: { id: number; name: string }[]) => void;
+  onVlcTextTracksLoaded?: (tracks: { id: number; name: string }[]) => void;
+  onVlcRecordingCreated?: (path: string) => void;
+  onVlcSnapshot?: (event: { success: boolean; path?: string; error?: string }) => void;
   onTogglePlayPause: () => void;
   onStopPlayback: () => void;
   onStepChannel: (delta: 1 | -1) => void;
@@ -109,10 +193,158 @@ export function IptvPlayerStage({
   onToggleDiagnostics: () => void;
   onToggleFullscreen: () => void;
 }) {
+  const [gestureOsd, setGestureOsd] = useState("");
+  const [stageWidth, setStageWidth] = useState(360);
+  const gestureTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const lastTapRef = useRef<{ time: number; side: "left" | "right" } | null>(null);
+  const gestureStartBrightnessRef = useRef(settings.playerBrightness ?? 1);
+  const lastSwipeDeltaRef = useRef(0);
+
+  const showGestureOsd = (label: string) => {
+    setGestureOsd(label);
+    if (gestureTimerRef.current) clearTimeout(gestureTimerRef.current);
+    gestureTimerRef.current = setTimeout(() => {
+      setGestureOsd("");
+      gestureTimerRef.current = null;
+    }, 1_100);
+  };
+
+  useEffect(
+    () => () => {
+      if (gestureTimerRef.current) clearTimeout(gestureTimerRef.current);
+    },
+    [],
+  );
+
+  const gestureCtxRef = useRef({
+    canSeek,
+    isPlayerFullscreen,
+    isTvDevice,
+    onAdjustVolume,
+    onSeekBy,
+    selectedChannel,
+    setShowTvOverlayControls,
+    brightness: settings.playerBrightness ?? 1,
+    showTvOverlayControls,
+    stageWidth,
+    updateSettings,
+    volumePercent,
+  });
+  useEffect(() => {
+    gestureCtxRef.current = {
+      canSeek,
+      isPlayerFullscreen,
+      isTvDevice,
+      onAdjustVolume,
+      onSeekBy,
+      selectedChannel,
+      setShowTvOverlayControls,
+      brightness: settings.playerBrightness ?? 1,
+      showTvOverlayControls,
+      stageWidth,
+      updateSettings,
+      volumePercent,
+    };
+  }, [
+    canSeek,
+    isPlayerFullscreen,
+    isTvDevice,
+    onAdjustVolume,
+    onSeekBy,
+    selectedChannel,
+    setShowTvOverlayControls,
+    settings.playerBrightness,
+    showTvOverlayControls,
+    stageWidth,
+    updateSettings,
+    volumePercent,
+  ]);
+
+  const [panHandlers, setPanHandlers] = useState<GestureResponderHandlers>({});
+  useEffect(() => {
+    const responder = PanResponder.create({
+      onStartShouldSetPanResponder: () => false,
+      onMoveShouldSetPanResponder: (_evt, gs) => {
+        const ctx = gestureCtxRef.current;
+        return (
+          !ctx.isTvDevice &&
+          Platform.OS !== "web" &&
+          Boolean(ctx.selectedChannel && !ctx.selectedChannel.streamError) &&
+          Math.abs(gs.dy) > 16 &&
+          Math.abs(gs.dy) > Math.abs(gs.dx) * 1.4
+        );
+      },
+      onPanResponderGrant: () => {
+        gestureStartBrightnessRef.current = gestureCtxRef.current.brightness;
+        lastSwipeDeltaRef.current = 0;
+      },
+      onPanResponderMove: (evt, gs) => {
+        const ctx = gestureCtxRef.current;
+        const isLeftHalf = evt.nativeEvent.locationX < ctx.stageWidth / 2;
+        if (isLeftHalf) {
+          const nextBright = Math.max(
+            0.2,
+            Math.min(1, Math.round((gestureStartBrightnessRef.current - gs.dy / 220) * 20) / 20),
+          );
+          ctx.updateSettings({ playerBrightness: nextBright });
+          showGestureOsd(`☀ ${Math.round(nextBright * 100)}%`);
+        } else {
+          const step = Math.trunc(-gs.dy / 30);
+          const diff = step - lastSwipeDeltaRef.current;
+          if (diff !== 0) {
+            lastSwipeDeltaRef.current = step;
+            ctx.onAdjustVolume(diff * 0.1);
+            showGestureOsd(`🔊 ${Math.max(0, Math.min(100, ctx.volumePercent + diff * 10))}%`);
+          }
+        }
+      },
+      onPanResponderRelease: (evt, gs) => {
+        const ctx = gestureCtxRef.current;
+        if (Math.abs(gs.dx) < 8 && Math.abs(gs.dy) < 8 && ctx.isPlayerFullscreen) {
+          const now = Date.now();
+          const side = evt.nativeEvent.locationX < ctx.stageWidth / 2 ? "left" : "right";
+          if (
+            ctx.canSeek &&
+            ctx.onSeekBy &&
+            lastTapRef.current &&
+            now - lastTapRef.current.time < 280 &&
+            lastTapRef.current.side === side
+          ) {
+            lastTapRef.current = null;
+            const delta = side === "left" ? -10 : 10;
+            ctx.onSeekBy(delta);
+            showGestureOsd(delta < 0 ? "↶ 10s" : "10s ↷");
+            return;
+          }
+          lastTapRef.current = { time: now, side };
+          ctx.setShowTvOverlayControls(!ctx.showTvOverlayControls);
+        }
+      },
+    });
+    setPanHandlers(responder.panHandlers);
+  }, []);
+
+  const activeExternalCue = useMemo(() => {
+    if (!externalSubtitleCues || externalSubtitleCues.length === 0) return "";
+    return findActiveSubtitleCue(
+      externalSubtitleCues,
+      currentTime,
+      settings.subtitleDelayMs ?? 0,
+    );
+  }, [currentTime, externalSubtitleCues, settings.subtitleDelayMs]);
+
+  const brightnessDimOpacity = Math.max(0, Math.min(0.8, 1 - (settings.playerBrightness ?? 1)));
+  const cardAspectRatio = isPlayerFullscreen
+    ? undefined
+    : ASPECT_RATIO_NUMERIC[settings.aspectRatioPreset ?? "auto"] ?? 16 / 9;
+
   return (
     <View
+      onLayout={(e) => setStageWidth(e.nativeEvent.layout.width)}
+      {...panHandlers}
       style={[
         styles.playerCard,
+        { aspectRatio: cardAspectRatio },
         isPlayerFullscreen && {
           width: "100%",
           height: Math.max(windowHeight, 360),
@@ -132,20 +364,35 @@ export function IptvPlayerStage({
           : isUsingVlc && vlcStreamUrl
           ? (
             <VlcStreamPlayer
+              ref={vlcPlayerRef}
               key={`${selectedChannel.id}:${vlcRetryKey}`}
               uri={vlcStreamUrl}
-              playbackOptions={selectedChannel.playbackOptions}
+              playbackOptions={vlcPlaybackOptions ?? selectedChannel.playbackOptions}
               paused={!isPlaybackActiveHere || !vlcIsPlaying || isCasting}
               retryKey={vlcRetryKey}
               resizeMode={settings.videoContentFit ?? "contain"}
+              aspectRatioPreset={settings.aspectRatioPreset ?? "auto"}
+              playbackRate={vlcRate}
               selectedAudioTrackId={vlcAudioTrackId}
+              selectedTextTrackId={vlcTextTrackId}
+              externalSubtitleUri={externalSubtitleUri}
+              networkCachingMs={settings.vlcNetworkCachingMs ?? 1500}
+              hardwareDecoding={settings.vlcHardwareDecoding !== false}
+              deinterlace={settings.vlcDeinterlace === true}
+              audioDelayMs={settings.audioDelayMs ?? 0}
+              subtitleDelayMs={settings.subtitleDelayMs ?? 0}
               muted={isMuted}
               volume={volumePercent}
               style={styles.video}
               onError={onVlcError}
               onLoading={onVlcLoading}
               onPlaying={onVlcPlaying}
+              onProgress={onVlcProgress}
+              onEnd={onVlcEnd}
               onAudioTracksLoaded={onVlcAudioTracksLoaded}
+              onTextTracksLoaded={onVlcTextTracksLoaded}
+              onRecordingCreated={onVlcRecordingCreated}
+              onSnapshot={onVlcSnapshot}
             />
           )
           : (
@@ -179,10 +426,133 @@ export function IptvPlayerStage({
             </View>
             <Text style={styles.emptyTitle}>Pick a channel to start watching</Text>
             <Text style={styles.emptyCopy}>
-              Add an M3U playlist, then choose a stream from your library.
+              Add an M3U, Xtream, or Stalker playlist, then choose a stream from your library.
             </Text>
           </View>
         )}
+
+      {brightnessDimOpacity > 0.01 ? (
+        <View
+          pointerEvents="none"
+          style={[
+            StyleSheet.absoluteFill,
+            { backgroundColor: `rgba(0, 0, 0, ${brightnessDimOpacity})` },
+          ]}
+        />
+      ) : null}
+
+      {activeExternalCue ? (
+        <View
+          pointerEvents="none"
+          style={{
+            position: "absolute",
+            left: 16,
+            right: 16,
+            bottom: isPlayerFullscreen ? 84 : 18,
+            alignItems: "center",
+          }}
+        >
+          <View
+            style={{
+              paddingHorizontal: 12,
+              paddingVertical: 6,
+              borderRadius: 8,
+              backgroundColor:
+                (settings.subtitleBackground ?? "dark") === "dark"
+                  ? "rgba(0, 0, 0, 0.78)"
+                  : "transparent",
+            }}
+          >
+            <Text
+              style={{
+                color: "#ffffff",
+                textAlign: "center",
+                fontWeight: "600",
+                textShadowColor: "#000000",
+                textShadowRadius: 4,
+                fontSize:
+                  settings.subtitleFontSize === "small"
+                    ? 13
+                    : settings.subtitleFontSize === "large"
+                      ? 20
+                      : 16,
+              }}
+            >
+              {activeExternalCue}
+            </Text>
+          </View>
+        </View>
+      ) : null}
+
+      {gestureOsd ? (
+        <View
+          pointerEvents="none"
+          style={{
+            position: "absolute",
+            alignSelf: "center",
+            top: "42%",
+            paddingHorizontal: 16,
+            paddingVertical: 8,
+            borderRadius: 12,
+            backgroundColor: "rgba(5, 9, 13, 0.85)",
+          }}
+        >
+          <Text style={{ color: "#ffffff", fontSize: 16, fontWeight: "800" }}>
+            {gestureOsd}
+          </Text>
+        </View>
+      ) : null}
+
+      {numericZapOsd ? (
+        <View
+          pointerEvents="none"
+          style={{
+            position: "absolute",
+            top: 14,
+            right: 16,
+            paddingHorizontal: 14,
+            paddingVertical: 8,
+            borderRadius: 10,
+            backgroundColor: "rgba(5, 9, 13, 0.88)",
+            borderWidth: 1,
+            borderColor: "rgba(255, 255, 255, 0.2)",
+          }}
+        >
+          <Text style={{ color: "#ffffff", fontSize: 18, fontWeight: "800", letterSpacing: 1.2 }}>
+            CH {numericZapOsd}
+          </Text>
+        </View>
+      ) : null}
+
+      {isRecording ? (
+        <View
+          style={{
+            position: "absolute",
+            top: 12,
+            left: 14,
+            flexDirection: "row",
+            alignItems: "center",
+            gap: 8,
+            paddingHorizontal: 10,
+            paddingVertical: 5,
+            borderRadius: 999,
+            backgroundColor: "rgba(180, 28, 28, 0.9)",
+          }}
+        >
+          <Text style={{ color: "#ffffff", fontSize: 11, fontWeight: "800" }}>
+            ● REC {formatPlaybackTime(recordingElapsedSec ?? 0)}
+          </Text>
+          {onToggleRecording ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Stop recording"
+              onPress={onToggleRecording}
+            >
+              <Text style={{ color: "#ffffff", fontSize: 11, fontWeight: "800" }}>■</Text>
+            </Pressable>
+          ) : null}
+        </View>
+      ) : null}
 
       {selectedChannel && settings.showStreamDiagnostics ? (() => {
         const candidateTotal = 1 + (selectedChannel.fallbackUrls?.length ?? 0);
@@ -233,6 +603,66 @@ export function IptvPlayerStage({
           >
             <Text style={styles.catchupLiveText}>LIVE</Text>
           </Pressable>
+        </View>
+      ) : null}
+
+      {selectedChannel && !catchupPlayback && livePausedAtMs && onJumpToLive ? (
+        <View style={styles.catchupBanner}>
+          <Text numberOfLines={1} style={styles.catchupBannerText}>
+            ⏸ Paused behind live
+          </Text>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Jump to live stream"
+            onPress={onJumpToLive}
+            style={styles.catchupLiveButton}
+          >
+            <Text style={styles.catchupLiveText}>JUMP TO LIVE</Text>
+          </Pressable>
+        </View>
+      ) : null}
+
+      {upNextPrompt && onPlayUpNext && onDismissUpNext ? (
+        <View
+          style={{
+            position: "absolute",
+            right: 14,
+            bottom: isPlayerFullscreen ? 84 : 14,
+            maxWidth: 290,
+            padding: 12,
+            borderRadius: 12,
+            backgroundColor: "rgba(5, 9, 13, 0.92)",
+            borderWidth: 1,
+            borderColor: "rgba(255,255,255,0.2)",
+            gap: 8,
+          }}
+        >
+          <Text style={{ color: "#ffffff", fontSize: 12, fontWeight: "800" }}>
+            UP NEXT IN {upNextPrompt.secondsLeft}s
+          </Text>
+          <Text numberOfLines={1} style={{ color: "#d5e0ea", fontSize: 12 }}>
+            S{String(upNextPrompt.episode.season).padStart(2, "0")}E
+            {String(upNextPrompt.episode.episodeNum).padStart(2, "0")} ·{" "}
+            {upNextPrompt.episode.title}
+          </Text>
+          <View style={{ flexDirection: "row", gap: 8 }}>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Play next episode now"
+              onPress={onPlayUpNext}
+              style={styles.catchupLiveButton}
+            >
+              <Text style={styles.catchupLiveText}>Play Now</Text>
+            </Pressable>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Cancel up next"
+              onPress={onDismissUpNext}
+              style={[styles.controlButton, { minHeight: 28, paddingHorizontal: 10 }]}
+            >
+              <Text style={[styles.controlButtonText, { fontSize: 11 }]}>Cancel</Text>
+            </Pressable>
+          </View>
         </View>
       ) : null}
 
@@ -290,6 +720,62 @@ export function IptvPlayerStage({
         </View>
       ) : null}
 
+      {selectedChannel && isPlayerFullscreen && fullscreenDrawerOpen && surfChannels && onSelectChannel ? (
+        <View
+          style={{
+            position: "absolute",
+            top: 0,
+            bottom: 0,
+            left: 0,
+            width: 280,
+            backgroundColor: "rgba(6, 10, 15, 0.94)",
+            borderRightWidth: 1,
+            borderColor: "rgba(255,255,255,0.16)",
+            padding: 12,
+            zIndex: 20,
+          }}
+        >
+          <View style={styles.modalHeading}>
+            <Text style={styles.tvHudTitle}>Quick Channels</Text>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Close fullscreen channel drawer"
+              onPress={() => setFullscreenDrawerOpen?.(false)}
+              style={styles.closeButton}
+            >
+              <Text style={styles.closeText}>×</Text>
+            </Pressable>
+          </View>
+          <ScrollView style={{ marginTop: 8 }}>
+            {surfChannels.slice(0, 80).map((ch, idx) => (
+              <Pressable
+                key={ch.id}
+                accessibilityRole="button"
+                accessibilityLabel={`Switch to ${ch.name}`}
+                onPress={() => {
+                  onSelectChannel(ch.id);
+                  setFullscreenDrawerOpen?.(false);
+                }}
+                style={[
+                  styles.filterOptionRow,
+                  ch.id === selectedChannel.id && styles.filterOptionRowSelected,
+                ]}
+              >
+                <Text
+                  numberOfLines={1}
+                  style={[
+                    styles.filterOptionText,
+                    ch.id === selectedChannel.id && styles.filterOptionTextSelected,
+                  ]}
+                >
+                  {ch.channelNumber ?? idx + 1}. {ch.name}
+                </Text>
+              </Pressable>
+            ))}
+          </ScrollView>
+        </View>
+      ) : null}
+
       {selectedChannel && isPlayerFullscreen ? (
         <IptvTvHud
           styles={styles}
@@ -318,6 +804,13 @@ export function IptvPlayerStage({
           onToggleDiagnostics={onToggleDiagnostics}
           onClearCatchup={onClearCatchup}
           onToggleFullscreen={onToggleFullscreen}
+          onToggleFullscreenDrawer={() =>
+            setFullscreenDrawerOpen?.(!fullscreenDrawerOpen)
+          }
+          livePausedAtMs={livePausedAtMs}
+          onJumpToLive={onJumpToLive}
+          isRecording={isRecording}
+          onToggleRecording={onToggleRecording}
         />
       ) : null}
     </View>

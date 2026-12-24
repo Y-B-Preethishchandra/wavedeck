@@ -1,18 +1,30 @@
 import type { MutableRefObject } from "react";
 
+import type { IPTVColors, LoadedGuide, LoadedSource } from "../../../constants/iptv";
 import type { useIptvSources } from "../../../hooks/iptv/useIptvSources";
 import type { useIptvUiState } from "../../../hooks/iptv/useIptvUiState";
-import type { IPTVColors, LoadedGuide, LoadedSource } from "../../../constants/iptv";
-import type { PlayerSettings, ProgrammeReminder } from "../../../services/storage/iptvStorage";
+import type {
+  DvrRecording,
+  PlayerSettings,
+  ProgrammeReminder,
+} from "../../../services/storage/iptvStorage";
 import type { IPTVStyles } from "../../../styles/iptv/iptvStyles";
-import type { GuideSource, LiveProgrammeEntry, Programme } from "../../../utils/iptv/guide";
+import type {
+  GuideSource,
+  LiveProgrammeEntry,
+  Programme,
+  ScheduleSearchEntry,
+} from "../../../utils/iptv/guide";
 import type { Channel, PlaylistSource } from "../../../utils/iptv/playlist";
 import type { XtreamEpisodeItem } from "../../../utils/iptv/xtream";
 import { AddSourceModal } from "./AddSourceModal";
+import { ChannelEditModal } from "./ChannelEditModal";
 import { ChannelFilterModal } from "./ChannelFilterModal";
+import { EpgMatchModal } from "./EpgMatchModal";
 import { IptvToolsModal } from "./IptvToolsModal";
 import { SeriesEpisodesModal } from "./SeriesEpisodesModal";
 import { TimelineEpgModal } from "./TimelineEpgModal";
+import { VodInfoModal } from "./VodInfoModal";
 import { WhatsOnModal } from "./WhatsOnModal";
 
 type SourcesResult = ReturnType<typeof useIptvSources>;
@@ -33,12 +45,19 @@ export function IptvModals({
   guideSources,
   loadedGuides,
   visibleChannels,
+  accessibleChannels,
   allGroupOptions,
   recentChannels,
   reminders,
   remindersRef,
   saveReminders,
   toggleReminder,
+  recordings,
+  onDeleteRecording,
+  onPlayRecording,
+  onScheduleDvr,
+  onExportM3u,
+  onExportLiveOnlyM3u,
   isCheckingStreams,
   surfChannelCount,
   onCheckDeadStreams,
@@ -46,6 +65,9 @@ export function IptvModals({
   onPickLocalFile,
   onAddSource,
   filteredLiveProgrammes,
+  scheduleSearchResults,
+  watchlistMatches,
+  nowMs,
   effectiveGroupFilter,
   effectiveCountryFilter,
   effectiveLanguageFilter,
@@ -71,12 +93,19 @@ export function IptvModals({
   guideSources: GuideSource[];
   loadedGuides: LoadedGuide[];
   visibleChannels: Channel[];
+  accessibleChannels: Channel[];
   allGroupOptions: string[];
   recentChannels: Channel[];
   reminders: ProgrammeReminder[];
   remindersRef: MutableRefObject<ProgrammeReminder[]>;
   saveReminders: (next: ProgrammeReminder[]) => void;
   toggleReminder: (programme: Programme, channel: Channel) => void;
+  recordings: DvrRecording[];
+  onDeleteRecording: (id: string) => void;
+  onPlayRecording: (rec: DvrRecording) => void;
+  onScheduleDvr: (channel: Channel, programme: Programme) => void;
+  onExportM3u: (excludeDead: boolean) => void;
+  onExportLiveOnlyM3u: () => void;
   isCheckingStreams: boolean;
   surfChannelCount: number;
   onCheckDeadStreams: () => void;
@@ -84,6 +113,9 @@ export function IptvModals({
   onPickLocalFile: SourcesResult["pickLocalSourceFile"];
   onAddSource: SourcesResult["addSource"];
   filteredLiveProgrammes: LiveProgrammeEntry[];
+  scheduleSearchResults: ScheduleSearchEntry[];
+  watchlistMatches: ScheduleSearchEntry[];
+  nowMs: number;
   effectiveGroupFilter: string | null;
   effectiveCountryFilter: string | null;
   effectiveLanguageFilter: string | null;
@@ -120,6 +152,14 @@ export function IptvModals({
         setXtreamPassword={ui.setXtreamPassword}
         xtreamIncludeEpg={ui.xtreamIncludeEpg}
         setXtreamIncludeEpg={ui.setXtreamIncludeEpg}
+        stalkerPortalUrl={ui.stalkerPortalUrl}
+        setStalkerPortalUrl={ui.setStalkerPortalUrl}
+        stalkerMacAddress={ui.stalkerMacAddress}
+        setStalkerMacAddress={ui.setStalkerMacAddress}
+        customUserAgent={ui.customUserAgentInput}
+        setCustomUserAgent={ui.setCustomUserAgentInput}
+        customReferrer={ui.customReferrerInput}
+        setCustomReferrer={ui.setCustomReferrerInput}
         error={ui.error}
         isAdding={isAdding}
         onClose={() => ui.setSourceModalOpen(false)}
@@ -143,6 +183,10 @@ export function IptvModals({
               xtreamUsername: ui.xtreamUsername,
               xtreamPassword: ui.xtreamPassword,
               xtreamIncludeEpg: ui.xtreamIncludeEpg,
+              stalkerPortalUrl: ui.stalkerPortalUrl,
+              stalkerMacAddress: ui.stalkerMacAddress,
+              customUserAgent: ui.customUserAgentInput,
+              customReferrer: ui.customReferrerInput,
             },
             () => {
               ui.setSourceName("");
@@ -151,6 +195,10 @@ export function IptvModals({
               ui.setXtreamServerUrl("");
               ui.setXtreamUsername("");
               ui.setXtreamPassword("");
+              ui.setStalkerPortalUrl("");
+              ui.setStalkerMacAddress("");
+              ui.setCustomUserAgentInput("");
+              ui.setCustomReferrerInput("");
             },
           )
         }
@@ -163,16 +211,19 @@ export function IptvModals({
         sources={sources}
         loadedGuides={loadedGuides}
         reminders={reminders}
+        channelEpgOverrides={settings.channelEpgOverrides}
         isTvDevice={isTvDevice}
         isAndroidTv={isAndroidTv}
         colors={colors}
         onTuneLive={onSelectChannel}
         onPlayCatchup={onPlayCatchup}
         onToggleReminder={toggleReminder}
+        onScheduleDvr={onScheduleDvr}
       />
 
       <SeriesEpisodesModal
         modal={ui.seriesEpisodesModal}
+        vodResumePositions={settings.vodResumePositions}
         styles={styles}
         isTvDevice={isTvDevice}
         isAndroidTv={isAndroidTv}
@@ -181,6 +232,85 @@ export function IptvModals({
           const existingRecent = settingsRef.current.recentChannelIds ?? [];
           onSelectEpisode(channel, ep, existingRecent);
         }}
+      />
+
+      <VodInfoModal
+        modal={ui.vodInfoModal}
+        resumeSeconds={
+          ui.vodInfoModal
+            ? settings.vodResumePositions?.[ui.vodInfoModal.channel.id]
+            : undefined
+        }
+        colors={colors}
+        styles={styles}
+        isTvDevice={isTvDevice}
+        isAndroidTv={isAndroidTv}
+        onPlay={onSelectChannel}
+        onClose={() => ui.setVodInfoModal(null)}
+      />
+
+      <EpgMatchModal
+        channel={ui.epgMatchTarget}
+        loadedGuides={loadedGuides}
+        currentOverrideKey={
+          ui.epgMatchTarget
+            ? settings.channelEpgOverrides?.[ui.epgMatchTarget.id]
+            : undefined
+        }
+        colors={colors}
+        styles={styles}
+        isTvDevice={isTvDevice}
+        isAndroidTv={isAndroidTv}
+        onSelectGuideChannel={(channelId, guideKey) => {
+          updateSettings({
+            channelEpgOverrides: {
+              ...(settingsRef.current.channelEpgOverrides ?? {}),
+              [channelId]: guideKey,
+            },
+          });
+          ui.setNotice("EPG channel linked.");
+        }}
+        onClearOverride={(channelId) => {
+          const next = { ...(settingsRef.current.channelEpgOverrides ?? {}) };
+          delete next[channelId];
+          updateSettings({ channelEpgOverrides: next });
+          ui.setNotice("Reset to automatic EPG matching.");
+        }}
+        onClose={() => ui.setEpgMatchTarget(null)}
+      />
+
+      <ChannelEditModal
+        channel={ui.channelEditTarget}
+        override={
+          ui.channelEditTarget
+            ? settings.channelOverrides?.[ui.channelEditTarget.id]
+            : undefined
+        }
+        customGroups={settings.customGroups ?? []}
+        colors={colors}
+        styles={styles}
+        isTvDevice={isTvDevice}
+        isAndroidTv={isAndroidTv}
+        onSaveOverride={(channelId, next) => {
+          updateSettings({
+            channelOverrides: {
+              ...(settingsRef.current.channelOverrides ?? {}),
+              [channelId]: next,
+            },
+          });
+          ui.setNotice("Saved channel customizations.");
+        }}
+        onClearOverride={(channelId) => {
+          const next = { ...(settingsRef.current.channelOverrides ?? {}) };
+          delete next[channelId];
+          updateSettings({ channelOverrides: next });
+          ui.setNotice("Reset channel edits.");
+        }}
+        onUpdateCustomGroups={(nextGroups) => {
+          updateSettings({ customGroups: nextGroups });
+        }}
+        onOpenEpgMapper={(ch) => ui.setEpgMatchTarget(ch)}
+        onClose={() => ui.setChannelEditTarget(null)}
       />
 
       <ChannelFilterModal
@@ -214,9 +344,20 @@ export function IptvModals({
         whatsOnQuery={ui.whatsOnQuery}
         setWhatsOnQuery={ui.setWhatsOnQuery}
         filteredLiveProgrammes={filteredLiveProgrammes}
+        scheduleSearchResults={scheduleSearchResults}
+        watchlistMatches={watchlistMatches}
+        watchlistKeywords={settings.epgWatchlistKeywords}
+        onUpdateWatchlistKeywords={(next) =>
+          updateSettings({ epgWatchlistKeywords: next })
+        }
+        channels={accessibleChannels}
+        reminders={reminders}
+        onToggleReminder={toggleReminder}
+        onScheduleDvr={onScheduleDvr}
         guideSources={guideSources}
         onSelectChannel={onSelectChannel}
         onClose={() => ui.setUtilityModal(null)}
+        nowMs={nowMs}
       />
 
       <IptvToolsModal
@@ -238,6 +379,11 @@ export function IptvModals({
         onCheckDeadStreams={onCheckDeadStreams}
         allGroupOptions={allGroupOptions}
         sources={sources}
+        recordings={recordings}
+        onDeleteRecording={onDeleteRecording}
+        onPlayRecording={onPlayRecording}
+        onExportM3u={onExportM3u}
+        onExportLiveOnlyM3u={onExportLiveOnlyM3u}
         isParentalLocked={isParentalLocked}
         setParentalUnlocked={ui.setParentalUnlocked}
         pinInput={ui.pinInput}

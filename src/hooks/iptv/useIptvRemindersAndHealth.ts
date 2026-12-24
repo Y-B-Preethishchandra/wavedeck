@@ -1,17 +1,43 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
+import * as BackgroundTask from "expo-background-task";
+import * as TaskManager from "expo-task-manager";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Alert, Platform } from "react-native";
+import { Alert, AppState, Platform } from "react-native";
 
 import type { StreamHealthStatus } from "../../constants/iptv";
 import {
+  isProgrammeReminder,
   type PlayerSettings,
   type ProgrammeReminder,
   REMINDERS_KEY,
 } from "../../services/storage/iptvStorage";
-import { writePersistentValue } from "../../services/storage/persistentStorage";
+import { readPersistentValue, writePersistentValue } from "../../services/storage/persistentStorage";
 import type { Programme } from "../../utils/iptv/guide";
 import type { Channel } from "../../utils/iptv/playlist";
 import { createIptvId, isNativePlayerUrl } from "../../utils/iptv/videoSource";
+
+const IPTV_REMINDER_TASK = "wavedeck-iptv-reminder-check";
+
+if (Platform.OS !== "web" && !TaskManager.isTaskDefined(IPTV_REMINDER_TASK)) {
+  TaskManager.defineTask(IPTV_REMINDER_TASK, async () => {
+    try {
+      const raw = await readPersistentValue(AsyncStorage, REMINDERS_KEY);
+      if (!raw) return BackgroundTask.BackgroundTaskResult.Success;
+      const parsed: unknown = JSON.parse(raw);
+      if (!Array.isArray(parsed)) return BackgroundTask.BackgroundTaskResult.Success;
+      const now = Date.now();
+      const kept = parsed
+        .filter(isProgrammeReminder)
+        .filter((r) => r.start + 30 * 60_000 > now);
+      if (kept.length !== parsed.length) {
+        await writePersistentValue(AsyncStorage, REMINDERS_KEY, JSON.stringify(kept));
+      }
+      return BackgroundTask.BackgroundTaskResult.Success;
+    } catch {
+      return BackgroundTask.BackgroundTaskResult.Failed;
+    }
+  });
+}
 
 export function useIptvRemindersAndHealth({
   settings,
@@ -72,19 +98,36 @@ export function useIptvRemindersAndHealth({
         start: programme.start,
       };
       saveReminders([...remindersRef.current, next]);
+      if (
+        Platform.OS === "web" &&
+        typeof Notification !== "undefined" &&
+        Notification.permission === "default"
+      ) {
+        void Notification.requestPermission().catch(() => undefined);
+      }
       setNotice(`Reminder set for "${programme.title}".`);
     },
     [saveReminders, setNotice],
   );
 
   useEffect(() => {
-    const now = Date.now();
-    const leadMs = (settings.reminderLeadMinutes ?? 0) * 60_000;
-    const timers: ReturnType<typeof setTimeout>[] = [];
-    for (const reminder of reminders) {
-      const triggerAt = reminder.start - leadMs;
-      const delayMs = triggerAt - now;
-      if (delayMs > 2_147_000_000) continue;
+    if (Platform.OS === "web") return;
+    if (reminders.length > 0) {
+      void BackgroundTask.getStatusAsync()
+        .then(async (bgStatus) => {
+          if (bgStatus !== BackgroundTask.BackgroundTaskStatus.Available) return;
+          const registered = await TaskManager.isTaskRegisteredAsync(IPTV_REMINDER_TASK);
+          if (!registered) {
+            await BackgroundTask.registerTaskAsync(IPTV_REMINDER_TASK, { minimumInterval: 15 });
+          }
+        })
+        .catch(() => undefined);
+    }
+  }, [reminders.length]);
+
+  useEffect(() => {
+    const fireDueReminder = (reminder: ProgrammeReminder, leadMs: number) => {
+      saveReminders(remindersRef.current.filter((item) => item.id !== reminder.id));
       const startTime = new Date(reminder.start).toLocaleTimeString([], {
         hour: "2-digit",
         minute: "2-digit",
@@ -92,34 +135,73 @@ export function useIptvRemindersAndHealth({
       const detail = leadMs > 0
         ? `Starts at ${startTime} on ${reminder.channelName}`
         : `On ${reminder.channelName}`;
-      const timer = setTimeout(() => {
-        saveReminders(
-          remindersRef.current.filter((item) => item.id !== reminder.id),
-        );
-        if (Platform.OS === "web") {
-          setNotice(
-            `Programme reminder: "${reminder.title}" (${detail}).`,
-          );
-        } else {
-          Alert.alert(
-            leadMs > 0 ? "Programme starting soon" : "Programme starting now",
-            `"${reminder.title}" — ${detail}`,
-            [
-              { text: "Dismiss", style: "cancel" },
-              {
-                text: "Tune in",
-                onPress: () => {
-                  onActivateTab?.();
-                  selectChannel(reminder.channelId);
-                },
-              },
-            ],
-          );
+
+      if (Platform.OS === "web") {
+        if (
+          typeof Notification !== "undefined" &&
+          Notification.permission === "granted"
+        ) {
+          try {
+            const notif = new Notification(
+              leadMs > 0 ? "Programme starting soon" : "Programme starting now",
+              { body: `"${reminder.title}" — ${detail}` },
+            );
+            notif.onclick = () => {
+              onActivateTab?.();
+              selectChannel(reminder.channelId);
+            };
+          } catch {
+            // fallback to inline notice below
+          }
         }
+        setNotice(`Programme reminder: "${reminder.title}" (${detail}).`);
+      } else {
+        Alert.alert(
+          leadMs > 0 ? "Programme starting soon" : "Programme starting now",
+          `"${reminder.title}" — ${detail}`,
+          [
+            { text: "Dismiss", style: "cancel" },
+            {
+              text: "Tune in",
+              onPress: () => {
+                onActivateTab?.();
+                selectChannel(reminder.channelId);
+              },
+            },
+          ],
+        );
+      }
+    };
+
+    const checkMissedOnResume = () => {
+      const now = Date.now();
+      const leadMs = (settings.reminderLeadMinutes ?? 0) * 60_000;
+      for (const reminder of remindersRef.current) {
+        const triggerAt = reminder.start - leadMs;
+        if (triggerAt <= now && now - reminder.start <= 30 * 60_000) {
+          fireDueReminder(reminder, leadMs);
+        }
+      }
+    };
+
+    const appSub = AppState.addEventListener("change", (nextState) => {
+      if (nextState === "active") checkMissedOnResume();
+    });
+
+    const now = Date.now();
+    const leadMs = (settings.reminderLeadMinutes ?? 0) * 60_000;
+    const timers: ReturnType<typeof setTimeout>[] = [];
+    for (const reminder of reminders) {
+      const triggerAt = reminder.start - leadMs;
+      const delayMs = triggerAt - now;
+      if (delayMs > 2_147_000_000) continue;
+      const timer = setTimeout(() => {
+        fireDueReminder(reminder, leadMs);
       }, Math.max(0, delayMs));
       timers.push(timer);
     }
     return () => {
+      appSub.remove();
       timers.forEach((timer) => clearTimeout(timer));
     };
   }, [onActivateTab, reminders, saveReminders, selectChannel, setNotice, settings.reminderLeadMinutes]);

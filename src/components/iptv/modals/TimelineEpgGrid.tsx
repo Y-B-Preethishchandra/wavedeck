@@ -22,6 +22,7 @@ export function TimelineEpgGrid({
   onTuneLive,
   onPlayCatchup,
   onToggleReminder,
+  onScheduleDvr,
   onStatusNote,
   onClose,
 }: {
@@ -34,6 +35,7 @@ export function TimelineEpgGrid({
   onTuneLive: (channelId: string) => void;
   onPlayCatchup: (channel: Channel, programme: Programme, catchupUrl: string) => void;
   onToggleReminder: (programme: Programme, channel: Channel) => void;
+  onScheduleDvr?: (channel: Channel, programme: Programme) => void;
   onStatusNote: (note: string) => void;
   onClose: () => void;
 }) {
@@ -157,6 +159,12 @@ export function TimelineEpgGrid({
                               ? `Canceled reminder for "${programme.title}".`
                               : `Reminder set for "${programme.title}".`,
                           );
+                        }
+                      }}
+                      onLongPress={() => {
+                        if (status === "future" && onScheduleDvr) {
+                          onScheduleDvr(channel, programme);
+                          onStatusNote(`Scheduled DVR recording for "${programme.title}".`);
                         }
                       }}
                       style={[

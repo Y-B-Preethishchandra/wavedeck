@@ -2,7 +2,7 @@ import { VideoAirPlayButton, type AudioTrack, type SubtitleTrack } from "expo-vi
 import type { MutableRefObject } from "react";
 import { Platform, Text, View } from "react-native";
 
-import type { IPTVColors } from "../../constants/iptv";
+import type { IPTVColors, PlayerMenuKind } from "../../constants/iptv";
 import type { PlayerSettings } from "../../services/storage/iptvStorage";
 import type { IPTVStyles } from "../../styles/iptv/iptvStyles";
 import type { Channel } from "../../utils/iptv/playlist";
@@ -43,11 +43,23 @@ export function IptvPlayerControls({
   setPlayerMenu,
   availableSubtitleTracks,
   subtitleTrack,
+  vlcTextTracks,
+  vlcTextTrackId,
+  setVlcTextTrackId,
+  externalSubtitleLabel,
+  onPickExternalSubtitle,
+  onClearExternalSubtitle,
   vlcAudioTracks,
   vlcAudioTrackId,
   setVlcAudioTrackId,
   availableAudioTracks,
   audioTrack,
+  isRecording,
+  onToggleRecording,
+  onCaptureSnapshot,
+  onOpenDvrList,
+  livePausedAtMs,
+  onJumpToLive,
   onSeekBy,
   onSetPlaybackRate,
   onSetSubtitleTrack,
@@ -88,15 +100,27 @@ export function IptvPlayerControls({
   previousRecentChannel: Channel | null;
   sleepTimerRemainingMinutes: number;
   onOpenSleepTimer?: () => void;
-  playerMenu: "speed" | "subtitles" | "audio" | "fit" | null;
-  setPlayerMenu: React.Dispatch<React.SetStateAction<"speed" | "subtitles" | "audio" | "fit" | null>>;
+  playerMenu: PlayerMenuKind;
+  setPlayerMenu: React.Dispatch<React.SetStateAction<PlayerMenuKind>>;
   availableSubtitleTracks: SubtitleTrack[];
   subtitleTrack: SubtitleTrack | null;
+  vlcTextTracks: { id: number; name: string }[];
+  vlcTextTrackId: number | undefined;
+  setVlcTextTrackId: (id: number | undefined) => void;
+  externalSubtitleLabel?: string;
+  onPickExternalSubtitle?: () => void;
+  onClearExternalSubtitle?: () => void;
   vlcAudioTracks: { id: number; name: string }[];
   vlcAudioTrackId: number | undefined;
   setVlcAudioTrackId: (id: number) => void;
   availableAudioTracks: AudioTrack[];
   audioTrack: AudioTrack | null;
+  isRecording: boolean;
+  onToggleRecording: () => void;
+  onCaptureSnapshot: () => void;
+  onOpenDvrList: () => void;
+  livePausedAtMs?: number | null;
+  onJumpToLive?: () => void;
   onSeekBy: (seconds: number) => void;
   onSetPlaybackRate: (rate: number) => void;
   onSetSubtitleTrack: (track: SubtitleTrack | null) => void;
@@ -257,12 +281,26 @@ export function IptvPlayerControls({
           <Text style={styles.controlButtonText}>⛶ Full</Text>
         </Pressable>
         <Text style={styles.playbackTime}>
-          {isUsingVlc
+          {isUsingVlc && duration <= 0
             ? "LIVE"
             : `${formatPlaybackTime(currentTime)} / ${
-              isLive ? "LIVE" : formatPlaybackTime(duration)
+              isLive || (isUsingVlc && duration <= 0) ? "LIVE" : formatPlaybackTime(duration)
             }`}
         </Text>
+        {livePausedAtMs && onJumpToLive ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Jump to live broadcast"
+            onPress={onJumpToLive}
+            style={({ pressed }) => [
+              styles.controlButton,
+              styles.controlButtonActive,
+              pressed && styles.pressed,
+            ]}
+          >
+            <Text style={styles.controlButtonText}>● LIVE</Text>
+          </Pressable>
+        ) : null}
         <View style={styles.controlSpacer} />
         <Pressable
           accessibilityRole="button"
@@ -346,11 +384,39 @@ export function IptvPlayerControls({
           accessibilityRole="button"
           accessibilityLabel={`Playback speed ${playbackRate} times`}
           accessibilityState={{ expanded: playerMenu === "speed" }}
-          disabled={isCasting || isUsingVlc}
+          disabled={isCasting}
           onPress={() => setPlayerMenu((current) => (current === "speed" ? null : "speed"))}
           style={({ pressed }) => [styles.controlButton, pressed && styles.pressed]}
         >
           <Text style={styles.controlButtonText}>{playbackRate}×</Text>
+        </Pressable>
+        {isUsingVlc ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="VLC tuning options"
+            accessibilityState={{ expanded: playerMenu === "vlc" }}
+            onPress={() => setPlayerMenu((current) => (current === "vlc" ? null : "vlc"))}
+            style={({ pressed }) => [
+              styles.controlButton,
+              playerMenu === "vlc" && styles.controlButtonActive,
+              pressed && styles.pressed,
+            ]}
+          >
+            <Text style={styles.controlButtonText}>VLC</Text>
+          </Pressable>
+        ) : null}
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="DVR recording and snapshot controls"
+          accessibilityState={{ expanded: playerMenu === "dvr" }}
+          onPress={() => setPlayerMenu((current) => (current === "dvr" ? null : "dvr"))}
+          style={({ pressed }) => [
+            styles.controlButton,
+            isRecording && styles.controlButtonActive,
+            pressed && styles.pressed,
+          ]}
+        >
+          <Text style={styles.controlButtonText}>{isRecording ? "● REC" : "DVR"}</Text>
         </Pressable>
         <Pressable
           accessibilityRole="button"
@@ -367,13 +433,14 @@ export function IptvPlayerControls({
         </Pressable>
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel={`Subtitles: ${subtitleTrack?.label || "Off"}`}
+          accessibilityLabel={`Subtitles: ${subtitleTrack?.label || externalSubtitleLabel || "Off"}`}
           accessibilityState={{ expanded: playerMenu === "subtitles" }}
-          disabled={isCasting || isUsingVlc}
+          disabled={isCasting}
           onPress={() => setPlayerMenu((current) => (current === "subtitles" ? null : "subtitles"))}
           style={({ pressed }) => [
             styles.controlButton,
-            subtitleTrack && styles.controlButtonActive,
+            (subtitleTrack || externalSubtitleLabel || (vlcTextTrackId !== undefined && vlcTextTrackId >= 0)) &&
+              styles.controlButtonActive,
             pressed && styles.pressed,
           ]}
         >
@@ -391,18 +458,28 @@ export function IptvPlayerControls({
         settings={settings}
         availableSubtitleTracks={availableSubtitleTracks}
         subtitleTrack={subtitleTrack}
+        vlcTextTracks={vlcTextTracks}
+        vlcTextTrackId={vlcTextTrackId}
+        setVlcTextTrackId={setVlcTextTrackId}
+        externalSubtitleLabel={externalSubtitleLabel}
+        onPickExternalSubtitle={onPickExternalSubtitle}
+        onClearExternalSubtitle={onClearExternalSubtitle}
         vlcAudioTracks={vlcAudioTracks}
         vlcAudioTrackId={vlcAudioTrackId}
         setVlcAudioTrackId={setVlcAudioTrackId}
         availableAudioTracks={availableAudioTracks}
         audioTrack={audioTrack}
+        isRecording={isRecording}
+        onToggleRecording={onToggleRecording}
+        onCaptureSnapshot={onCaptureSnapshot}
+        onOpenDvrList={onOpenDvrList}
         onSetPlaybackRate={onSetPlaybackRate}
         onSetSubtitleTrack={onSetSubtitleTrack}
         onSetAudioTrack={onSetAudioTrack}
         onUpdateSettings={onUpdateSettings}
       />
 
-      {isLive || isUsingVlc ? (
+      {isLive || (isUsingVlc && duration <= 0) ? (
         <Text style={styles.livePlaybackHint}>
           Live stream — rewind and fast-forward are unavailable.
         </Text>

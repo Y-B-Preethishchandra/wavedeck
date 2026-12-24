@@ -1,9 +1,11 @@
-import { type MutableRefObject, useCallback, useEffect, useMemo } from "react";
+import { type MutableRefObject, useCallback, useEffect, useMemo, useState } from "react";
 
 import { type LoadedSource, REQUEST_TIMEOUT_MS } from "../../constants/iptv";
 import type { PlayerSettings } from "../../services/storage/iptvStorage";
-import type { Channel } from "../../utils/iptv/playlist";
-import { fetchXtreamSeriesEpisodes } from "../../utils/iptv/xtream";
+import { applyChannelCustomizations } from "../../utils/iptv/channelCustomization";
+import type { Channel, PlaylistSource } from "../../utils/iptv/playlist";
+import { resolveStalkerStreamUrl } from "../../utils/iptv/stalker";
+import { fetchXtreamSeriesInfo, fetchXtreamVodInfo } from "../../utils/iptv/xtream";
 import type { useIptvUiState } from "./useIptvUiState";
 
 export function useIptvLibrarySelections({
@@ -26,7 +28,7 @@ export function useIptvLibrarySelections({
   isParentalLocked: boolean;
   isLoading: boolean;
   ui: ReturnType<typeof useIptvUiState>;
-  sourcesRefBridge: MutableRefObject<{ id: string; xtream?: { serverUrl: string; username: string; password: string } }[]>;
+  sourcesRefBridge: MutableRefObject<PlaylistSource[]>;
   resetVodResumeRef: MutableRefObject<() => void>;
   updateSettings: (patch: Partial<PlayerSettings>) => void;
   allChannelsRef: MutableRefObject<Channel[]>;
@@ -39,8 +41,12 @@ export function useIptvLibrarySelections({
     setActiveEpisodePlayback,
     setNotice,
     setSeriesEpisodesModal,
+    setVodInfoModal,
+    setUpNextPrompt,
     setError,
   } = ui;
+
+  const [resolvedStalkerUrls, setResolvedStalkerUrls] = useState<Record<string, string>>({});
 
   const selectSource = useCallback(
     (activeSourceId: string, additionalSettings: Partial<PlayerSettings> = {}) => {
@@ -54,8 +60,28 @@ export function useIptvLibrarySelections({
     [setCountryFilter, setGroupFilter, setLanguageFilter, settingsRef, updateSettings],
   );
 
+  const openVodInfo = useCallback(
+    (channel: Channel) => {
+      const source = sourcesRefBridge.current.find((s) => s.id === channel.sourceId);
+      if (!source?.xtream || !channel.streamId) {
+        setVodInfoModal({ channel, info: null, loading: false });
+        return;
+      }
+      setVodInfoModal({ channel, info: null, loading: true });
+      void fetchXtreamVodInfo(source.xtream, channel.streamId, REQUEST_TIMEOUT_MS)
+        .then((info) => {
+          setVodInfoModal({ channel, info, loading: false });
+        })
+        .catch(() => {
+          setVodInfoModal({ channel, info: null, loading: false });
+        });
+    },
+    [setVodInfoModal, sourcesRefBridge],
+  );
+
   const selectChannel = useCallback(
     (channelId: string | null) => {
+      setUpNextPrompt(null);
       if (!channelId) {
         setCatchupPlayback(null);
         setActiveEpisodePlayback(null);
@@ -68,11 +94,11 @@ export function useIptvLibrarySelections({
         const source = sourcesRefBridge.current.find((s) => s.id === target.sourceId);
         if (source?.xtream) {
           setNotice(`Loading episodes for "${target.name}"…`);
-          void fetchXtreamSeriesEpisodes(source.xtream, target.seriesId, REQUEST_TIMEOUT_MS)
-            .then((episodes) => {
+          void fetchXtreamSeriesInfo(source.xtream, target.seriesId, REQUEST_TIMEOUT_MS)
+            .then(({ metadata, episodes }) => {
               if (episodes.length > 0) {
                 setNotice("");
-                setSeriesEpisodesModal({ channel: target, episodes });
+                setSeriesEpisodesModal({ channel: target, episodes, metadata });
               } else {
                 setNotice(`No episodes returned for "${target.name}".`);
               }
@@ -85,6 +111,29 @@ export function useIptvLibrarySelections({
               );
             });
           return;
+        }
+      }
+      if (target?.stalkerCmd) {
+        const source = sourcesRefBridge.current.find((s) => s.id === target.sourceId);
+        if (source?.stalker) {
+          setNotice(`Resolving Stalker stream for "${target.name}"…`);
+          void resolveStalkerStreamUrl(
+            source.stalker,
+            target.stalkerCmd,
+            target.stalkerType ?? "itv",
+            REQUEST_TIMEOUT_MS,
+          )
+            .then((resolvedUrl) => {
+              setNotice("");
+              setResolvedStalkerUrls((prev) => ({ ...prev, [target.id]: resolvedUrl }));
+            })
+            .catch((stalkerErr: unknown) => {
+              setError(
+                stalkerErr instanceof Error
+                  ? stalkerErr.message
+                  : `Could not resolve stream for "${target.name}".`,
+              );
+            });
         }
       }
       setCatchupPlayback(null);
@@ -108,15 +157,25 @@ export function useIptvLibrarySelections({
       setError,
       setNotice,
       setSeriesEpisodesModal,
+      setUpNextPrompt,
       settingsRef,
       sourcesRefBridge,
       updateSettings,
     ],
   );
 
-  const allChannels = useMemo(
+  const rawAllChannels = useMemo(
     () => loadedSources.flatMap(({ channels }) => channels),
     [loadedSources],
+  );
+  const allChannels = useMemo(
+    () =>
+      applyChannelCustomizations(
+        rawAllChannels,
+        settings.channelOverrides,
+        settings.customGroups,
+      ),
+    [rawAllChannels, settings.channelOverrides, settings.customGroups],
   );
   useEffect(() => {
     allChannelsRef.current = allChannels;
@@ -172,30 +231,57 @@ export function useIptvLibrarySelections({
       .filter((channel): channel is Channel => Boolean(channel));
   }, [accessibleChannels, settings.recentChannelIds]);
 
+  const continueWatchingItems = useMemo(() => {
+    const positions = settings.vodResumePositions ?? {};
+    const byId = new Map(accessibleChannels.map((c) => [c.id, c]));
+    const items: {
+      key: string;
+      channel: Channel;
+      positionSec: number;
+      episodeId?: string;
+    }[] = [];
+    for (const [key, positionSec] of Object.entries(positions)) {
+      if (typeof positionSec !== "number" || positionSec < 5) continue;
+      if (key.startsWith("series:")) {
+        const [, channelId, episodeId] = key.split(":");
+        const ch = channelId ? byId.get(channelId) : undefined;
+        if (ch && episodeId) items.push({ key, channel: ch, positionSec, episodeId });
+      } else {
+        const ch = byId.get(key);
+        if (ch) items.push({ key, channel: ch, positionSec });
+      }
+    }
+    return items.slice(-12).reverse();
+  }, [accessibleChannels, settings.vodResumePositions]);
+
   const rawSelectedChannel =
     accessibleChannels.find((c) => c.id === settings.selectedChannelId) ?? null;
   const selectedChannel = useMemo(() => {
     if (!rawSelectedChannel) return null;
-    if (ui.catchupPlayback && ui.catchupPlayback.channelId === rawSelectedChannel.id) {
+    const stalkerResolved = resolvedStalkerUrls[rawSelectedChannel.id];
+    const baseChannel = stalkerResolved
+      ? { ...rawSelectedChannel, url: stalkerResolved }
+      : rawSelectedChannel;
+    if (ui.catchupPlayback && ui.catchupPlayback.channelId === baseChannel.id) {
       return {
-        ...rawSelectedChannel,
+        ...baseChannel,
         url: ui.catchupPlayback.url,
         fallbackUrls: undefined,
       };
     }
     if (
       ui.activeEpisodePlayback &&
-      ui.activeEpisodePlayback.channelId === rawSelectedChannel.id
+      ui.activeEpisodePlayback.channelId === baseChannel.id
     ) {
       return {
-        ...rawSelectedChannel,
-        name: `${rawSelectedChannel.name} · ${ui.activeEpisodePlayback.title}`,
+        ...baseChannel,
+        name: `${baseChannel.name} · ${ui.activeEpisodePlayback.title}`,
         url: ui.activeEpisodePlayback.url,
         fallbackUrls: undefined,
       };
     }
-    return rawSelectedChannel;
-  }, [rawSelectedChannel, ui.activeEpisodePlayback, ui.catchupPlayback]);
+    return baseChannel;
+  }, [rawSelectedChannel, resolvedStalkerUrls, ui.activeEpisodePlayback, ui.catchupPlayback]);
 
   const castStreamUrls = useMemo(
     () => (selectedChannel ? [selectedChannel.url, ...(selectedChannel.fallbackUrls ?? [])] : []),
@@ -209,12 +295,15 @@ export function useIptvLibrarySelections({
   return {
     selectSource,
     selectChannel,
+    openVodInfo,
+    rawAllChannels,
     allChannels,
     accessibleChannels,
     allGroupOptions,
     favoriteChannelIdSet,
     favoriteChannels,
     recentChannels,
+    continueWatchingItems,
     selectedChannel,
     castStreamUrls,
     hasCastableCandidate,

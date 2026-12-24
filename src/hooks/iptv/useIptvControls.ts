@@ -7,6 +7,7 @@ import type {
   ChannelFilterPicker,
   IptvMiniControlHandle,
   IptvMiniPlayerState,
+  PlayerMenuKind,
 } from "../../constants/iptv";
 import type { PlayerSettings, VideoContentFitMode } from "../../services/storage/iptvStorage";
 import type { Programme } from "../../utils/iptv/guide";
@@ -86,9 +87,9 @@ export function useIptvControls({
   closeSeriesEpisodesModal: () => void;
   sourceModalOpen: boolean;
   filterPicker: ChannelFilterPicker | null;
-  utilityModal: "whatsOn" | "tools" | null;
-  playerMenu: "speed" | "subtitles" | "audio" | "fit" | null;
-  setPlayerMenu: (menu: "speed" | "subtitles" | "audio" | "fit" | null) => void;
+  utilityModal: string | null;
+  playerMenu: PlayerMenuKind;
+  setPlayerMenu: (menu: PlayerMenuKind) => void;
   showEpgOverlay: boolean;
   setShowEpgOverlay: (open: boolean) => void;
   isPlayerFullscreen: boolean;

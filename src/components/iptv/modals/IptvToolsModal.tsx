@@ -4,13 +4,16 @@ import { Modal, ScrollView, StyleSheet, Text, TextInput, View } from "react-nati
 import type { IPTVColors } from "../../../constants/iptv";
 import {
   type AutoRefreshIntervalHours,
+  type DvrRecording,
   hashParentalPin,
   type PlayerSettings,
   type ProgrammeReminder,
   type ReminderLeadMinutes,
+  type VlcNetworkCachingMs,
 } from "../../../services/storage/iptvStorage";
 import type { IPTVStyles } from "../../../styles/iptv/iptvStyles";
 import type { Channel, PlaylistSource } from "../../../utils/iptv/playlist";
+import { formatPlaybackTime } from "../../../utils/iptv/videoSource";
 import Pressable from "../../common/TVFocusablePressable";
 
 export function IptvToolsModal({
@@ -32,6 +35,11 @@ export function IptvToolsModal({
   onCheckDeadStreams,
   allGroupOptions,
   sources,
+  recordings,
+  onDeleteRecording,
+  onPlayRecording,
+  onExportM3u,
+  onExportLiveOnlyM3u,
   isParentalLocked,
   setParentalUnlocked,
   pinInput,
@@ -60,6 +68,11 @@ export function IptvToolsModal({
   onCheckDeadStreams: () => void;
   allGroupOptions: string[];
   sources: PlaylistSource[];
+  recordings?: DvrRecording[];
+  onDeleteRecording?: (id: string) => void;
+  onPlayRecording?: (rec: DvrRecording) => void;
+  onExportM3u?: (excludeDead: boolean) => void;
+  onExportLiveOnlyM3u?: () => void;
   isParentalLocked: boolean;
   setParentalUnlocked: (unlocked: boolean) => void;
   pinInput: string;
@@ -486,6 +499,217 @@ export function IptvToolsModal({
                 {pinFormError}
               </Text>
             ) : null}
+
+            <Text style={styles.toolSectionTitle}>PLAYLIST EXPORT & CUSTOM GROUPS</Text>
+            {onExportM3u ? (
+              <View style={styles.toolChipRow}>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Export all channels to M3U"
+                  onPress={() => onExportM3u(false)}
+                  style={styles.toolChip}
+                >
+                  <Text style={styles.toolChipText}>⤓ Export All M3U</Text>
+                </Pressable>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Export working channels only to M3U"
+                  onPress={() => onExportM3u(true)}
+                  style={styles.toolChip}
+                >
+                  <Text style={styles.toolChipText}>⤓ Export Working (Skip Dead)</Text>
+                </Pressable>
+                {onExportLiveOnlyM3u ? (
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="Export Live TV channels only"
+                    onPress={onExportLiveOnlyM3u}
+                    style={styles.toolChip}
+                  >
+                    <Text style={styles.toolChipText}>⤓ Export Live TV Only</Text>
+                  </Pressable>
+                ) : null}
+              </View>
+            ) : null}
+            {(settings.customGroups ?? []).length > 0 ? (
+              <View style={[styles.toolChipRow, { marginTop: 8 }]}>
+                {(settings.customGroups ?? []).map((grp) => (
+                  <Pressable
+                    key={grp.id}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Delete custom group ${grp.name}`}
+                    onPress={() =>
+                      updateSettings({
+                        customGroups: (settings.customGroups ?? []).filter(
+                          (item) => item.id !== grp.id,
+                        ),
+                      })
+                    }
+                    style={styles.toolChip}
+                  >
+                    <Text style={styles.toolChipText}>
+                      × {grp.name} ({grp.channelIds.length})
+                    </Text>
+                  </Pressable>
+                ))}
+              </View>
+            ) : null}
+            {Object.values(settings.channelOverrides ?? {}).some((o) => o.hidden) ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Restore all hidden channels"
+                onPress={() => {
+                  const next: Record<string, NonNullable<PlayerSettings["channelOverrides"]>[string]> = {};
+                  for (const [id, ov] of Object.entries(settings.channelOverrides ?? {})) {
+                    const { hidden: _hidden, ...rest } = ov;
+                    if (Object.keys(rest).length > 0) next[id] = rest;
+                  }
+                  updateSettings({ channelOverrides: next });
+                  setNotice("Restored all hidden channels.");
+                }}
+                style={[styles.toolActionButton, { marginTop: 8 }]}
+              >
+                <Text style={styles.toolActionButtonText}>
+                  Restore Hidden Channels ({Object.values(settings.channelOverrides ?? {}).filter((o) => o.hidden).length})
+                </Text>
+              </Pressable>
+            ) : null}
+
+            <Text style={styles.toolSectionTitle}>GLOBAL DEFAULT USER-AGENT</Text>
+            <TextInput
+              accessibilityLabel="Global default User-Agent"
+              value={settings.defaultUserAgent ?? ""}
+              onChangeText={(val) =>
+                updateSettings({ defaultUserAgent: val.trim() ? val : undefined })
+              }
+              placeholder="Optional fallback User-Agent for streams"
+              placeholderTextColor={colors.subtle}
+              style={styles.textInput}
+              autoCapitalize="none"
+              autoCorrect={false}
+            />
+
+            <Text style={styles.toolSectionTitle}>VLC ENGINE TUNING</Text>
+            <View style={styles.toolChipRow}>
+              {([500, 1500, 3000, 5000] as VlcNetworkCachingMs[]).map((ms) => {
+                const selected = (settings.vlcNetworkCachingMs ?? 1500) === ms;
+                return (
+                  <Pressable
+                    key={ms}
+                    accessibilityRole="button"
+                    accessibilityLabel={`VLC buffer ${ms} milliseconds`}
+                    accessibilityState={{ selected }}
+                    onPress={() => updateSettings({ vlcNetworkCachingMs: ms })}
+                    style={[styles.toolChip, selected && styles.toolChipActive]}
+                  >
+                    <Text style={[styles.toolChipText, selected && styles.toolChipTextActive]}>
+                      Buffer {ms >= 1000 ? `${ms / 1000}s` : `${ms}ms`}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+              <Pressable
+                accessibilityRole="checkbox"
+                accessibilityLabel="Toggle VLC hardware decoding"
+                accessibilityState={{ checked: settings.vlcHardwareDecoding !== false }}
+                onPress={() =>
+                  updateSettings({
+                    vlcHardwareDecoding: settings.vlcHardwareDecoding === false,
+                  })
+                }
+                style={[
+                  styles.toolChip,
+                  settings.vlcHardwareDecoding !== false && styles.toolChipActive,
+                ]}
+              >
+                <Text
+                  style={[
+                    styles.toolChipText,
+                    settings.vlcHardwareDecoding !== false && styles.toolChipTextActive,
+                  ]}
+                >
+                  {settings.vlcHardwareDecoding !== false ? "✓ HW Decode" : "HW Decode Off"}
+                </Text>
+              </Pressable>
+              <Pressable
+                accessibilityRole="checkbox"
+                accessibilityLabel="Toggle VLC deinterlacing"
+                accessibilityState={{ checked: settings.vlcDeinterlace === true }}
+                onPress={() =>
+                  updateSettings({ vlcDeinterlace: !settings.vlcDeinterlace })
+                }
+                style={[
+                  styles.toolChip,
+                  settings.vlcDeinterlace === true && styles.toolChipActive,
+                ]}
+              >
+                <Text
+                  style={[
+                    styles.toolChipText,
+                    settings.vlcDeinterlace === true && styles.toolChipTextActive,
+                  ]}
+                >
+                  {settings.vlcDeinterlace ? "✓ Deinterlace" : "Deinterlace Off"}
+                </Text>
+              </Pressable>
+            </View>
+
+            <Text style={styles.toolSectionTitle}>DVR RECORDINGS</Text>
+            {recordings && recordings.length > 0 ? (
+              <View style={{ gap: 6 }}>
+                {recordings.map((rec) => (
+                  <View key={rec.id} style={styles.filterOptionRow}>
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel={`Play recording ${rec.title}`}
+                      onPress={() => {
+                        if (rec.fileUri && onPlayRecording) {
+                          onPlayRecording(rec);
+                          onClose();
+                        }
+                      }}
+                      style={{ flex: 1, minWidth: 0, paddingRight: 10 }}
+                    >
+                      <Text numberOfLines={1} style={styles.filterOptionText}>
+                        {rec.status === "recording"
+                          ? "● REC · "
+                          : rec.status === "scheduled"
+                            ? "◷ "
+                            : ""}
+                        {rec.title}
+                      </Text>
+                      <Text numberOfLines={1} style={styles.channelMeta}>
+                        {rec.channelName} ·{" "}
+                        {rec.status === "scheduled" && rec.scheduledStart
+                          ? `Scheduled ${new Date(rec.scheduledStart).toLocaleTimeString([], {
+                              hour: "2-digit",
+                              minute: "2-digit",
+                            })}`
+                          : `${formatPlaybackTime(rec.durationSeconds)}${
+                              rec.sizeBytes
+                                ? ` · ${(rec.sizeBytes / 1_048_576).toFixed(1)} MB`
+                                : ""
+                            }`}
+                      </Text>
+                    </Pressable>
+                    {onDeleteRecording ? (
+                      <Pressable
+                        accessibilityRole="button"
+                        accessibilityLabel={`Delete recording ${rec.title}`}
+                        onPress={() => onDeleteRecording(rec.id)}
+                        style={styles.removeSourceButton}
+                      >
+                        <Text style={styles.removeSourceText}>×</Text>
+                      </Pressable>
+                    ) : null}
+                  </View>
+                ))}
+              </View>
+            ) : (
+              <Text style={styles.channelMeta}>
+                Recorded and scheduled live DVR programmes will appear here.
+              </Text>
+            )}
           </ScrollView>
         </View>
       </View>

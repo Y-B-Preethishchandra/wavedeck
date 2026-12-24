@@ -4,6 +4,28 @@ export type XtreamCredentials = {
   password: string;
 };
 
+export type StalkerCredentials = {
+  portalUrl: string;
+  macAddress: string;
+};
+
+export type XtreamAccountInfo = {
+  status?: string;
+  expiresAt?: number;
+  isTrial?: boolean;
+  activeConnections?: number;
+  maxConnections?: number;
+  createdAt?: number;
+  serverTimezone?: string;
+  allowedOutputFormats?: string[];
+};
+
+export type SourceCustomHeaders = {
+  userAgent?: string;
+  referrer?: string;
+  headers?: Record<string, string>;
+};
+
 export type ChannelMediaType = "live" | "vod" | "series";
 
 export type ChannelCatchup = {
@@ -20,6 +42,9 @@ export type PlaylistSource = {
   cachedContents?: string;
   cachedAt?: number;
   xtream?: XtreamCredentials;
+  stalker?: StalkerCredentials;
+  customHeaders?: SourceCustomHeaders;
+  xtreamAccountInfo?: XtreamAccountInfo;
 };
 
 export type Channel = {
@@ -35,6 +60,9 @@ export type Channel = {
   mediaType?: ChannelMediaType;
   streamId?: string;
   seriesId?: string;
+  channelNumber?: number;
+  stalkerCmd?: string;
+  stalkerType?: "itv" | "vod" | "series";
   catchup?: ChannelCatchup;
   fallbackUrls?: string[];
   streamError?: string;

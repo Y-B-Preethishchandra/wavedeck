@@ -36,6 +36,14 @@ export function AddSourceModal({
   setXtreamPassword,
   xtreamIncludeEpg,
   setXtreamIncludeEpg,
+  stalkerPortalUrl,
+  setStalkerPortalUrl,
+  stalkerMacAddress,
+  setStalkerMacAddress,
+  customUserAgent,
+  setCustomUserAgent,
+  customReferrer,
+  setCustomReferrer,
   error,
   isAdding,
   onClose,
@@ -48,8 +56,8 @@ export function AddSourceModal({
   isAndroidTv: boolean;
   sourceType: "playlist" | "guide";
   setSourceType: (type: "playlist" | "guide") => void;
-  playlistInputMode: "m3u" | "xtream";
-  setPlaylistInputMode: (mode: "m3u" | "xtream") => void;
+  playlistInputMode: "m3u" | "xtream" | "stalker";
+  setPlaylistInputMode: (mode: "m3u" | "xtream" | "stalker") => void;
   sourceName: string;
   setSourceName: (name: string) => void;
   sourceUrl: string;
@@ -64,6 +72,14 @@ export function AddSourceModal({
   setXtreamPassword: (password: string) => void;
   xtreamIncludeEpg: boolean;
   setXtreamIncludeEpg: React.Dispatch<React.SetStateAction<boolean>>;
+  stalkerPortalUrl: string;
+  setStalkerPortalUrl: (url: string) => void;
+  stalkerMacAddress: string;
+  setStalkerMacAddress: (mac: string) => void;
+  customUserAgent: string;
+  setCustomUserAgent: (ua: string) => void;
+  customReferrer: string;
+  setCustomReferrer: (ref: string) => void;
   error: string;
   isAdding: boolean;
   onClose: () => void;
@@ -208,10 +224,56 @@ export function AddSourceModal({
                     Xtream Login
                   </Text>
                 </Pressable>
+                <Pressable
+                  accessibilityRole="tab"
+                  accessibilityLabel="Stalker MAC portal input"
+                  accessibilityHint="Connect using a Stalker/Ministra portal URL and MAC address."
+                  accessibilityState={{ selected: playlistInputMode === "stalker" }}
+                  onPress={() => setPlaylistInputMode("stalker")}
+                  style={[
+                    styles.sourceTypeTab,
+                    playlistInputMode === "stalker" && styles.sourceTypeTabActive,
+                  ]}
+                >
+                  <Text
+                    style={[
+                      styles.sourceTypeTabText,
+                      playlistInputMode === "stalker" && styles.sourceTypeTabTextActive,
+                    ]}
+                  >
+                    Stalker / MAC
+                  </Text>
+                </Pressable>
               </View>
             )}
 
-            {sourceType === "playlist" && playlistInputMode === "xtream" ? (
+            {sourceType === "playlist" && playlistInputMode === "stalker" ? (
+              <>
+                <Text style={styles.inputLabel}>PORTAL URL</Text>
+                <TextInput
+                  accessibilityLabel="Stalker portal URL"
+                  value={stalkerPortalUrl}
+                  onChangeText={setStalkerPortalUrl}
+                  placeholder="http://portal.example.com:8080/c/"
+                  placeholderTextColor={colors.subtle}
+                  style={styles.textInput}
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  keyboardType="url"
+                />
+                <Text style={styles.inputLabel}>MAC ADDRESS</Text>
+                <TextInput
+                  accessibilityLabel="Stalker MAC address"
+                  value={stalkerMacAddress}
+                  onChangeText={setStalkerMacAddress}
+                  placeholder="00:1A:79:12:34:56"
+                  placeholderTextColor={colors.subtle}
+                  style={styles.textInput}
+                  autoCapitalize="characters"
+                  autoCorrect={false}
+                />
+              </>
+            ) : sourceType === "playlist" && playlistInputMode === "xtream" ? (
               <>
                 <Text style={styles.inputLabel}>SERVER URL</Text>
                 <TextInput
@@ -339,6 +401,37 @@ export function AddSourceModal({
                 />
               </>
             )}
+
+            {sourceType === "playlist" ? (
+              <>
+                <Text style={styles.inputLabel}>
+                  CUSTOM USER-AGENT <Text style={styles.optional}>(optional)</Text>
+                </Text>
+                <TextInput
+                  accessibilityLabel="Custom User-Agent header"
+                  value={customUserAgent}
+                  onChangeText={setCustomUserAgent}
+                  placeholder="e.g. VLC/3.0.18 LibVLC/3.0.18"
+                  placeholderTextColor={colors.subtle}
+                  style={styles.textInput}
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                />
+                <Text style={styles.inputLabel}>
+                  CUSTOM REFERRER <Text style={styles.optional}>(optional)</Text>
+                </Text>
+                <TextInput
+                  accessibilityLabel="Custom Referrer header"
+                  value={customReferrer}
+                  onChangeText={setCustomReferrer}
+                  placeholder="https://provider.example.com/"
+                  placeholderTextColor={colors.subtle}
+                  style={styles.textInput}
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                />
+              </>
+            ) : null}
 
             {error ? (
               <Text accessibilityRole="alert" style={styles.modalError}>

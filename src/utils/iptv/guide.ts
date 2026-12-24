@@ -50,22 +50,40 @@ export function normalizeGuideIdentity(value: string): string {
 
 export type GuideMatchResolution = {
   matches: GuideChannel[];
-  matchType: "exact-id" | "variant-id" | "name" | "none";
+  matchType: "manual" | "exact-id" | "variant-id" | "name" | "none";
   ambiguous: boolean;
 };
 
 /**
  * Resolves XMLTV guide channels with explicit priority:
+ * 0) Manual user override (`channelEpgOverrides[channel.id]`)
  * 1) Exact normalized `tvgId` === `guideChannel.id`
  * 2) Normalized ID variant overlap
  * 3) Normalized channel name overlap (flagging multi-ID ambiguity)
  */
 export function findGuideChannelMatches(
-  playlistChannel: { name: string; tvgId?: string },
+  playlistChannel: { id?: string; name: string; tvgId?: string },
   guideChannels: readonly GuideChannel[],
+  channelEpgOverrides?: Readonly<Record<string, string>>,
 ): GuideMatchResolution {
   if (guideChannels.length === 0) {
     return { matches: [], matchType: "none", ambiguous: false };
+  }
+
+  const overrideKey = playlistChannel.id && channelEpgOverrides
+    ? channelEpgOverrides[playlistChannel.id]
+    : undefined;
+  if (overrideKey) {
+    const manualMatches = guideChannels.filter(
+      (guideChannel) => `${guideChannel.sourceId}:${guideChannel.id}` === overrideKey,
+    );
+    if (manualMatches.length > 0) {
+      return {
+        matches: manualMatches,
+        matchType: "manual",
+        ambiguous: false,
+      };
+    }
   }
 
   const playlistId = playlistChannel.tvgId
@@ -329,6 +347,7 @@ export function getLiveProgrammesNow(
   loadedGuides: { channels: GuideChannel[]; programmes: Programme[] }[],
   channels: { id: string; name: string; tvgId?: string; group?: string; sourceId: string; streamError?: string }[],
   now = Date.now(),
+  channelEpgOverrides?: Readonly<Record<string, string>>,
 ): LiveProgrammeEntry[] {
   if (loadedGuides.length === 0 || channels.length === 0) return [];
   const activeProgrammesByGuideChannel = new Map<string, Programme>();
@@ -349,7 +368,11 @@ export function getLiveProgrammesNow(
     if (channel.streamError) continue;
     let matchedProgramme: Programme | undefined;
     for (const guide of loadedGuides) {
-      const resolution = findGuideChannelMatches(channel, guide.channels);
+      const resolution = findGuideChannelMatches(
+        channel,
+        guide.channels,
+        channelEpgOverrides,
+      );
       for (const matchedGuideChannel of resolution.matches) {
         matchedProgramme = activeProgrammesByGuideChannel.get(
           `${matchedGuideChannel.sourceId}:${matchedGuideChannel.id}`,
@@ -363,4 +386,91 @@ export function getLiveProgrammesNow(
     }
   }
   return entries.sort((a, b) => a.channel.name.localeCompare(b.channel.name));
+}
+
+export type ScheduleSearchEntry = {
+  channel: { id: string; name: string; tvgId?: string; group?: string; sourceId: string; streamError?: string };
+  programme: Programme;
+  matchedKeyword?: string;
+};
+
+export function searchProgrammesSchedule(
+  loadedGuides: { channels: GuideChannel[]; programmes: Programme[] }[],
+  channels: { id: string; name: string; tvgId?: string; group?: string; sourceId: string; streamError?: string }[],
+  {
+    query = "",
+    watchlistKeywords = [],
+    channelEpgOverrides,
+    now = Date.now(),
+    horizonMs = 72 * 3_600_000,
+    limit = 120,
+  }: {
+    query?: string;
+    watchlistKeywords?: readonly string[];
+    channelEpgOverrides?: Readonly<Record<string, string>>;
+    now?: number;
+    horizonMs?: number;
+    limit?: number;
+  } = {},
+): ScheduleSearchEntry[] {
+  if (loadedGuides.length === 0 || channels.length === 0) return [];
+  const normalizedQuery = query.trim().toLocaleLowerCase();
+  const normalizedKeywords = watchlistKeywords
+    .map((k) => k.trim().toLocaleLowerCase())
+    .filter(Boolean);
+
+  const allGuideChannels = loadedGuides.flatMap((g) => g.channels);
+  const channelKeysMap = new Map<string, typeof channels[number]>();
+  for (const channel of channels) {
+    if (channel.streamError) continue;
+    const resolution = findGuideChannelMatches(
+      channel,
+      allGuideChannels,
+      channelEpgOverrides,
+    );
+    for (const match of resolution.matches) {
+      const key = `${match.sourceId}:${match.id}`;
+      if (!channelKeysMap.has(key)) {
+        channelKeysMap.set(key, channel);
+      }
+    }
+  }
+  if (channelKeysMap.size === 0) return [];
+
+  const maxStop = now + horizonMs;
+  const results: ScheduleSearchEntry[] = [];
+  const seenProgrammeIds = new Set<string>();
+  for (const guide of loadedGuides) {
+    for (const programme of guide.programmes) {
+      if (programme.stop <= now || programme.start > maxStop) continue;
+      if (seenProgrammeIds.has(programme.id)) continue;
+      const channel = channelKeysMap.get(`${programme.sourceId}:${programme.channelId}`);
+      if (!channel) continue;
+
+      const titleLower = programme.title.toLocaleLowerCase();
+      const descLower = programme.description?.toLocaleLowerCase() ?? "";
+      const chLower = channel.name.toLocaleLowerCase();
+      const groupLower = channel.group?.toLocaleLowerCase() ?? "";
+
+      const matchedKeyword = normalizedKeywords.find(
+        (kw) => titleLower.includes(kw) || descLower.includes(kw),
+      );
+      if (normalizedQuery) {
+        const matchesQuery =
+          titleLower.includes(normalizedQuery) ||
+          descLower.includes(normalizedQuery) ||
+          chLower.includes(normalizedQuery) ||
+          groupLower.includes(normalizedQuery);
+        if (!matchesQuery) continue;
+      } else if (normalizedKeywords.length > 0 && !matchedKeyword) {
+        continue;
+      }
+
+      seenProgrammeIds.add(programme.id);
+      results.push({ channel, programme, ...(matchedKeyword ? { matchedKeyword } : {}) });
+    }
+  }
+
+  results.sort((a, b) => a.programme.start - b.programme.start);
+  return results.slice(0, limit);
 }

@@ -7,19 +7,54 @@ import {
 } from "../../constants/iptv";
 import { decompressGzipToText, isGzipBytes } from "../gzip";
 import { type GuideSource, parseXmltv } from "./guide";
-import { type Channel, type PlaylistSource, resolveDrmType } from "./playlist";
+import {
+  type Channel,
+  type PlaylistSource,
+  type SourceCustomHeaders,
+  resolveDrmType,
+} from "./playlist";
 import { parseM3uParallel } from "./playlistProcessing";
+import { fetchStalkerPlaylistSource } from "./stalker";
 import { fetchXtreamPlaylistSource } from "./xtream";
 
 export function isNativePlayerUrl(url: string): boolean {
   return url.startsWith("http://") || url.startsWith("https://");
 }
 
-export function buildVideoSource(channel: Channel, url: string): VideoSource {
+export function resolveChannelHeaders(
+  channel: Channel,
+  sourceHeaders?: SourceCustomHeaders,
+  defaultUserAgent?: string,
+): {
+  headers: Record<string, string>;
+  referrer?: string;
+  userAgent?: string;
+} {
   const options = channel.playbackOptions;
-  const headers = { ...(options?.headers ?? {}) };
-  if (options?.referrer) headers.Referer = options.referrer;
-  if (options?.userAgent) headers["User-Agent"] = options.userAgent;
+  const headers: Record<string, string> = {
+    ...(sourceHeaders?.headers ?? {}),
+    ...(options?.headers ?? {}),
+  };
+  const referrer = options?.referrer || sourceHeaders?.referrer;
+  const userAgent =
+    options?.userAgent || sourceHeaders?.userAgent || defaultUserAgent;
+  if (referrer) headers.Referer = referrer;
+  if (userAgent) headers["User-Agent"] = userAgent;
+  return { headers, referrer, userAgent };
+}
+
+export function buildVideoSource(
+  channel: Channel,
+  url: string,
+  sourceHeaders?: SourceCustomHeaders,
+  defaultUserAgent?: string,
+): VideoSource {
+  const options = channel.playbackOptions;
+  const { headers } = resolveChannelHeaders(
+    channel,
+    sourceHeaders,
+    defaultUserAgent,
+  );
 
   let drm: DRMOptions | undefined;
   const licenseServer = options?.drm?.licenseUri;
@@ -93,6 +128,37 @@ export async function loadPlaylist(
         ...source,
         contents: undefined,
         cachedContents: JSON.stringify({ xtreamCachedChannels: parsed.channels }),
+        cachedAt: Date.now(),
+        ...(parsed.xtreamAccountInfo ? { xtreamAccountInfo: parsed.xtreamAccountInfo } : {}),
+      },
+      channels: parsed.channels,
+      invalidStreams: parsed.invalidStreams,
+    };
+  }
+
+  if (source.stalker) {
+    if (!refresh && source.cachedContents) {
+      try {
+        const cached = JSON.parse(source.cachedContents) as {
+          stalkerCachedChannels?: Channel[];
+        };
+        if (Array.isArray(cached.stalkerCachedChannels) && cached.stalkerCachedChannels.length > 0) {
+          return {
+            source,
+            channels: cached.stalkerCachedChannels,
+            invalidStreams: 0,
+          };
+        }
+      } catch {
+        // Fall through to live Stalker portal refresh if cache JSON is invalid.
+      }
+    }
+    const parsed = await fetchStalkerPlaylistSource(source, SOURCE_FETCH_TIMEOUT_MS);
+    return {
+      source: {
+        ...source,
+        contents: undefined,
+        cachedContents: JSON.stringify({ stalkerCachedChannels: parsed.channels }),
         cachedAt: Date.now(),
       },
       ...parsed,

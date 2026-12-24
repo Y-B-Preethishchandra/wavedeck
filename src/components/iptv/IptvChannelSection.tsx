@@ -1,4 +1,4 @@
-import { FlatList, ScrollView, Text, TextInput, View } from "react-native";
+import { FlatList, Image, ScrollView, Text, TextInput, View } from "react-native";
 
 import type {
   ChannelFilterPicker,
@@ -9,6 +9,7 @@ import type { PlayerSettings } from "../../services/storage/iptvStorage";
 import type { IPTVStyles } from "../../styles/iptv/iptvStyles";
 import type { ChannelSortOrder } from "../../utils/iptv/channelFilters";
 import type { Channel, ChannelMediaType, PlaylistSource } from "../../utils/iptv/playlist";
+import { formatPlaybackTime } from "../../utils/iptv/videoSource";
 import Pressable from "../common/TVFocusablePressable";
 import { IptvChannelRow } from "./IptvChannelRow";
 
@@ -39,6 +40,10 @@ export function IptvChannelSection({
   onSelectChannel,
   onToggleFavorite,
   onMoveFavorite,
+  onEditChannel,
+  onOpenVodInfo,
+  continueWatchingItems,
+  onClearContinueWatching,
 }: {
   colors: IPTVColors;
   styles: IPTVStyles;
@@ -66,6 +71,10 @@ export function IptvChannelSection({
   onSelectChannel: (channelId: string) => void;
   onToggleFavorite: (channelId: string) => void;
   onMoveFavorite: (channelId: string, delta: -1 | 1) => void;
+  onEditChannel?: (channel: Channel) => void;
+  onOpenVodInfo?: (channel: Channel) => void;
+  continueWatchingItems?: { key: string; channel: Channel; positionSec: number; episodeId?: string }[];
+  onClearContinueWatching?: (key: string) => void;
 }) {
   const renderRow = (item: Channel, index: number, isFavoriteList = false) => (
     <IptvChannelRow
@@ -81,11 +90,81 @@ export function IptvChannelSection({
       onSelectChannel={onSelectChannel}
       onToggleFavorite={onToggleFavorite}
       onMoveFavorite={onMoveFavorite}
+      onEditChannel={onEditChannel}
+      onOpenVodInfo={onOpenVodInfo}
     />
   );
 
   return (
     <>
+      {continueWatchingItems && continueWatchingItems.length > 0 ? (
+        <>
+          <View style={styles.libraryHeader}>
+            <View>
+              <Text style={styles.sectionEyebrow}>VOD & SERIES</Text>
+              <Text style={styles.sectionTitle}>Continue Watching</Text>
+            </View>
+            <Text style={styles.countText}>{continueWatchingItems.length}</Text>
+          </View>
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={{ gap: 10, paddingVertical: 8 }}
+          >
+            {continueWatchingItems.map(({ key, channel, positionSec }) => (
+              <View
+                key={key}
+                style={{
+                  width: 170,
+                  borderRadius: 11,
+                  borderWidth: 1,
+                  borderColor: colors.line,
+                  backgroundColor: colors.panel,
+                  padding: 10,
+                  gap: 6,
+                }}
+              >
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={`Resume ${channel.name} at ${formatPlaybackTime(positionSec)}`}
+                  onPress={() => onSelectChannel(channel.id)}
+                  style={{ gap: 6 }}
+                >
+                  {channel.logo ? (
+                    <Image
+                      source={{ uri: channel.logo }}
+                      resizeMode="cover"
+                      style={{
+                        width: "100%",
+                        height: 82,
+                        borderRadius: 8,
+                        backgroundColor: colors.panelRaised,
+                      }}
+                    />
+                  ) : null}
+                  <Text numberOfLines={1} style={styles.channelName}>
+                    {channel.name}
+                  </Text>
+                  <Text style={styles.playingLabel}>
+                    ▶ Resume {formatPlaybackTime(positionSec)}
+                  </Text>
+                </Pressable>
+                {onClearContinueWatching ? (
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={`Remove ${channel.name} from continue watching`}
+                    onPress={() => onClearContinueWatching(key)}
+                    style={{ alignSelf: "flex-end" }}
+                  >
+                    <Text style={styles.channelMeta}>Clear ×</Text>
+                  </Pressable>
+                ) : null}
+              </View>
+            ))}
+          </ScrollView>
+        </>
+      ) : null}
+
       <View style={styles.libraryHeader}>
         <View>
           <Text style={styles.sectionEyebrow}>QUICK ACCESS</Text>

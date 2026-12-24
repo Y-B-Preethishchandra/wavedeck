@@ -1,4 +1,5 @@
-import { Text, View } from "react-native";
+import { useState } from "react";
+import { Image, Text, View } from "react-native";
 
 import type { StreamHealthStatus } from "../../constants/iptv";
 import type { IPTVStyles } from "../../styles/iptv/iptvStyles";
@@ -18,6 +19,8 @@ export function IptvChannelRow({
   onSelectChannel,
   onToggleFavorite,
   onMoveFavorite,
+  onEditChannel,
+  onOpenVodInfo,
 }: {
   item: Channel;
   index: number;
@@ -31,7 +34,11 @@ export function IptvChannelRow({
   onSelectChannel: (channelId: string) => void;
   onToggleFavorite: (channelId: string) => void;
   onMoveFavorite: (channelId: string, delta: -1 | 1) => void;
+  onEditChannel?: (channel: Channel) => void;
+  onOpenVodInfo?: (channel: Channel) => void;
 }) {
+  const [logoFailed, setLogoFailed] = useState(false);
+  const displayNumber = item.channelNumber ?? index + 1;
   const rowAccessibilityLabel = item.streamError
     ? `${item.name}, error: ${item.streamError}`
     : health === "dead"
@@ -42,6 +49,26 @@ export function IptvChannelRow({
 
   return (
     <View style={[styles.channelRow, isActive && styles.channelRowActive]}>
+      {item.mediaType === "vod" && onOpenVodInfo ? (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={`Details for ${item.name}`}
+          onPress={() => onOpenVodInfo(item)}
+          style={({ pressed }) => [styles.favoriteReorderButton, pressed && styles.pressed]}
+        >
+          <Text style={styles.favoriteReorderText}>ⓘ</Text>
+        </Pressable>
+      ) : null}
+      {onEditChannel ? (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={`Customize ${item.name}`}
+          onPress={() => onEditChannel(item)}
+          style={({ pressed }) => [styles.favoriteReorderButton, pressed && styles.pressed]}
+        >
+          <Text style={styles.favoriteReorderText}>✎</Text>
+        </Pressable>
+      ) : null}
       <Pressable
         accessibilityRole="button"
         accessibilityLabel={rowAccessibilityLabel}
@@ -51,7 +78,16 @@ export function IptvChannelRow({
         style={({ pressed }) => [styles.channelRowMain, pressed && styles.pressed]}
       >
         <View style={styles.channelIndex}>
-          <Text style={styles.channelIndexText}>{String(index + 1).padStart(2, "0")}</Text>
+          {item.logo && !logoFailed ? (
+            <Image
+              source={{ uri: item.logo }}
+              resizeMode="contain"
+              onError={() => setLogoFailed(true)}
+              style={{ width: 28, height: 28, borderRadius: 6 }}
+            />
+          ) : (
+            <Text style={styles.channelIndexText}>{String(displayNumber).padStart(2, "0")}</Text>
+          )}
         </View>
         <View style={styles.channelInfo}>
           <Text style={styles.channelName} numberOfLines={1}>
@@ -118,6 +154,26 @@ export function IptvChannelRow({
             <Text style={styles.favoriteReorderText}>▼</Text>
           </Pressable>
         </View>
+      ) : null}
+      {item.mediaType === "vod" && onOpenVodInfo ? (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={`Details for ${item.name}`}
+          onPress={() => onOpenVodInfo(item)}
+          style={({ pressed }) => [styles.favoriteReorderButton, pressed && styles.pressed]}
+        >
+          <Text style={styles.favoriteReorderText}>ⓘ</Text>
+        </Pressable>
+      ) : null}
+      {onEditChannel ? (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={`Customize ${item.name}`}
+          onPress={() => onEditChannel(item)}
+          style={({ pressed }) => [styles.favoriteReorderButton, pressed && styles.pressed]}
+        >
+          <Text style={styles.favoriteReorderText}>✎</Text>
+        </Pressable>
       ) : null}
       <Pressable
         accessibilityRole="button"

@@ -1,15 +1,20 @@
-import { useEvent } from "expo";
+import { useEvent, useEventListener } from "expo";
 import { type AudioTrack, type SubtitleTrack, useVideoPlayer, type VideoView } from "expo-video";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Platform } from "react-native";
 
+import type { VlcStreamPlayerHandle } from "../../components/iptv/VlcStreamPlayer.types";
 import type { PlaybackOverride, UseIptvPlayerEngineParams } from "../../types/iptvPlayback";
 import {
   type Channel,
   classifyWebPlaybackError,
   getUnsupportedPlaybackOptionError,
 } from "../../utils/iptv/playlist";
-import { buildVideoSource, isNativePlayerUrl } from "../../utils/iptv/videoSource";
+import {
+  buildVideoSource,
+  isNativePlayerUrl,
+  resolveChannelHeaders,
+} from "../../utils/iptv/videoSource";
 import { useIptvRetryAndFailover } from "./useIptvRetryAndFailover";
 import { useIptvVodResume } from "./useIptvVodResume";
 
@@ -18,6 +23,8 @@ export function useIptvPlayerEngine({
   isOffline,
   selectedChannel,
   selectedSourceKey,
+  sourceCustomHeaders,
+  defaultUserAgent,
   isPlaybackActiveHere,
   activeEpisodePlayback,
   isCasting,
@@ -29,6 +36,7 @@ export function useIptvPlayerEngine({
   setNotice,
   setPlayerMenu,
   setIsPlayerFullscreen,
+  onPlaybackEnded,
 }: UseIptvPlayerEngineParams) {
   const [playbackOverride, setPlaybackOverride] = useState<PlaybackOverride | null>(null);
   const [vlcIsPlaying, setVlcIsPlaying] = useState(false);
@@ -37,10 +45,17 @@ export function useIptvPlayerEngine({
   const [vlcRetryKey, setVlcRetryKey] = useState(0);
   const [vlcAudioTracks, setVlcAudioTracks] = useState<{ id: number; name: string }[]>([]);
   const [vlcAudioTrackId, setVlcAudioTrackId] = useState<number | undefined>(undefined);
+  const [vlcTextTracks, setVlcTextTracks] = useState<{ id: number; name: string }[]>([]);
+  const [vlcTextTrackId, setVlcTextTrackId] = useState<number | undefined>(undefined);
+  const [vlcRate, setVlcRate] = useState(1);
+  const [vlcCurrentTime, setVlcCurrentTime] = useState(0);
+  const [vlcDuration, setVlcDuration] = useState(0);
+  const [livePausedAtMs, setLivePausedAtMs] = useState<number | null>(null);
   const [recoveryMessage, setRecoveryMessage] = useState("");
   const [isRetrying, setIsRetrying] = useState(false);
 
   const videoViewRef = useRef<VideoView | null>(null);
+  const vlcPlayerRef = useRef<VlcStreamPlayerHandle | null>(null);
 
   const channelOverride = selectedChannel &&
     playbackOverride?.channelId === selectedChannel.id
@@ -96,6 +111,10 @@ export function useIptvPlayerEngine({
   );
   const { audioTrack } = useEvent(player, "audioTrackChange", {
     audioTrack: player.audioTrack,
+  });
+
+  useEventListener(player, "playToEnd", () => {
+    onPlaybackEnded?.();
   });
 
   const isPlaying = isUsingVlc ? vlcIsPlaying : nativeIsPlaying;
@@ -309,6 +328,11 @@ export function useIptvPlayerEngine({
         setPlayerMenu(null);
         setVlcAudioTracks([]);
         setVlcAudioTrackId(undefined);
+        setVlcTextTracks([]);
+        setVlcTextTrackId(undefined);
+        setVlcCurrentTime(0);
+        setVlcDuration(0);
+        setLivePausedAtMs(null);
         activateVlcCandidate(selectedChannel, selectedChannel.url, 0, "");
       });
       return clearTimersAndInterval;
@@ -349,12 +373,24 @@ export function useIptvPlayerEngine({
     systemPausedNativeRef.current = false;
     nativeDesiredPlayingRef.current = true;
     resetRetryState(selectedChannel.url, true);
-    activePlayer.replace(buildVideoSource(selectedChannel, selectedChannel.url));
+    activePlayer.replace(
+      buildVideoSource(
+        selectedChannel,
+        selectedChannel.url,
+        sourceCustomHeaders,
+        settingsRef.current.defaultUserAgent,
+      ),
+    );
     activePlayer.play();
     queueMicrotask(() => {
       setPlayerMenu(null);
       setVlcAudioTracks([]);
       setVlcAudioTrackId(undefined);
+      setVlcTextTracks([]);
+      setVlcTextTrackId(undefined);
+      setVlcCurrentTime(0);
+      setVlcDuration(0);
+      setLivePausedAtMs(null);
       setRecoveryMessage("");
       setIsRetrying(false);
       setVlcError("");
@@ -375,6 +411,8 @@ export function useIptvPlayerEngine({
     selectedChannel,
     selectedSourceKey,
     setPlayerMenu,
+    settingsRef,
+    sourceCustomHeaders,
   ]);
 
   const { resetVodResume } = useIptvVodResume({
@@ -406,6 +444,11 @@ export function useIptvPlayerEngine({
     setVlcError("");
     setVlcAudioTracks([]);
     setVlcAudioTrackId(undefined);
+    setVlcTextTracks([]);
+    setVlcTextTrackId(undefined);
+    setVlcCurrentTime(0);
+    setVlcDuration(0);
+    setLivePausedAtMs(null);
     setIsRetrying(false);
     setRecoveryMessage("");
     setPlayerMenu(null);
@@ -425,14 +468,64 @@ export function useIptvPlayerEngine({
       vlcDesiredPlayingRef.current = true;
       setIsRetrying(false);
       setRecoveryMessage("");
+      setLivePausedAtMs(null);
+    } else if (selectedChannel && (selectedChannel.mediaType ?? "live") === "live") {
+      setLivePausedAtMs((prev) => prev ?? Date.now());
     }
+  }, [selectedChannel]);
+
+  useEffect(() => {
+    if (isUsingVlc || !selectedChannel || (selectedChannel.mediaType ?? "live") !== "live") return;
+    if (nativeIsPlaying) {
+      queueMicrotask(() => setLivePausedAtMs(null));
+    } else if (status === "readyToPlay" && !isCasting && isPlaybackActiveHere) {
+      queueMicrotask(() => setLivePausedAtMs((prev) => prev ?? Date.now()));
+    }
+  }, [isCasting, isPlaybackActiveHere, isUsingVlc, nativeIsPlaying, selectedChannel, status]);
+
+  const onVlcProgress = useCallback((currSec: number, durSec: number) => {
+    if (Number.isFinite(currSec) && currSec >= 0) setVlcCurrentTime(currSec);
+    if (Number.isFinite(durSec) && durSec >= 0) setVlcDuration(durSec);
   }, []);
+
+  const jumpToLive = useCallback(() => {
+    setLivePausedAtMs(null);
+    if (!selectedChannel) return;
+    if (isUsingVlc) {
+      vlcDesiredPlayingRef.current = true;
+      setVlcIsPlaying(true);
+      setVlcRetryKey((k) => k + 1);
+      return;
+    }
+    try {
+      playerRef.current.replace(
+        buildVideoSource(
+          selectedChannel,
+          selectedChannel.url,
+          sourceCustomHeaders,
+          settingsRef.current.defaultUserAgent,
+        ),
+      );
+      systemPausedNativeRef.current = false;
+      nativeDesiredPlayingRef.current = true;
+      playerRef.current.play();
+    } catch {
+      playerRef.current.play();
+    }
+  }, [isUsingVlc, selectedChannel, settingsRef, sourceCustomHeaders]);
 
   const seekBy = useCallback((seconds: number) => {
+    if (isUsingVlc && vlcPlayerRef.current && vlcDuration > 0) {
+      const target = Math.max(0, Math.min(vlcDuration, vlcCurrentTime + seconds));
+      vlcPlayerRef.current.seekToFraction(target / vlcDuration);
+      setVlcCurrentTime(target);
+      return;
+    }
     playerRef.current.seekBy(seconds);
-  }, []);
+  }, [isUsingVlc, vlcCurrentTime, vlcDuration]);
 
   const setPlaybackRate = useCallback((rate: number) => {
+    setVlcRate(rate);
     playerRef.current.playbackRate = rate;
   }, []);
 
@@ -444,20 +537,32 @@ export function useIptvPlayerEngine({
     playerRef.current.audioTrack = track;
   }, []);
 
+  const resolvedVlcPlaybackOptions = useMemo(() => {
+    if (!selectedChannel) return undefined;
+    return resolveChannelHeaders(
+      selectedChannel,
+      sourceCustomHeaders,
+      defaultUserAgent,
+    );
+  }, [defaultUserAgent, selectedChannel, sourceCustomHeaders]);
+
   return {
     player,
     playerRef,
     videoViewRef,
+    vlcPlayerRef,
     status,
     playbackError,
-    playbackRate,
-    currentTime,
+    playbackRate: isUsingVlc ? vlcRate : playbackRate,
+    currentTime: isUsingVlc ? vlcCurrentTime : currentTime,
+    vlcDuration,
     availableSubtitleTracks,
     subtitleTrack,
     availableAudioTracks,
     audioTrack,
     isUsingVlc,
     vlcStreamUrl,
+    resolvedVlcPlaybackOptions,
     vlcIsPlaying,
     setVlcIsPlaying,
     vlcIsLoading,
@@ -467,6 +572,12 @@ export function useIptvPlayerEngine({
     setVlcAudioTracks,
     vlcAudioTrackId,
     setVlcAudioTrackId,
+    vlcTextTracks,
+    setVlcTextTracks,
+    vlcTextTrackId,
+    setVlcTextTrackId,
+    livePausedAtMs,
+    jumpToLive,
     isPlaying,
     recoveryMessage,
     isRetrying,
@@ -482,6 +593,8 @@ export function useIptvPlayerEngine({
     onVlcError: failover.onVlcError,
     onVlcLoading,
     onVlcPlaying,
+    onVlcProgress,
+    onVlcEnd: onPlaybackEnded,
     resetVodResume,
     seekBy,
     setPlaybackRate,

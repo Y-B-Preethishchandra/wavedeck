@@ -9,6 +9,8 @@ export function IptvHeader({
   hasSelectedChannel,
   isLoading,
   isParentalLocked,
+  multiViewEnabled,
+  onToggleMultiView,
   onOpenEpgGrid,
   onOpenWhatsOn,
   onOpenTools,
@@ -20,6 +22,8 @@ export function IptvHeader({
   hasSelectedChannel: boolean;
   isLoading: boolean;
   isParentalLocked: boolean;
+  multiViewEnabled?: boolean;
+  onToggleMultiView?: () => void;
   onOpenEpgGrid: () => void;
   onOpenWhatsOn: () => void;
   onOpenTools: () => void;
@@ -33,6 +37,21 @@ export function IptvHeader({
         <Text style={styles.brand}>WAVEDECK</Text>
       </View>
       <View style={styles.headerActions}>
+        {onToggleMultiView ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Toggle Multi-View split screen"
+            accessibilityState={{ selected: multiViewEnabled }}
+            onPress={onToggleMultiView}
+            style={({ pressed }) => [
+              styles.headerSecondaryButton,
+              multiViewEnabled && styles.controlButtonActive,
+              pressed && styles.pressed,
+            ]}
+          >
+            <Text style={styles.headerSecondaryButtonText}>Multi-View</Text>
+          </Pressable>
+        ) : null}
         <Pressable
           accessibilityRole="button"
           accessibilityLabel="TV schedule timeline grid and catch-up"

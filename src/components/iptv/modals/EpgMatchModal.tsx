@@ -1,0 +1,169 @@
+import { useMemo, useState } from "react";
+import { Modal, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+
+import type { IPTVColors, LoadedGuide } from "../../../constants/iptv";
+import type { IPTVStyles } from "../../../styles/iptv/iptvStyles";
+import type { Channel } from "../../../utils/iptv/playlist";
+import Pressable from "../../common/TVFocusablePressable";
+
+export function EpgMatchModal({
+  channel,
+  loadedGuides,
+  currentOverrideKey,
+  colors,
+  styles,
+  isTvDevice,
+  isAndroidTv,
+  onSelectGuideChannel,
+  onClearOverride,
+  onClose,
+}: {
+  channel: Channel | null;
+  loadedGuides: LoadedGuide[];
+  currentOverrideKey?: string;
+  colors: IPTVColors;
+  styles: IPTVStyles;
+  isTvDevice: boolean;
+  isAndroidTv: boolean;
+  onSelectGuideChannel: (channelId: string, guideKey: string) => void;
+  onClearOverride: (channelId: string) => void;
+  onClose: () => void;
+}) {
+  const [query, setQuery] = useState("");
+
+  const options = useMemo(() => {
+    const q = query.trim().toLocaleLowerCase();
+    const list: { key: string; id: string; name: string; sourceName: string }[] = [];
+    for (const guide of loadedGuides) {
+      for (const gc of guide.channels) {
+        if (
+          q &&
+          !gc.name.toLocaleLowerCase().includes(q) &&
+          !gc.id.toLocaleLowerCase().includes(q)
+        ) {
+          continue;
+        }
+        list.push({
+          key: `${gc.sourceId}:${gc.id}`,
+          id: gc.id,
+          name: gc.name,
+          sourceName: guide.source.name,
+        });
+        if (list.length >= 120) return list;
+      }
+    }
+    return list;
+  }, [loadedGuides, query]);
+
+  if (!channel) return null;
+
+  return (
+    <Modal visible transparent animationType="fade" onRequestClose={onClose}>
+      <View style={styles.filterModalBackdrop}>
+        <Pressable
+          accessible={!isTvDevice}
+          focusable={!isTvDevice}
+          importantForAccessibility={isTvDevice ? "no" : "auto"}
+          accessibilityRole="button"
+          accessibilityLabel="Close EPG mapper"
+          onPress={onClose}
+          style={StyleSheet.absoluteFill}
+        />
+        <View accessibilityViewIsModal style={styles.filterModalCard}>
+          <View style={styles.modalHeading}>
+            <View style={{ flex: 1, paddingRight: 10 }}>
+              <Text style={styles.sectionEyebrow}>MANUAL EPG LINKING</Text>
+              <Text numberOfLines={1} style={styles.modalTitle}>
+                {channel.name}
+              </Text>
+            </View>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Close EPG mapper"
+              hasTVPreferredFocus={isAndroidTv}
+              onPress={onClose}
+              style={styles.closeButton}
+            >
+              <Text style={styles.closeText}>×</Text>
+            </Pressable>
+          </View>
+
+          <View style={[styles.searchBox, styles.whatsOnSearchBox, { marginTop: 12 }]}>
+            <Text style={styles.searchIcon}>⌕</Text>
+            <TextInput
+              accessibilityLabel="Search XMLTV guide channels"
+              placeholder="Search guide channel name or ID"
+              placeholderTextColor={colors.subtle}
+              value={query}
+              onChangeText={setQuery}
+              style={styles.searchInput}
+              autoCapitalize="none"
+            />
+          </View>
+
+          {currentOverrideKey ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Reset to automatic EPG matching"
+              onPress={() => {
+                onClearOverride(channel.id);
+                onClose();
+              }}
+              style={[styles.toolActionButton, { marginTop: 10 }]}
+            >
+              <Text style={styles.toolActionButtonText}>
+                Reset to automatic EPG matching
+              </Text>
+            </Pressable>
+          ) : null}
+
+          <ScrollView style={styles.filterOptionList} keyboardShouldPersistTaps="handled">
+            {options.length > 0 ? (
+              options.map((opt) => {
+                const selected = currentOverrideKey === opt.key;
+                return (
+                  <Pressable
+                    key={opt.key}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Link EPG channel ${opt.name}`}
+                    accessibilityState={{ selected }}
+                    onPress={() => {
+                      onSelectGuideChannel(channel.id, opt.key);
+                      onClose();
+                    }}
+                    style={[
+                      styles.filterOptionRow,
+                      selected && styles.filterOptionRowSelected,
+                    ]}
+                  >
+                    <View style={{ flex: 1, minWidth: 0, paddingRight: 10 }}>
+                      <Text
+                        numberOfLines={1}
+                        style={[
+                          styles.filterOptionText,
+                          selected && styles.filterOptionTextSelected,
+                        ]}
+                      >
+                        {opt.name}
+                      </Text>
+                      <Text numberOfLines={1} style={styles.channelMeta}>
+                        {opt.sourceName} · ID: {opt.id}
+                      </Text>
+                    </View>
+                    {selected ? <Text style={styles.filterOptionCheck}>✓</Text> : null}
+                  </Pressable>
+                );
+              })
+            ) : (
+              <Text style={styles.filterOptionsEmpty}>
+                {loadedGuides.length === 0
+                  ? "Add an XMLTV programme guide first."
+                  : "No guide channels match your search."}
+              </Text>
+            )}
+          </ScrollView>
+        </View>
+      </View>
+    </Modal>
+  );
+}

@@ -27,12 +27,14 @@ export function TimelineEpgModal({
   sources,
   loadedGuides,
   reminders,
+  channelEpgOverrides,
   isTvDevice,
   isAndroidTv,
   colors,
   onTuneLive,
   onPlayCatchup,
   onToggleReminder,
+  onScheduleDvr,
 }: {
   visible: boolean;
   onClose: () => void;
@@ -40,12 +42,14 @@ export function TimelineEpgModal({
   sources: readonly PlaylistSource[];
   loadedGuides: { channels: GuideChannel[]; programmes: Programme[] }[];
   reminders: readonly ProgrammeReminder[];
+  channelEpgOverrides?: Readonly<Record<string, string>>;
   isTvDevice: boolean;
   isAndroidTv: boolean;
   colors: TimelineEpgColors;
   onTuneLive: (channelId: string) => void;
   onPlayCatchup: (channel: Channel, programme: Programme, catchupUrl: string) => void;
   onToggleReminder: (programme: Programme, channel: Channel) => void;
+  onScheduleDvr?: (channel: Channel, programme: Programme) => void;
 }) {
   const [anchorNow, setAnchorNow] = useState(() => Date.now());
   const [rowLimit, setRowLimit] = useState(DEFAULT_ROW_LIMIT);
@@ -120,7 +124,11 @@ export function TimelineEpgModal({
 
     for (const channel of channels) {
       if (channel.streamError) continue;
-      const resolution = findGuideChannelMatches(channel, allGuideChannels);
+      const resolution = findGuideChannelMatches(
+        channel,
+        allGuideChannels,
+        channelEpgOverrides,
+      );
       if (resolution.matches.length === 0) continue;
       const matchKeys = new Set(resolution.matches.map((m) => `${m.sourceId}:${m.id}`));
       const creds = sourceById.get(channel.sourceId)?.xtream;
@@ -171,7 +179,7 @@ export function TimelineEpgModal({
       }
     }
     return { rows: results, hasMoreRows: truncated };
-  }, [anchorNow, channels, loadedGuides, reminders, rowLimit, sources, visible, windowEndMs, windowStartMs]);
+  }, [anchorNow, channelEpgOverrides, channels, loadedGuides, reminders, rowLimit, sources, visible, windowEndMs, windowStartMs]);
 
   return (
     <Modal visible={visible} transparent animationType="fade" onRequestClose={handleClose}>
@@ -268,7 +276,13 @@ export function TimelineEpgModal({
               timelineScrollRef={timelineScrollRef}
               onTuneLive={onTuneLive}
               onPlayCatchup={onPlayCatchup}
-              onToggleReminder={onToggleReminder}
+              onToggleReminder={(prog, ch) => {
+                onToggleReminder(prog, ch);
+                if (onScheduleDvr) {
+                  setStatusNote(`Reminder toggled for "${prog.title}". Long-press to schedule DVR.`);
+                }
+              }}
+              onScheduleDvr={onScheduleDvr}
               onStatusNote={setStatusNote}
               onClose={onClose}
             />

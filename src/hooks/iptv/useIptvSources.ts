@@ -22,12 +22,13 @@ import { type Channel, type PlaylistSource, validateHttpUrl } from "../../utils/
 import { serializePlaylistSources } from "../../utils/iptv/playlistProcessing";
 import { createIptvId, loadGuide, loadPlaylist } from "../../utils/iptv/videoSource";
 import { isPickerCancelled } from "../../utils/music/musicUtils";
-import { buildXtreamXmltvUrl, normalizeXtreamServerUrl } from "../../utils/iptv/xtream";
+import { normalizeMacAddress, normalizeStalkerPortalUrl } from "../../utils/iptv/stalker";
+import { buildXtreamXmltvUrl, fetchXtreamAccountInfo, normalizeXtreamServerUrl } from "../../utils/iptv/xtream";
 import { useIptvRefresh } from "./useIptvRefresh";
 
 export type AddSourceDraft = {
   sourceType: "playlist" | "guide";
-  playlistInputMode: "m3u" | "xtream";
+  playlistInputMode: "m3u" | "xtream" | "stalker";
   sourceName: string;
   sourceUrl: string;
   sourceContents: string;
@@ -35,6 +36,10 @@ export type AddSourceDraft = {
   xtreamUsername: string;
   xtreamPassword: string;
   xtreamIncludeEpg: boolean;
+  stalkerPortalUrl: string;
+  stalkerMacAddress: string;
+  customUserAgent: string;
+  customReferrer: string;
 };
 
 export function useIptvSources({
@@ -191,6 +196,46 @@ export function useIptvSources({
     setNotice("");
     setIsAdding(true);
     try {
+      const customHeaders =
+        draft.customUserAgent.trim() || draft.customReferrer.trim()
+          ? {
+              ...(draft.customUserAgent.trim()
+                ? { userAgent: draft.customUserAgent.trim() }
+                : {}),
+              ...(draft.customReferrer.trim()
+                ? { referrer: draft.customReferrer.trim() }
+                : {}),
+            }
+          : undefined;
+
+      if (draft.sourceType === "playlist" && draft.playlistInputMode === "stalker") {
+        const portalUrl = normalizeStalkerPortalUrl(draft.stalkerPortalUrl);
+        const macAddress = normalizeMacAddress(draft.stalkerMacAddress);
+        const id = createIptvId();
+        const name =
+          draft.sourceName.trim() ||
+          new URL(portalUrl).hostname ||
+          `Stalker ${sourcesRef.current.length + 1}`;
+        const source: PlaylistSource = {
+          id,
+          name,
+          stalker: { portalUrl, macAddress },
+          ...(customHeaders ? { customHeaders } : {}),
+        };
+        const loaded = await loadPlaylist(source);
+        await updatePersistedSources((current) => [...current, loaded.source]);
+        setLoadedSources((current) => [...current, loaded]);
+        setCountryFilter(null);
+        setLanguageFilter(null);
+        selectSource("all", {
+          selectedChannelId: loaded.channels[0]?.id ?? null,
+        });
+        setNotice(`Added ${loaded.channels.length} Stalker items from ${name}.`);
+        resetDraft();
+        setSourceModalOpen(false);
+        return;
+      }
+
       if (draft.sourceType === "playlist" && draft.playlistInputMode === "xtream") {
         const serverUrl = normalizeXtreamServerUrl(draft.xtreamServerUrl);
         const username = draft.xtreamUsername.trim();
@@ -204,7 +249,12 @@ export function useIptvSources({
           draft.sourceName.trim() ||
           new URL(serverUrl).hostname ||
           `Xtream ${sourcesRef.current.length + 1}`;
-        const source: PlaylistSource = { id, name, xtream: creds };
+        const source: PlaylistSource = {
+          id,
+          name,
+          xtream: creds,
+          ...(customHeaders ? { customHeaders } : {}),
+        };
         const loaded = await loadPlaylist(source);
         await updatePersistedSources((current) => [...current, loaded.source]);
         setLoadedSources((current) => [...current, loaded]);
@@ -270,6 +320,7 @@ export function useIptvSources({
           name,
           ...(url ? { url } : {}),
           ...(contents ? { contents } : {}),
+          ...(customHeaders ? { customHeaders } : {}),
         };
         const loaded = await loadPlaylist(source);
         await updatePersistedSources((current) => [...current, loaded.source]);
@@ -477,6 +528,34 @@ export function useIptvSources({
     return refreshAll(sourcesRef.current, guideSourcesRef.current, true);
   }, [refreshAll, setStreamHealthByChannelId]);
 
+  const refreshXtreamStatus = useCallback(
+    async (source: PlaylistSource) => {
+      if (!source.xtream) return;
+      try {
+        const info = await fetchXtreamAccountInfo(source.xtream);
+        if (!info) return;
+        await updatePersistedSources((current) =>
+          current.map((s) => (s.id === source.id ? { ...s, xtreamAccountInfo: info } : s)),
+        );
+        setLoadedSources((current) =>
+          current.map((ls) =>
+            ls.source.id === source.id
+              ? { ...ls, source: { ...ls.source, xtreamAccountInfo: info } }
+              : ls,
+          ),
+        );
+        setNotice(`Updated account status for "${source.name}".`);
+      } catch (err) {
+        setError(
+          err instanceof Error
+            ? err.message
+            : `Could not refresh account info for "${source.name}".`,
+        );
+      }
+    },
+    [setError, setNotice, updatePersistedSources],
+  );
+
   return {
     sources,
     sourcesRef,
@@ -491,6 +570,7 @@ export function useIptvSources({
     toggleFavorite,
     refreshAll,
     refreshSources,
+    refreshXtreamStatus,
     addSource,
     removeSource,
     removeGuide,

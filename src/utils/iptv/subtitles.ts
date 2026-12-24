@@ -1,0 +1,84 @@
+export type SubtitleCue = {
+  startSec: number;
+  endSec: number;
+  text: string;
+};
+
+function parseTimestampToSeconds(raw: string): number | null {
+  const normalized = raw.trim().replace(",", ".");
+  const parts = normalized.split(":");
+  if (parts.length < 2 || parts.length > 3) return null;
+  let hours = 0;
+  let minutes = 0;
+  let seconds = 0;
+  if (parts.length === 3) {
+    hours = Number.parseInt(parts[0], 10);
+    minutes = Number.parseInt(parts[1], 10);
+    seconds = Number.parseFloat(parts[2]);
+  } else {
+    minutes = Number.parseInt(parts[0], 10);
+    seconds = Number.parseFloat(parts[1]);
+  }
+  if (!Number.isFinite(hours) || !Number.isFinite(minutes) || !Number.isFinite(seconds)) {
+    return null;
+  }
+  return hours * 3600 + minutes * 60 + seconds;
+}
+
+export function parseSubtitleText(contents: string): SubtitleCue[] {
+  const cleaned = contents.replace(/^\uFEFF/, "").replace(/\r\n/g, "\n");
+  const blocks = cleaned.split(/\n{2,}/);
+  const cues: SubtitleCue[] = [];
+
+  for (const block of blocks) {
+    const lines = block.split("\n").map((l) => l.trimEnd()).filter(Boolean);
+    if (lines.length === 0) continue;
+    const first = lines[0].trim();
+    if (first === "WEBVTT" || first.startsWith("NOTE")) continue;
+
+    let timeLineIndex = lines.findIndex((line) => line.includes("-->"));
+    if (timeLineIndex < 0) continue;
+
+    const timeLine = lines[timeLineIndex];
+    const [rawStart, rawEndPart] = timeLine.split("-->");
+    if (!rawStart || !rawEndPart) continue;
+    const rawEnd = rawEndPart.trim().split(/\s+/)[0] ?? "";
+    const startSec = parseTimestampToSeconds(rawStart);
+    const endSec = parseTimestampToSeconds(rawEnd);
+    if (startSec === null || endSec === null || endSec <= startSec) continue;
+
+    const text = lines
+      .slice(timeLineIndex + 1)
+      .join("\n")
+      .replace(/<[^>]+>/g, "")
+      .trim();
+    if (text) {
+      cues.push({ startSec, endSec, text });
+    }
+  }
+
+  return cues.sort((a, b) => a.startSec - b.startSec);
+}
+
+export function findActiveSubtitleCue(
+  cues: readonly SubtitleCue[],
+  currentTimeSec: number,
+  delayMs = 0,
+): string {
+  if (cues.length === 0 || !Number.isFinite(currentTimeSec)) return "";
+  const adjustedTime = currentTimeSec - delayMs / 1000;
+  let lo = 0;
+  let hi = cues.length - 1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    const cue = cues[mid];
+    if (adjustedTime < cue.startSec) {
+      hi = mid - 1;
+    } else if (adjustedTime > cue.endSec) {
+      lo = mid + 1;
+    } else {
+      return cue.text;
+    }
+  }
+  return "";
+}

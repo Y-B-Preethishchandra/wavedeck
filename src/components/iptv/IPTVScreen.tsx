@@ -1,20 +1,38 @@
+import * as DocumentPicker from "expo-document-picker";
+import { File } from "expo-file-system";
 import * as Network from "expo-network";
 import { StatusBar } from "expo-status-bar";
 import { type MutableRefObject, useCallback, useEffect, useMemo, useRef } from "react";
 import { Platform, ScrollView, Text, useWindowDimensions, View } from "react-native";
 
-import type { IptvMiniControlHandle, IptvMiniPlayerState } from "../../constants/iptv";
+import {
+  type IptvMiniControlHandle,
+  type IptvMiniPlayerState,
+  REQUEST_TIMEOUT_MS,
+} from "../../constants/iptv";
 import { THEME_COLORS, type ThemeMode } from "../../constants/theme";
 import { useIptvChannelView } from "../../hooks/iptv/useIptvChannelView";
 import { useIptvControls } from "../../hooks/iptv/useIptvControls";
+import { useIptvDvr } from "../../hooks/iptv/useIptvDvr";
 import { useIptvLibrarySelections } from "../../hooks/iptv/useIptvLibrarySelections";
 import { useIptvPlayerEngine } from "../../hooks/iptv/useIptvPlayerEngine";
 import { useIptvRemindersAndHealth } from "../../hooks/iptv/useIptvRemindersAndHealth";
 import { useIptvSources } from "../../hooks/iptv/useIptvSources";
 import { useIptvUiState } from "../../hooks/iptv/useIptvUiState";
-import { type PlayerSettings, reorderIds } from "../../services/storage/iptvStorage";
+import {
+  type DvrRecording,
+  type PlayerSettings,
+  reorderIds,
+} from "../../services/storage/iptvStorage";
 import { createIptvStyles } from "../../styles/iptv/iptvStyles";
-import type { Channel } from "../../utils/iptv/playlist";
+import { saveTextExportFile } from "../../utils/iptv/dvrRecorder";
+import type { Programme } from "../../utils/iptv/guide";
+import type { Channel, PlaylistSource } from "../../utils/iptv/playlist";
+import { exportChannelsToM3u } from "../../utils/iptv/playlistExport";
+import { parseSubtitleText } from "../../utils/iptv/subtitles";
+import { isNativePlayerUrl, resolveChannelHeaders } from "../../utils/iptv/videoSource";
+import { fetchXtreamSeriesEpisodes, type XtreamEpisodeItem } from "../../utils/iptv/xtream";
+import { isPickerCancelled } from "../../utils/music/musicUtils";
 import { IptvHeader } from "./IptvHeader";
 import { IptvMainWorkspace } from "./IptvMainWorkspace";
 import { IptvModals } from "./modals/IptvModals";
@@ -56,10 +74,11 @@ export default function IPTVScreen({
   const ui = useIptvUiState();
   const stopCastRef = useRef<(() => void) | null>(null);
   const allChannelsRef = useRef<Channel[]>([]);
-  const sourcesRefBridge = useRef<{ id: string; xtream?: { serverUrl: string; username: string; password: string } }[]>([]);
+  const sourcesRefBridge = useRef<PlaylistSource[]>([]);
   const resetVodResumeRef = useRef<() => void>(() => undefined);
   const selectSourceBridgeRef = useRef<(activeSourceId: string, additionalSettings?: Partial<PlayerSettings>) => void>(() => undefined);
   const selectChannelBridgeRef = useRef<(channelId: string | null) => void>(() => undefined);
+  const seriesEpisodesCacheRef = useRef<Record<string, XtreamEpisodeItem[]>>({});
 
   const { width, height: windowHeight } = useWindowDimensions();
   const isTvDevice = Platform.isTV;
@@ -142,6 +161,7 @@ export default function IPTVScreen({
     saveFavoriteChannelIds,
     toggleFavorite,
     refreshSources,
+    refreshXtreamStatus,
     addSource,
     removeSource,
     removeGuide,
@@ -169,6 +189,13 @@ export default function IPTVScreen({
   useEffect(() => {
     sourcesRefBridge.current = sources;
   }, [sources]);
+
+  useEffect(() => {
+    if (ui.seriesEpisodesModal) {
+      seriesEpisodesCacheRef.current[ui.seriesEpisodesModal.channel.id] =
+        ui.seriesEpisodesModal.episodes;
+    }
+  }, [ui.seriesEpisodesModal]);
 
   const selections = useIptvLibrarySelections({
     loadedSources,
@@ -237,11 +264,99 @@ export default function IPTVScreen({
     setHealthBridgeRef.current = setStreamHealthByChannelId;
   }, [remindersRef, saveReminders, setReminders, setStreamHealthByChannelId]);
 
+  const dvr = useIptvDvr({
+    accessibleChannels: selections.accessibleChannels,
+    setNotice: ui.setNotice,
+    setError: ui.setError,
+  });
+
+  const activeSourceCustomHeaders = useMemo(() => {
+    if (!selections.selectedChannel) return undefined;
+    return sources.find((s) => s.id === selections.selectedChannel?.sourceId)?.customHeaders;
+  }, [selections.selectedChannel, sources]);
+
+  const playSeriesEpisode = useCallback(
+    (channel: Channel, ep: XtreamEpisodeItem, existingRecent: string[]) => {
+      const targetChannelId = channel.id;
+      ui.setUpNextPrompt(null);
+      ui.setCatchupPlayback(null);
+      resetVodResumeRef.current();
+      ui.setActiveEpisodePlayback({
+        channelId: targetChannelId,
+        episodeId: ep.id,
+        title: `S${String(ep.season).padStart(2, "0")}E${String(ep.episodeNum).padStart(2, "0")} · ${ep.title}`,
+        url: ep.url,
+      });
+      const nextRecent = [
+        targetChannelId,
+        ...existingRecent.filter((id) => id !== targetChannelId),
+      ].slice(0, 12);
+      updateSettings({
+        selectedChannelId: targetChannelId,
+        recentChannelIds: nextRecent,
+      });
+      ui.setSeriesEpisodesModal(null);
+    },
+    [ui, updateSettings],
+  );
+
+  const handlePlaybackEnded = useCallback(() => {
+    const activeEp = ui.activeEpisodePlayback;
+    const ch = selections.selectedChannel;
+    if (!activeEp || !ch || ch.id !== activeEp.channelId) return;
+
+    const findAndPromptNext = (episodes: XtreamEpisodeItem[]) => {
+      const idx = episodes.findIndex((ep) => ep.id === activeEp.episodeId);
+      if (idx >= 0 && idx + 1 < episodes.length) {
+        ui.setUpNextPrompt({
+          channel: ch,
+          episode: episodes[idx + 1],
+          secondsLeft: 5,
+        });
+      }
+    };
+
+    const cached = seriesEpisodesCacheRef.current[ch.id];
+    if (cached && cached.length > 0) {
+      findAndPromptNext(cached);
+      return;
+    }
+    const source = sources.find((s) => s.id === ch.sourceId);
+    if (source?.xtream && ch.seriesId) {
+      void fetchXtreamSeriesEpisodes(source.xtream, ch.seriesId, REQUEST_TIMEOUT_MS)
+        .then((episodes) => {
+          seriesEpisodesCacheRef.current[ch.id] = episodes;
+          findAndPromptNext(episodes);
+        })
+        .catch(() => undefined);
+    }
+  }, [selections.selectedChannel, sources, ui]);
+
+  useEffect(() => {
+    const prompt = ui.upNextPrompt;
+    if (!prompt) return;
+    if (prompt.secondsLeft <= 0) {
+      playSeriesEpisode(
+        prompt.channel,
+        prompt.episode,
+        settingsRef.current.recentChannelIds ?? [],
+      );
+      return;
+    }
+    const timer = setTimeout(() => {
+      ui.setUpNextPrompt((prev) =>
+        prev ? { ...prev, secondsLeft: prev.secondsLeft - 1 } : null,
+      );
+    }, 1000);
+    return () => clearTimeout(timer);
+  }, [playSeriesEpisode, ui, ui.upNextPrompt]);
+
   const isPlaybackActiveHere =
-    active ||
-    (ui.keepPlayingAcrossTabs &&
-      Boolean(selections.selectedChannel) &&
-      !selections.selectedChannel?.streamError);
+    !ui.multiViewEnabled &&
+    (active ||
+      (ui.keepPlayingAcrossTabs &&
+        Boolean(selections.selectedChannel) &&
+        !selections.selectedChannel?.streamError));
   const selectedSourceKey = selections.selectedChannel
     ? JSON.stringify([
         selections.selectedChannel.id,
@@ -255,6 +370,8 @@ export default function IPTVScreen({
     isOffline,
     selectedChannel: selections.selectedChannel,
     selectedSourceKey,
+    sourceCustomHeaders: activeSourceCustomHeaders,
+    defaultUserAgent: settings.defaultUserAgent,
     isPlaybackActiveHere,
     activeEpisodePlayback: ui.activeEpisodePlayback,
     isCasting: ui.isCasting,
@@ -266,6 +383,7 @@ export default function IPTVScreen({
     setNotice: ui.setNotice,
     setPlayerMenu: ui.setPlayerMenu,
     setIsPlayerFullscreen: ui.setIsPlayerFullscreen,
+    onPlaybackEnded: handlePlaybackEnded,
   });
 
   useEffect(() => {
@@ -315,6 +433,147 @@ export default function IPTVScreen({
     setShowTvOverlayControls: ui.setShowTvOverlayControls,
   });
 
+  const handleToggleRecording = useCallback(() => {
+    if (dvr.activeRecordingId) {
+      void dvr.stopRecording();
+      return;
+    }
+    const ch = selections.selectedChannel;
+    if (!ch || ch.streamError) return;
+    const { headers } = resolveChannelHeaders(
+      ch,
+      activeSourceCustomHeaders,
+      settingsRef.current.defaultUserAgent,
+    );
+    void dvr.startRecording({
+      channel: ch,
+      streamUrl: engine.vlcStreamUrl ?? ch.url,
+      title: view.programmeGuide[0]?.title || ch.name,
+      headers,
+      isUsingVlc: engine.isUsingVlc,
+      vlcRef: engine.vlcPlayerRef,
+    });
+  }, [
+    activeSourceCustomHeaders,
+    dvr,
+    engine.isUsingVlc,
+    engine.vlcPlayerRef,
+    engine.vlcStreamUrl,
+    selections.selectedChannel,
+    view.programmeGuide,
+  ]);
+
+  const handleCaptureSnapshot = useCallback(() => {
+    const ch = selections.selectedChannel;
+    if (!ch || ch.streamError) return;
+    dvr.captureSnapshot(ch, engine.isUsingVlc, engine.vlcPlayerRef);
+  }, [dvr, engine.isUsingVlc, engine.vlcPlayerRef, selections.selectedChannel]);
+
+  const handleScheduleDvr = useCallback(
+    (channel: Channel, programme: Programme) => {
+      dvr.scheduleRecording(channel, programme, channel.url);
+    },
+    [dvr],
+  );
+
+  const handlePlayRecording = useCallback(
+    (rec: DvrRecording) => {
+      if (!rec.fileUri) return;
+      const targetChannelId =
+        selections.accessibleChannels.find((c) => c.id === rec.channelId)?.id ??
+        selections.accessibleChannels[0]?.id;
+      if (!targetChannelId) {
+        ui.setError("Select or import a playlist channel to play back DVR recordings.");
+        return;
+      }
+      updateSettings({ selectedChannelId: targetChannelId });
+      ui.setActiveEpisodePlayback(null);
+      ui.setCatchupPlayback({
+        channelId: targetChannelId,
+        title: `DVR: ${rec.title}`,
+        url: rec.fileUri,
+      });
+      ui.setNotice(`Playing DVR recording: ${rec.title}`);
+    },
+    [selections.accessibleChannels, ui, updateSettings],
+  );
+
+  const handlePickExternalSubtitle = useCallback(async () => {
+    try {
+      const result = await DocumentPicker.getDocumentAsync({
+        type: "*/*",
+        multiple: false,
+        copyToCacheDirectory: true,
+      });
+      if (result.canceled || result.assets.length === 0) return;
+      const asset = result.assets[0];
+      const text = Platform.OS === "web" && asset.file
+        ? await asset.file.text()
+        : await new File(asset.uri).text();
+      const cues = parseSubtitleText(text);
+      ui.setExternalSubtitles({ label: asset.name, uri: asset.uri, cues });
+      ui.setNotice(`Loaded ${cues.length} subtitle cues from "${asset.name}".`);
+    } catch (err) {
+      if (isPickerCancelled(err)) return;
+      ui.setError(
+        err instanceof Error ? err.message : "Could not load external subtitle file.",
+      );
+    }
+  }, [ui]);
+
+  const handleExportM3u = useCallback(
+    async (excludeDead: boolean, liveOnly = false) => {
+      try {
+        const baseList = liveOnly
+          ? selections.accessibleChannels.filter((c) => (c.mediaType ?? "live") === "live")
+          : view.visibleChannels.length > 0
+            ? view.visibleChannels
+            : selections.accessibleChannels;
+        const deadIds = excludeDead
+          ? new Set(
+              Object.entries(streamHealthByChannelId)
+                .filter(([, st]) => st === "dead")
+                .map(([id]) => id),
+            )
+          : undefined;
+        const m3u = exportChannelsToM3u(baseList, { excludeDeadIds: deadIds });
+        const filename = liveOnly
+          ? "wavedeck-live.m3u"
+          : excludeDead
+            ? "wavedeck-working.m3u"
+            : "wavedeck-playlist.m3u";
+        const saved = await saveTextExportFile(filename, m3u);
+        ui.setNotice(
+          saved.downloadedOnWeb
+            ? `Downloaded ${filename} (${baseList.length} channels).`
+            : `Exported ${filename} to ${saved.savedUri}.`,
+        );
+      } catch (err) {
+        ui.setError(err instanceof Error ? err.message : "Could not export M3U playlist.");
+      }
+    },
+    [selections.accessibleChannels, streamHealthByChannelId, ui, view.visibleChannels],
+  );
+
+  const handleToggleMultiView = useCallback(() => {
+    ui.setMultiViewEnabled((prev) => {
+      const next = !prev;
+      if (next && ui.multiViewSlots.every((s) => s === null)) {
+        const candidates = selections.accessibleChannels
+          .filter((c) => !c.streamError && isNativePlayerUrl(c.url))
+          .slice(0, 4)
+          .map((c) => c.id);
+        ui.setMultiViewSlots([
+          candidates[0] ?? null,
+          candidates[1] ?? null,
+          candidates[2] ?? null,
+          candidates[3] ?? null,
+        ]);
+      }
+      return next;
+    });
+  }, [selections.accessibleChannels, ui]);
+
   return (
     <View style={styles.app}>
       {active && <StatusBar style={theme === "dark" ? "light" : "dark"} hidden={ui.isPlayerFullscreen} />}
@@ -335,6 +594,8 @@ export default function IPTVScreen({
               hasSelectedChannel={Boolean(selections.selectedChannel)}
               isLoading={isLoading}
               isParentalLocked={isParentalLocked}
+              multiViewEnabled={ui.multiViewEnabled}
+              onToggleMultiView={handleToggleMultiView}
               onOpenEpgGrid={() => ui.setEpgGridOpen(true)}
               onOpenWhatsOn={() => ui.setUtilityModal("whatsOn")}
               onOpenTools={() => {
@@ -377,6 +638,7 @@ export default function IPTVScreen({
             view={view}
             selectedChannel={selections.selectedChannel}
             allChannels={selections.allChannels}
+            accessibleChannels={selections.accessibleChannels}
             accessibleChannelsCount={selections.accessibleChannels.length}
             sources={sources}
             loadedSources={loadedSources}
@@ -384,8 +646,33 @@ export default function IPTVScreen({
             loadedGuides={loadedGuides}
             favoriteChannels={selections.favoriteChannels}
             favoriteChannelIdSet={selections.favoriteChannelIdSet}
+            continueWatchingItems={selections.continueWatchingItems}
             reminders={reminders}
             streamHealthByChannelId={streamHealthByChannelId}
+            isRecording={Boolean(dvr.activeRecordingId)}
+            recordingElapsedSec={dvr.recordingElapsedSec}
+            onToggleRecording={handleToggleRecording}
+            onCaptureSnapshot={handleCaptureSnapshot}
+            onVlcRecordingCreated={dvr.onVlcRecordingCreated}
+            onVlcSnapshot={(ev) => {
+              if (ev.success) ui.setNotice(`Snapshot saved${ev.path ? `: ${ev.path}` : "."}`);
+              else if (ev.error) ui.setError(`Snapshot failed: ${ev.error}`);
+            }}
+            onScheduleDvr={handleScheduleDvr}
+            onPickExternalSubtitle={() => void handlePickExternalSubtitle()}
+            onClearExternalSubtitle={() => ui.setExternalSubtitles(null)}
+            onPlayUpNext={() => {
+              if (!ui.upNextPrompt) return;
+              playSeriesEpisode(
+                ui.upNextPrompt.channel,
+                ui.upNextPrompt.episode,
+                settingsRef.current.recentChannelIds ?? [],
+              );
+            }}
+            onDismissUpNext={() => ui.setUpNextPrompt(null)}
+            onOpenVodInfo={selections.openVodInfo}
+            onRefreshXtreamStatus={(source) => void refreshXtreamStatus(source)}
+            onExportM3u={() => void handleExportM3u(false, false)}
             onSelectSource={(id) => selections.selectSource(id)}
             onSelectChannel={selections.selectChannel}
             onToggleFavorite={toggleFavorite}
@@ -394,7 +681,7 @@ export default function IPTVScreen({
             }
             onToggleReminder={toggleReminder}
             onRefreshSources={() => void refreshSources()}
-            onRemoveSource={(source) => void removeSource(source, selections.allChannels)}
+            onRemoveSource={(source) => void removeSource(source, selections.rawAllChannels)}
             onRemoveGuide={(guide) => void removeGuide(guide)}
           />
 
@@ -429,12 +716,19 @@ export default function IPTVScreen({
         guideSources={guideSources}
         loadedGuides={loadedGuides}
         visibleChannels={view.visibleChannels}
+        accessibleChannels={selections.accessibleChannels}
         allGroupOptions={selections.allGroupOptions}
         recentChannels={selections.recentChannels}
         reminders={reminders}
         remindersRef={remindersRef}
         saveReminders={saveReminders}
         toggleReminder={toggleReminder}
+        recordings={dvr.recordings}
+        onDeleteRecording={dvr.deleteRecording}
+        onPlayRecording={handlePlayRecording}
+        onScheduleDvr={handleScheduleDvr}
+        onExportM3u={(excludeDead) => void handleExportM3u(excludeDead, false)}
+        onExportLiveOnlyM3u={() => void handleExportM3u(false, true)}
         isCheckingStreams={isCheckingStreams}
         surfChannelCount={view.surfChannels.length}
         onCheckDeadStreams={() => void checkDeadStreams()}
@@ -442,6 +736,9 @@ export default function IPTVScreen({
         onPickLocalFile={pickLocalSourceFile}
         onAddSource={addSource}
         filteredLiveProgrammes={view.filteredLiveProgrammes}
+        scheduleSearchResults={view.scheduleSearchResults}
+        watchlistMatches={view.watchlistMatches}
+        nowMs={view.nowMs}
         effectiveGroupFilter={view.effectiveGroupFilter}
         effectiveCountryFilter={view.effectiveCountryFilter}
         effectiveLanguageFilter={view.effectiveLanguageFilter}
@@ -456,26 +753,7 @@ export default function IPTVScreen({
           ui.setCatchupPlayback({ channelId: channel.id, title: programme.title, url });
           ui.setNotice(`Playing catch-up: ${programme.title}`);
         }}
-        onSelectEpisode={(channel, ep, existingRecent) => {
-          const targetChannelId = channel.id;
-          ui.setCatchupPlayback(null);
-          engine.resetVodResume();
-          ui.setActiveEpisodePlayback({
-            channelId: targetChannelId,
-            episodeId: ep.id,
-            title: `S${String(ep.season).padStart(2, "0")}E${String(ep.episodeNum).padStart(2, "0")} · ${ep.title}`,
-            url: ep.url,
-          });
-          const nextRecent = [
-            targetChannelId,
-            ...existingRecent.filter((id) => id !== targetChannelId),
-          ].slice(0, 12);
-          updateSettings({
-            selectedChannelId: targetChannelId,
-            recentChannelIds: nextRecent,
-          });
-          ui.setSeriesEpisodesModal(null);
-        }}
+        onSelectEpisode={playSeriesEpisode}
       />
     </View>
   );

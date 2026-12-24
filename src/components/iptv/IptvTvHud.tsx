@@ -33,6 +33,11 @@ export function IptvTvHud({
   onToggleDiagnostics,
   onClearCatchup,
   onToggleFullscreen,
+  onToggleFullscreenDrawer,
+  livePausedAtMs,
+  onJumpToLive,
+  isRecording,
+  onToggleRecording,
 }: {
   styles: IPTVStyles;
   isAndroidTv: boolean;
@@ -65,6 +70,11 @@ export function IptvTvHud({
   onToggleDiagnostics: () => void;
   onClearCatchup: () => void;
   onToggleFullscreen: () => void;
+  onToggleFullscreenDrawer?: () => void;
+  livePausedAtMs?: number | null;
+  onJumpToLive?: () => void;
+  isRecording?: boolean;
+  onToggleRecording?: () => void;
 }) {
   if (!showTvOverlayControls) {
     return (
@@ -228,6 +238,46 @@ export function IptvTvHud({
         >
           <Text style={styles.controlButtonText}>TV Grid</Text>
         </Pressable>
+        {onToggleFullscreenDrawer ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Open quick channel list"
+            onPress={onToggleFullscreenDrawer}
+            style={({ pressed }) => [styles.tvHudButton, pressed && styles.pressed]}
+          >
+            <Text style={styles.controlButtonText}>Channels</Text>
+          </Pressable>
+        ) : null}
+        {onToggleRecording ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={isRecording ? "Stop DVR recording" : "Start DVR recording"}
+            onPress={onToggleRecording}
+            style={({ pressed }) => [
+              styles.tvHudButton,
+              isRecording && styles.controlButtonActive,
+              pressed && styles.pressed,
+            ]}
+          >
+            <Text style={styles.controlButtonText}>
+              {isRecording ? "■ Stop REC" : "● REC"}
+            </Text>
+          </Pressable>
+        ) : null}
+        {livePausedAtMs && onJumpToLive ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Jump to live broadcast"
+            onPress={onJumpToLive}
+            style={({ pressed }) => [
+              styles.tvHudButton,
+              styles.controlButtonActive,
+              pressed && styles.pressed,
+            ]}
+          >
+            <Text style={styles.controlButtonText}>● Jump Live</Text>
+          </Pressable>
+        ) : null}
         <Pressable
           accessibilityRole="button"
           accessibilityLabel="Toggle stream diagnostics overlay"

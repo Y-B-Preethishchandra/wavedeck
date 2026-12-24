@@ -1,7 +1,9 @@
 import type { VideoPlayer } from 'expo-video';
 import type { MutableRefObject } from 'react';
+import type { PlayerMenuKind } from '../constants/iptv';
 import type { PlayerSettings } from '../services/storage/iptvStorage';
 import type { Channel } from '../utils/iptv/playlist';
+import type { SourceCustomHeaders } from '../utils/iptv/playlistTypes';
 
 export type PlaybackOverride = {
   channelId: string;
@@ -22,6 +24,8 @@ export interface UseIptvPlayerEngineParams {
   isOffline: boolean;
   selectedChannel: Channel | null;
   selectedSourceKey: string | null;
+  sourceCustomHeaders?: SourceCustomHeaders;
+  defaultUserAgent?: string;
   isPlaybackActiveHere: boolean;
   activeEpisodePlayback: EpisodePlayback | null;
   isCasting: boolean;
@@ -31,8 +35,9 @@ export interface UseIptvPlayerEngineParams {
   updateSettings: (patch: Partial<PlayerSettings>) => void;
   selectChannel: (channelId: string | null) => void;
   setNotice: (message: string) => void;
-  setPlayerMenu: (menu: 'speed' | 'subtitles' | 'audio' | 'fit' | null) => void;
+  setPlayerMenu: (menu: PlayerMenuKind) => void;
   setIsPlayerFullscreen: React.Dispatch<React.SetStateAction<boolean>>;
+  onPlaybackEnded?: () => void;
 }
 
 export interface UseIptvRetryAndFailoverParams {

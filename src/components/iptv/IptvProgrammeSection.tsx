@@ -26,6 +26,9 @@ export function IptvProgrammeSection({
   programmeGuide,
   reminders,
   onToggleReminder,
+  onScheduleDvr,
+  onOpenEpgMapper,
+  onOpenVodInfo,
 }: {
   colors: IPTVColors;
   styles: IPTVStyles;
@@ -45,6 +48,9 @@ export function IptvProgrammeSection({
   programmeGuide: Programme[];
   reminders: ProgrammeReminder[];
   onToggleReminder: (programme: Programme, channel: Channel) => void;
+  onScheduleDvr?: (channel: Channel, programme: Programme) => void;
+  onOpenEpgMapper?: (channel: Channel) => void;
+  onOpenVodInfo?: (channel: Channel) => void;
 }) {
   return (
     <>
@@ -105,13 +111,35 @@ export function IptvProgrammeSection({
           <Text style={styles.sectionEyebrow}>ON THIS CHANNEL</Text>
           <Text style={styles.sectionTitle}>Programme guide</Text>
         </View>
-        <Text style={styles.countText}>
-          {guideSources.length} {guideSources.length === 1 ? "guide" : "guides"}
-        </Text>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+          {selectedChannel?.mediaType === "vod" && onOpenVodInfo ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={`View details for ${selectedChannel.name}`}
+              onPress={() => onOpenVodInfo(selectedChannel)}
+              style={styles.remindButton}
+            >
+              <Text style={styles.remindButtonText}>VOD Info</Text>
+            </Pressable>
+          ) : null}
+          {selectedChannel && guideSources.length > 0 && onOpenEpgMapper ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={`Link EPG channel for ${selectedChannel.name}`}
+              onPress={() => onOpenEpgMapper(selectedChannel)}
+              style={styles.remindButton}
+            >
+              <Text style={styles.remindButtonText}>Link EPG</Text>
+            </Pressable>
+          ) : null}
+          <Text style={styles.countText}>
+            {guideSources.length} {guideSources.length === 1 ? "guide" : "guides"}
+          </Text>
+        </View>
       </View>
       {guideMatchAmbiguous ? (
         <Text style={styles.mutedText}>
-          Matched by channel name across multiple guide entries. Add a matching tvg-id in your playlist for exact listings.
+          Matched by channel name across multiple guide entries. Tap Link EPG above to pin the exact guide channel.
         </Text>
       ) : null}
       {programmeGuide.length > 0 ? (
@@ -141,22 +169,34 @@ export function IptvProgrammeSection({
                   ) : null}
                 </View>
                 {!current && selectedChannel ? (
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel={
-                      isReminded
-                        ? `Remove reminder for ${programme.title}`
-                        : `Set reminder for ${programme.title}`
-                    }
-                    accessibilityHint="Schedules or cancels a reminder before this programme starts."
-                    accessibilityState={{ selected: isReminded }}
-                    onPress={() => onToggleReminder(programme, selectedChannel)}
-                    style={[styles.remindButton, isReminded && styles.remindButtonActive]}
-                  >
-                    <Text style={styles.remindButtonText}>
-                      {isReminded ? "✓ Reminded" : "Remind"}
-                    </Text>
-                  </Pressable>
+                  <View style={{ flexDirection: "row", gap: 6 }}>
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel={
+                        isReminded
+                          ? `Remove reminder for ${programme.title}`
+                          : `Set reminder for ${programme.title}`
+                      }
+                      accessibilityHint="Schedules or cancels a reminder before this programme starts."
+                      accessibilityState={{ selected: isReminded }}
+                      onPress={() => onToggleReminder(programme, selectedChannel)}
+                      style={[styles.remindButton, isReminded && styles.remindButtonActive]}
+                    >
+                      <Text style={styles.remindButtonText}>
+                        {isReminded ? "✓ Reminded" : "Remind"}
+                      </Text>
+                    </Pressable>
+                    {onScheduleDvr ? (
+                      <Pressable
+                        accessibilityRole="button"
+                        accessibilityLabel={`Schedule DVR recording for ${programme.title}`}
+                        onPress={() => onScheduleDvr(selectedChannel, programme)}
+                        style={styles.remindButton}
+                      >
+                        <Text style={styles.remindButtonText}>● REC</Text>
+                      </Pressable>
+                    ) : null}
+                  </View>
                 ) : null}
               </View>
             );

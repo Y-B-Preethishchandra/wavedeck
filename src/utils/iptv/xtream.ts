@@ -2,6 +2,7 @@ import {
   type Channel,
   type ParsedM3u,
   type PlaylistSource,
+  type XtreamAccountInfo,
   type XtreamCredentials,
   finalizeM3uChannels,
   validateHttpUrl,
@@ -262,15 +263,93 @@ async function fetchJsonWithTimeout<T>(url: string, label: string, timeoutMs: nu
   }
 }
 
+function parseEpochSeconds(value: unknown): number | undefined {
+  if (value === null || value === undefined || value === "") return undefined;
+  const num = Number(value);
+  if (!Number.isFinite(num) || num <= 0) return undefined;
+  return num > 10_000_000_000 ? num : num * 1000;
+}
+
+export function extractXtreamAccountInfo(payload: {
+  user_info?: {
+    status?: string;
+    exp_date?: string | number | null;
+    is_trial?: string | number;
+    active_cons?: string | number;
+    max_connections?: string | number;
+    created_at?: string | number;
+    allowed_output_formats?: string[];
+  };
+  server_info?: {
+    timezone?: string;
+  };
+}): XtreamAccountInfo | undefined {
+  const userInfo = payload.user_info;
+  if (!userInfo) return undefined;
+  const activeCons = Number(userInfo.active_cons);
+  const maxCons = Number(userInfo.max_connections);
+  return {
+    ...(userInfo.status ? { status: String(userInfo.status) } : {}),
+    ...(parseEpochSeconds(userInfo.exp_date) !== undefined
+      ? { expiresAt: parseEpochSeconds(userInfo.exp_date) }
+      : {}),
+    ...(userInfo.is_trial !== undefined ? { isTrial: String(userInfo.is_trial) === "1" } : {}),
+    ...(Number.isFinite(activeCons) ? { activeConnections: activeCons } : {}),
+    ...(Number.isFinite(maxCons) ? { maxConnections: maxCons } : {}),
+    ...(parseEpochSeconds(userInfo.created_at) !== undefined
+      ? { createdAt: parseEpochSeconds(userInfo.created_at) }
+      : {}),
+    ...(payload.server_info?.timezone ? { serverTimezone: String(payload.server_info.timezone) } : {}),
+    ...(Array.isArray(userInfo.allowed_output_formats)
+      ? { allowedOutputFormats: userInfo.allowed_output_formats.map(String) }
+      : {}),
+  };
+}
+
+export async function fetchXtreamAccountInfo(
+  creds: XtreamCredentials,
+  timeoutMs = 15_000,
+): Promise<XtreamAccountInfo | undefined> {
+  const auth = await fetchJsonWithTimeout<{
+    user_info?: {
+      auth?: number;
+      status?: string;
+      exp_date?: string | number | null;
+      is_trial?: string | number;
+      active_cons?: string | number;
+      max_connections?: string | number;
+      created_at?: string | number;
+      allowed_output_formats?: string[];
+    };
+    server_info?: { timezone?: string };
+  }>(buildXtreamApiUrl(creds), "Xtream account", timeoutMs);
+  if (auth.user_info?.auth === 0) {
+    throw new Error("Xtream Codes login failed. Check username or password.");
+  }
+  return extractXtreamAccountInfo(auth);
+}
+
 export async function fetchXtreamPlaylistSource(
   source: PlaylistSource,
   timeoutMs = 15_000,
-): Promise<ParsedM3u> {
+): Promise<ParsedM3u & { xtreamAccountInfo?: XtreamAccountInfo }> {
   if (!source.xtream) {
     throw new Error("Missing Xtream Codes credentials.");
   }
   const creds = source.xtream;
-  const auth = await fetchJsonWithTimeout<{ user_info?: { auth?: number; status?: string } }>(
+  const auth = await fetchJsonWithTimeout<{
+    user_info?: {
+      auth?: number;
+      status?: string;
+      exp_date?: string | number | null;
+      is_trial?: string | number;
+      active_cons?: string | number;
+      max_connections?: string | number;
+      created_at?: string | number;
+      allowed_output_formats?: string[];
+    };
+    server_info?: { timezone?: string };
+  }>(
     buildXtreamApiUrl(creds),
     source.name,
     timeoutMs,
@@ -278,6 +357,7 @@ export async function fetchXtreamPlaylistSource(
   if (auth.user_info?.auth === 0) {
     throw new Error("Xtream Codes login failed. Check username or password.");
   }
+  const xtreamAccountInfo = extractXtreamAccountInfo(auth);
 
   const results = await Promise.allSettled([
     fetchJsonWithTimeout<XtreamCategory[]>(
@@ -335,7 +415,73 @@ export async function fetchXtreamPlaylistSource(
     seriesCategories: readSettledArray(results[4]),
     seriesList: readSettledArray(seriesResult),
   });
-  return parsed;
+  return { ...parsed, ...(xtreamAccountInfo ? { xtreamAccountInfo } : {}) };
+}
+
+export type XtreamVodInfo = {
+  title?: string;
+  plot?: string;
+  genre?: string;
+  director?: string;
+  cast?: string;
+  releaseDate?: string;
+  rating?: string;
+  duration?: string;
+  posterUrl?: string;
+  backdropUrl?: string;
+  trailerUrl?: string;
+};
+
+export async function fetchXtreamVodInfo(
+  creds: XtreamCredentials,
+  vodId: string,
+  timeoutMs = 15_000,
+): Promise<XtreamVodInfo | null> {
+  const payload = await fetchJsonWithTimeout<{
+    info?: {
+      name?: string;
+      plot?: string;
+      description?: string;
+      genre?: string;
+      director?: string;
+      actors?: string;
+      cast?: string;
+      releasedate?: string;
+      releaseDate?: string;
+      rating?: string | number;
+      duration?: string;
+      movie_image?: string;
+      cover_big?: string;
+      backdrop_path?: string[];
+      youtube_trailer?: string;
+    };
+    movie_data?: { name?: string };
+  }>(
+    buildXtreamApiUrl(creds, "get_vod_info", { vod_id: vodId }),
+    "VOD details",
+    timeoutMs,
+  );
+  const info = payload.info;
+  if (!info) return null;
+  const trailer = info.youtube_trailer?.trim();
+  const trailerUrl = trailer
+    ? /^https?:\/\//i.test(trailer)
+      ? trailer
+      : `https://www.youtube.com/watch?v=${encodeURIComponent(trailer)}`
+    : undefined;
+  return {
+    title: info.name?.trim() || payload.movie_data?.name?.trim() || undefined,
+    plot: info.plot?.trim() || info.description?.trim() || undefined,
+    genre: info.genre?.trim() || undefined,
+    director: info.director?.trim() || undefined,
+    cast: info.cast?.trim() || info.actors?.trim() || undefined,
+    releaseDate: info.releasedate?.trim() || info.releaseDate?.trim() || undefined,
+    rating: info.rating !== undefined && String(info.rating).trim() ? String(info.rating).trim() : undefined,
+    duration: info.duration?.trim() || undefined,
+    posterUrl: info.cover_big?.trim() || info.movie_image?.trim() || undefined,
+    backdropUrl: Array.isArray(info.backdrop_path) ? info.backdrop_path[0]?.trim() || undefined : undefined,
+    trailerUrl,
+  };
 }
 
 export type XtreamEpisodeItem = {
@@ -344,14 +490,41 @@ export type XtreamEpisodeItem = {
   season: number;
   episodeNum: number;
   url: string;
+  duration?: string;
+  plot?: string;
 };
 
-export async function fetchXtreamSeriesEpisodes(
+export type XtreamSeriesMetadata = {
+  plot?: string;
+  genre?: string;
+  cast?: string;
+  director?: string;
+  releaseDate?: string;
+  rating?: string;
+  coverUrl?: string;
+};
+
+export type XtreamSeriesInfoResult = {
+  metadata: XtreamSeriesMetadata;
+  episodes: XtreamEpisodeItem[];
+};
+
+export async function fetchXtreamSeriesInfo(
   creds: XtreamCredentials,
   seriesId: string,
   timeoutMs = 15_000,
-): Promise<XtreamEpisodeItem[]> {
+): Promise<XtreamSeriesInfoResult> {
   const payload = await fetchJsonWithTimeout<{
+    info?: {
+      plot?: string;
+      genre?: string;
+      cast?: string;
+      director?: string;
+      releaseDate?: string;
+      release_date?: string;
+      rating?: string | number;
+      cover?: string;
+    };
     episodes?: Record<
       string,
       {
@@ -360,6 +533,7 @@ export async function fetchXtreamSeriesEpisodes(
         title?: string;
         container_extension?: string;
         season?: string | number;
+        info?: { duration?: string; plot?: string };
       }[]
     >;
   }>(
@@ -401,8 +575,31 @@ export async function fetchXtreamSeriesEpisodes(
         episodeNum,
         title: ep.title?.trim() || `S${pad2(season)}E${pad2(episodeNum)}`,
         url: `${base}/series/${user}/${pass}/${epId}.${ext}`,
+        ...(ep.info?.duration ? { duration: ep.info.duration } : {}),
+        ...(ep.info?.plot ? { plot: ep.info.plot } : {}),
       });
     }
   }
-  return items.sort((a, b) => a.season - b.season || a.episodeNum - b.episodeNum);
+  const info = payload.info ?? {};
+  return {
+    metadata: {
+      plot: info.plot?.trim() || undefined,
+      genre: info.genre?.trim() || undefined,
+      cast: info.cast?.trim() || undefined,
+      director: info.director?.trim() || undefined,
+      releaseDate: info.releaseDate?.trim() || info.release_date?.trim() || undefined,
+      rating: info.rating !== undefined && String(info.rating).trim() ? String(info.rating).trim() : undefined,
+      coverUrl: info.cover?.trim() || undefined,
+    },
+    episodes: items.sort((a, b) => a.season - b.season || a.episodeNum - b.episodeNum),
+  };
+}
+
+export async function fetchXtreamSeriesEpisodes(
+  creds: XtreamCredentials,
+  seriesId: string,
+  timeoutMs = 15_000,
+): Promise<XtreamEpisodeItem[]> {
+  const result = await fetchXtreamSeriesInfo(creds, seriesId, timeoutMs);
+  return result.episodes;
 }

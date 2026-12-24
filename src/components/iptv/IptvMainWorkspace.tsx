@@ -20,6 +20,7 @@ import { IptvPlayerControls } from "./IptvPlayerControls";
 import { IptvPlayerStage } from "./IptvPlayerStage";
 import { IptvProgrammeSection } from "./IptvProgrammeSection";
 import { IptvSidebar } from "./IptvSidebar";
+import { MultiViewStage } from "./MultiViewStage";
 
 export function IptvMainWorkspace({
   colors,
@@ -46,6 +47,7 @@ export function IptvMainWorkspace({
   view,
   selectedChannel,
   allChannels,
+  accessibleChannels,
   accessibleChannelsCount,
   sources,
   loadedSources,
@@ -53,8 +55,23 @@ export function IptvMainWorkspace({
   loadedGuides,
   favoriteChannels,
   favoriteChannelIdSet,
+  continueWatchingItems,
   reminders,
   streamHealthByChannelId,
+  isRecording,
+  recordingElapsedSec,
+  onToggleRecording,
+  onCaptureSnapshot,
+  onVlcRecordingCreated,
+  onVlcSnapshot,
+  onScheduleDvr,
+  onPickExternalSubtitle,
+  onClearExternalSubtitle,
+  onPlayUpNext,
+  onDismissUpNext,
+  onOpenVodInfo,
+  onRefreshXtreamStatus,
+  onExportM3u,
   onSelectSource,
   onSelectChannel,
   onToggleFavorite,
@@ -88,6 +105,7 @@ export function IptvMainWorkspace({
   view: ReturnType<typeof useIptvChannelView>;
   selectedChannel: Channel | null;
   allChannels: Channel[];
+  accessibleChannels: Channel[];
   accessibleChannelsCount: number;
   sources: PlaylistSource[];
   loadedSources: LoadedSource[];
@@ -95,8 +113,23 @@ export function IptvMainWorkspace({
   loadedGuides: LoadedGuide[];
   favoriteChannels: Channel[];
   favoriteChannelIdSet: Set<string>;
+  continueWatchingItems: { key: string; channel: Channel; positionSec: number; episodeId?: string }[];
   reminders: ProgrammeReminder[];
   streamHealthByChannelId: Record<string, StreamHealthStatus>;
+  isRecording: boolean;
+  recordingElapsedSec: number;
+  onToggleRecording: () => void;
+  onCaptureSnapshot: () => void;
+  onVlcRecordingCreated: (path: string) => void;
+  onVlcSnapshot: (event: { success: boolean; path?: string; error?: string }) => void;
+  onScheduleDvr: (channel: Channel, programme: Programme) => void;
+  onPickExternalSubtitle: () => void;
+  onClearExternalSubtitle: () => void;
+  onPlayUpNext: () => void;
+  onDismissUpNext: () => void;
+  onOpenVodInfo: (channel: Channel) => void;
+  onRefreshXtreamStatus: (source: PlaylistSource) => void;
+  onExportM3u: () => void;
   onSelectSource: (sourceId: string) => void;
   onSelectChannel: (channelId: string) => void;
   onToggleFavorite: (channelId: string) => void;
@@ -108,11 +141,12 @@ export function IptvMainWorkspace({
 }) {
   const canSeek = Boolean(
     selectedChannel &&
-      !engine.isUsingVlc &&
       !ui.isCasting &&
-      !engine.player.isLive &&
-      Number.isFinite(engine.player.duration) &&
-      engine.player.duration > 0,
+      (engine.isUsingVlc
+        ? engine.vlcDuration > 0
+        : !engine.player.isLive &&
+          Number.isFinite(engine.player.duration) &&
+          engine.player.duration > 0),
   );
 
   return (
@@ -124,57 +158,106 @@ export function IptvMainWorkspace({
       ]}
     >
       <View style={[styles.mainColumn, ui.isPlayerFullscreen && styles.fullscreenMainColumn]}>
-        <IptvPlayerStage
-          styles={styles}
-          active={active}
-          windowHeight={windowHeight}
-          isTvDevice={isTvDevice}
-          isAndroidTv={isAndroidTv}
-          isPlayerFullscreen={ui.isPlayerFullscreen}
-          showTvOverlayControls={ui.showTvOverlayControls}
-          setShowTvOverlayControls={ui.setShowTvOverlayControls}
-          selectedChannel={selectedChannel}
-          isUsingVlc={engine.isUsingVlc}
-          vlcStreamUrl={engine.vlcStreamUrl}
-          vlcRetryKey={engine.vlcRetryKey}
-          vlcIsPlaying={engine.vlcIsPlaying}
-          vlcAudioTrackId={engine.vlcAudioTrackId}
-          isPlaybackActiveHere={isPlaybackActiveHere}
-          isCasting={ui.isCasting}
-          isMuted={controls.isMuted}
-          isPlaying={engine.isPlaying}
-          volumePercent={controls.volumePercent}
-          settings={settings}
-          videoViewRef={engine.videoViewRef}
-          player={engine.player}
-          activeStreamUrl={engine.activeStreamUrl}
-          qualityLimitIndex={engine.qualityLimitIndex}
-          streamIndex={engine.streamIndex}
-          retryAttempt={engine.retryAttempt}
-          catchupPlayback={ui.catchupPlayback}
-          activeEpisodePlayback={ui.activeEpisodePlayback}
-          showEpgOverlay={ui.showEpgOverlay}
-          setShowEpgOverlay={ui.setShowEpgOverlay}
-          programmeGuide={view.programmeGuide}
-          onClearCatchup={() => ui.setCatchupPlayback(null)}
-          onVlcError={engine.onVlcError}
-          onVlcLoading={engine.onVlcLoading}
-          onVlcPlaying={engine.onVlcPlaying}
-          onVlcAudioTracksLoaded={engine.setVlcAudioTracks}
-          onTogglePlayPause={controls.togglePlayPause}
-          onStopPlayback={engine.stopPlayback}
-          onStepChannel={view.stepChannel}
-          onAdjustVolume={controls.adjustVolume}
-          onToggleMute={controls.toggleMute}
-          onCycleVideoContentFit={controls.cycleVideoContentFit}
-          onOpenEpgGrid={() => ui.setEpgGridOpen(true)}
-          onToggleDiagnostics={() =>
-            updateSettings({ showStreamDiagnostics: !settings.showStreamDiagnostics })
-          }
-          onToggleFullscreen={controls.togglePlayerFullscreen}
-        />
+        {ui.multiViewEnabled && !ui.isPlayerFullscreen ? (
+          <MultiViewStage
+            layout={ui.multiViewLayout}
+            setLayout={ui.setMultiViewLayout}
+            slots={ui.multiViewSlots}
+            setSlots={ui.setMultiViewSlots}
+            activeAudioIndex={ui.multiViewActiveAudioIndex}
+            setActiveAudioIndex={ui.setMultiViewActiveAudioIndex}
+            channels={accessibleChannels}
+            sources={sources}
+            defaultUserAgent={settings.defaultUserAgent}
+            colors={colors}
+            styles={styles}
+            onExpandChannel={(channelId) => {
+              ui.setMultiViewEnabled(false);
+              onSelectChannel(channelId);
+            }}
+            onExitMultiView={() => ui.setMultiViewEnabled(false)}
+          />
+        ) : (
+          <IptvPlayerStage
+            styles={styles}
+            active={active}
+            windowHeight={windowHeight}
+            isTvDevice={isTvDevice}
+            isAndroidTv={isAndroidTv}
+            isPlayerFullscreen={ui.isPlayerFullscreen}
+            showTvOverlayControls={ui.showTvOverlayControls}
+            setShowTvOverlayControls={ui.setShowTvOverlayControls}
+            selectedChannel={selectedChannel}
+            isUsingVlc={engine.isUsingVlc}
+            vlcPlayerRef={engine.vlcPlayerRef}
+            vlcStreamUrl={engine.vlcStreamUrl}
+            vlcPlaybackOptions={engine.resolvedVlcPlaybackOptions}
+            vlcRetryKey={engine.vlcRetryKey}
+            vlcIsPlaying={engine.vlcIsPlaying}
+            vlcAudioTrackId={engine.vlcAudioTrackId}
+            vlcTextTrackId={engine.vlcTextTrackId}
+            vlcRate={engine.playbackRate}
+            externalSubtitleUri={ui.externalSubtitles?.uri}
+            externalSubtitleCues={ui.externalSubtitles?.cues}
+            isPlaybackActiveHere={isPlaybackActiveHere}
+            isCasting={ui.isCasting}
+            isMuted={controls.isMuted}
+            isPlaying={engine.isPlaying}
+            volumePercent={controls.volumePercent}
+            currentTime={engine.currentTime}
+            canSeek={canSeek}
+            settings={settings}
+            updateSettings={updateSettings}
+            videoViewRef={engine.videoViewRef}
+            player={engine.player}
+            activeStreamUrl={engine.activeStreamUrl}
+            qualityLimitIndex={engine.qualityLimitIndex}
+            streamIndex={engine.streamIndex}
+            retryAttempt={engine.retryAttempt}
+            catchupPlayback={ui.catchupPlayback}
+            activeEpisodePlayback={ui.activeEpisodePlayback}
+            showEpgOverlay={ui.showEpgOverlay}
+            setShowEpgOverlay={ui.setShowEpgOverlay}
+            programmeGuide={view.programmeGuide}
+            numericZapOsd={view.numericZapOsd}
+            livePausedAtMs={engine.livePausedAtMs}
+            onJumpToLive={engine.jumpToLive}
+            isRecording={isRecording}
+            recordingElapsedSec={recordingElapsedSec}
+            onToggleRecording={onToggleRecording}
+            upNextPrompt={ui.upNextPrompt}
+            onPlayUpNext={onPlayUpNext}
+            onDismissUpNext={onDismissUpNext}
+            fullscreenDrawerOpen={ui.fullscreenDrawerOpen}
+            setFullscreenDrawerOpen={ui.setFullscreenDrawerOpen}
+            surfChannels={view.surfChannels}
+            onSelectChannel={onSelectChannel}
+            onSeekBy={engine.seekBy}
+            onClearCatchup={() => ui.setCatchupPlayback(null)}
+            onVlcError={engine.onVlcError}
+            onVlcLoading={engine.onVlcLoading}
+            onVlcPlaying={engine.onVlcPlaying}
+            onVlcProgress={engine.onVlcProgress}
+            onVlcEnd={engine.onVlcEnd}
+            onVlcAudioTracksLoaded={engine.setVlcAudioTracks}
+            onVlcTextTracksLoaded={engine.setVlcTextTracks}
+            onVlcRecordingCreated={onVlcRecordingCreated}
+            onVlcSnapshot={onVlcSnapshot}
+            onTogglePlayPause={controls.togglePlayPause}
+            onStopPlayback={engine.stopPlayback}
+            onStepChannel={view.stepChannel}
+            onAdjustVolume={controls.adjustVolume}
+            onToggleMute={controls.toggleMute}
+            onCycleVideoContentFit={controls.cycleVideoContentFit}
+            onOpenEpgGrid={() => ui.setEpgGridOpen(true)}
+            onToggleDiagnostics={() =>
+              updateSettings({ showStreamDiagnostics: !settings.showStreamDiagnostics })
+            }
+            onToggleFullscreen={controls.togglePlayerFullscreen}
+          />
+        )}
 
-        {!ui.isPlayerFullscreen && selectedChannel && !selectedChannel.streamError ? (
+        {!ui.multiViewEnabled && !ui.isPlayerFullscreen && selectedChannel && !selectedChannel.streamError ? (
           <IptvPlayerControls
             colors={colors}
             styles={styles}
@@ -194,8 +277,8 @@ export function IptvMainWorkspace({
             isMuted={controls.isMuted}
             volumePercent={controls.volumePercent}
             currentTime={engine.currentTime}
-            duration={engine.player.duration}
-            isLive={engine.player.isLive}
+            duration={engine.isUsingVlc ? engine.vlcDuration : engine.player.duration}
+            isLive={engine.isUsingVlc ? engine.vlcDuration <= 0 : engine.player.isLive}
             playbackRate={engine.playbackRate}
             settings={settings}
             showEpgOverlay={ui.showEpgOverlay}
@@ -207,11 +290,27 @@ export function IptvMainWorkspace({
             setPlayerMenu={ui.setPlayerMenu}
             availableSubtitleTracks={engine.availableSubtitleTracks}
             subtitleTrack={engine.subtitleTrack}
+            vlcTextTracks={engine.vlcTextTracks}
+            vlcTextTrackId={engine.vlcTextTrackId}
+            setVlcTextTrackId={engine.setVlcTextTrackId}
+            externalSubtitleLabel={ui.externalSubtitles?.label}
+            onPickExternalSubtitle={onPickExternalSubtitle}
+            onClearExternalSubtitle={onClearExternalSubtitle}
             vlcAudioTracks={engine.vlcAudioTracks}
             vlcAudioTrackId={engine.vlcAudioTrackId}
             setVlcAudioTrackId={engine.setVlcAudioTrackId}
             availableAudioTracks={engine.availableAudioTracks}
             audioTrack={engine.audioTrack}
+            isRecording={isRecording}
+            onToggleRecording={onToggleRecording}
+            onCaptureSnapshot={onCaptureSnapshot}
+            onOpenDvrList={() => {
+              ui.setPinInput("");
+              ui.setPinFormError("");
+              ui.setUtilityModal("tools");
+            }}
+            livePausedAtMs={engine.livePausedAtMs}
+            onJumpToLive={engine.jumpToLive}
             onSeekBy={engine.seekBy}
             onSetPlaybackRate={engine.setPlaybackRate}
             onSetSubtitleTrack={engine.setSubtitleTrack}
@@ -248,6 +347,9 @@ export function IptvMainWorkspace({
               programmeGuide={view.programmeGuide}
               reminders={reminders}
               onToggleReminder={onToggleReminder}
+              onScheduleDvr={onScheduleDvr}
+              onOpenEpgMapper={(ch) => ui.setEpgMatchTarget(ch)}
+              onOpenVodInfo={onOpenVodInfo}
             />
             <IptvChannelSection
               colors={colors}
@@ -276,6 +378,14 @@ export function IptvMainWorkspace({
               onSelectChannel={onSelectChannel}
               onToggleFavorite={onToggleFavorite}
               onMoveFavorite={onMoveFavorite}
+              onEditChannel={(ch) => ui.setChannelEditTarget(ch)}
+              onOpenVodInfo={onOpenVodInfo}
+              continueWatchingItems={continueWatchingItems}
+              onClearContinueWatching={(key) => {
+                const next = { ...(settings.vodResumePositions ?? {}) };
+                delete next[key];
+                updateSettings({ vodResumePositions: next });
+              }}
             />
           </>
         ) : null}
@@ -303,6 +413,8 @@ export function IptvMainWorkspace({
             ui.setSourceType("guide");
             ui.setSourceModalOpen(true);
           }}
+          onRefreshXtreamStatus={onRefreshXtreamStatus}
+          onExportM3u={onExportM3u}
         />
       ) : null}
     </View>

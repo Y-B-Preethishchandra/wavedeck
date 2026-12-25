@@ -26,6 +26,10 @@ interface MusicSettingsViewProps {
   visualizerEnabled: boolean;
   skipIntervalSeconds: 15 | 30;
   crossfadeSeconds: number;
+  crossfadeCurve?: 'linear' | 'equalPower';
+  fadeOnPlayPause?: boolean;
+  sleepTimerFadeOut?: boolean;
+  playHistoryCount?: number;
   playerTheme: PlayerThemeId;
   audioRouteName: string;
   audioRoutePreference: 'systemDefault' | 'speaker' | 'earpiece';
@@ -59,6 +63,10 @@ interface MusicSettingsViewProps {
   onToggleVisualizer: () => void;
   onSkipIntervalChange: (step: 15 | 30) => void;
   onCrossfadeSecondsChange: (seconds: number) => void;
+  onCrossfadeCurveChange?: (curve: 'linear' | 'equalPower') => void;
+  onToggleFadeOnPlayPause?: () => void;
+  onToggleSleepTimerFadeOut?: () => void;
+  onClearPlayHistory?: () => void;
   onPlayerThemeChange: (theme: PlayerThemeId) => void;
   onAudioRoutePreferenceChange: (route: 'systemDefault' | 'speaker' | 'earpiece') => void;
   onAnalyticsRangeChange: (range: 'all' | 'month' | 'week') => void;
@@ -97,6 +105,10 @@ export function MusicSettingsView({
   visualizerEnabled,
   skipIntervalSeconds,
   crossfadeSeconds,
+  crossfadeCurve = 'equalPower',
+  fadeOnPlayPause = true,
+  sleepTimerFadeOut = true,
+  playHistoryCount = 0,
   playerTheme,
   audioRouteName,
   audioRoutePreference,
@@ -130,6 +142,10 @@ export function MusicSettingsView({
   onToggleVisualizer,
   onSkipIntervalChange,
   onCrossfadeSecondsChange,
+  onCrossfadeCurveChange,
+  onToggleFadeOnPlayPause,
+  onToggleSleepTimerFadeOut,
+  onClearPlayHistory,
   onPlayerThemeChange,
   onAudioRoutePreferenceChange,
   onAnalyticsRangeChange,
@@ -329,6 +345,81 @@ export function MusicSettingsView({
             ))}
           </ScrollView>
         </View>
+        {onCrossfadeCurveChange && crossfadeSeconds > 0 && (
+          <View style={styles.settingRow}>
+            <View style={styles.settingCopy}>
+              <Text style={styles.settingTitle}>Crossfade curve</Text>
+              <Text style={styles.settingDescription}>Equal-power keeps loudness steady during overlap.</Text>
+            </View>
+            <View style={{ flexDirection: 'row', gap: 8 }}>
+              {([
+                ['equalPower', 'Equal power'],
+                ['linear', 'Linear'],
+              ] as const).map(([curve, label]) => (
+                <Pressable
+                  key={curve}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: crossfadeCurve === curve }}
+                  onPress={() => onCrossfadeCurveChange(curve)}
+                  style={[styles.filterChip, crossfadeCurve === curve && styles.filterChipSelected]}
+                >
+                  <Text style={[styles.filterChipText, crossfadeCurve === curve && styles.filterChipTextSelected]}>
+                    {label}
+                  </Text>
+                </Pressable>
+              ))}
+            </View>
+          </View>
+        )}
+        {onToggleFadeOnPlayPause && (
+          <View style={styles.settingRow}>
+            <View style={styles.settingCopy}>
+              <Text style={styles.settingTitle}>Play/pause volume fade</Text>
+              <Text style={styles.settingDescription}>Smoothly ramp volume on play and pause to avoid clicks.</Text>
+            </View>
+            <Pressable
+              accessibilityRole="switch"
+              accessibilityLabel="Play/pause volume fade"
+              accessibilityState={{ checked: fadeOnPlayPause }}
+              onPress={onToggleFadeOnPlayPause}
+              style={[styles.settingSwitch, { backgroundColor: fadeOnPlayPause ? colors.accent : colors.controlBorder }]}
+            >
+              <View style={[styles.settingSwitchKnob, { alignSelf: fadeOnPlayPause ? 'flex-end' : 'flex-start', backgroundColor: fadeOnPlayPause ? colors.ink : colors.primaryText }]} />
+            </Pressable>
+          </View>
+        )}
+        {onToggleSleepTimerFadeOut && (
+          <View style={styles.settingRow}>
+            <View style={styles.settingCopy}>
+              <Text style={styles.settingTitle}>Sleep timer fade-out</Text>
+              <Text style={styles.settingDescription}>Gently lower volume during the final 10 seconds.</Text>
+            </View>
+            <Pressable
+              accessibilityRole="switch"
+              accessibilityLabel="Sleep timer fade-out"
+              accessibilityState={{ checked: sleepTimerFadeOut }}
+              onPress={onToggleSleepTimerFadeOut}
+              style={[styles.settingSwitch, { backgroundColor: sleepTimerFadeOut ? colors.accent : colors.controlBorder }]}
+            >
+              <View style={[styles.settingSwitchKnob, { alignSelf: sleepTimerFadeOut ? 'flex-end' : 'flex-start', backgroundColor: sleepTimerFadeOut ? colors.ink : colors.primaryText }]} />
+            </Pressable>
+          </View>
+        )}
+        {onClearPlayHistory && playHistoryCount > 0 && (
+          <View style={styles.settingRow}>
+            <View style={styles.settingCopy}>
+              <Text style={styles.settingTitle}>Play history ({playHistoryCount})</Text>
+              <Text style={styles.settingDescription}>Clear chronological recently-played session entries.</Text>
+            </View>
+            <Pressable
+              accessibilityRole="button"
+              onPress={onClearPlayHistory}
+              style={styles.filterChip}
+            >
+              <Text style={styles.filterChipText}>CLEAR</Text>
+            </Pressable>
+          </View>
+        )}
         <View style={styles.settingRow}>
           <View style={styles.settingCopy}>
             <Text style={styles.settingTitle}>Player theme</Text>

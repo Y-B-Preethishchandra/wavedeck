@@ -5,6 +5,7 @@ import {
   type Playlist,
   type SmartPlaylist,
   type SmartPlaylistRule,
+  type SmartPlaylistSortBy,
   type Track,
 } from '../../types/music';
 import {
@@ -12,7 +13,14 @@ import {
   sanitizeMetadataOverrides,
   syncTrackMetadataRecord,
 } from '../../utils/music/musicUtils';
-import { SMART_PLAYLIST_FIELDS } from '../../utils/music/smartPlaylists';
+import {
+  duplicateSmartPlaylistAsCustom,
+  SMART_PLAYLIST_FIELDS,
+} from '../../utils/music/smartPlaylists';
+import {
+  applyBatchTagCleanup,
+  type BatchTagCleanupAction,
+} from '../../utils/music/tagCleanup';
 import { cleanupRemovedTracksFiles } from '../../utils/music/trackFileCleanup';
 
 interface UseMusicBatchAndSmartPlaylistsParams {
@@ -53,11 +61,17 @@ export function useMusicBatchAndSmartPlaylists({
   setNotice,
 }: UseMusicBatchAndSmartPlaylistsParams) {
   const [isSmartBuilderOpen, setIsSmartBuilderOpen] = useState(false);
+  const [editingSmartPlaylistId, setEditingSmartPlaylistId] = useState<string | null>(null);
   const [smartBuilderName, setSmartBuilderName] = useState('');
   const [smartBuilderMatchAll, setSmartBuilderMatchAll] = useState(true);
   const [smartBuilderRules, setSmartBuilderRules] = useState<SmartPlaylistRule[]>([
     { field: 'genre', value: '' },
   ]);
+  const [smartBuilderSortBy, setSmartBuilderSortBy] = useState<SmartPlaylistSortBy>('default');
+  const [smartBuilderSortDirection, setSmartBuilderSortDirection] = useState<
+    'ascending' | 'descending'
+  >('descending');
+  const [smartBuilderLimit, setSmartBuilderLimit] = useState('');
 
   const [selectionMode, setSelectionMode] = useState(false);
   const [selectedTrackIds, setSelectedTrackIds] = useState<Set<string>>(() => new Set());
@@ -207,6 +221,35 @@ export function useMusicBatchAndSmartPlaylists({
     updateLibrary,
   ]);
 
+  const batchCleanupTags = useCallback(
+    async (action: BatchTagCleanupAction) => {
+      if (selectedTrackIds.size === 0) return;
+      const ids = new Set(selectedTrackIds);
+      let changedCount = 0;
+      try {
+        const updatedTracks = await updateLibrary((currentTracks) =>
+          currentTracks.map((track) => {
+            if (!ids.has(track.id)) return track;
+            const cleaned = applyBatchTagCleanup(track, action);
+            if (cleaned !== track) changedCount += 1;
+            return cleaned;
+          }),
+        );
+        syncActiveTrackSnapshots(updatedTracks);
+        setBatchMetadataModalOpen(false);
+        clearSelection();
+        setNotice(
+          changedCount > 0
+            ? `Cleaned tags on ${changedCount} ${changedCount === 1 ? 'song' : 'songs'}.`
+            : 'No tag changes were needed for the selected songs.',
+        );
+      } catch (error) {
+        setNotice(`Could not clean batch tags: ${errorMessage(error)}`);
+      }
+    },
+    [clearSelection, selectedTrackIds, setNotice, syncActiveTrackSnapshots, updateLibrary],
+  );
+
   const batchRemoveSelected = useCallback(() => {
     if (selectedTracksList.length === 0) return;
     const targets = [...selectedTracksList];
@@ -323,6 +366,36 @@ export function useMusicBatchAndSmartPlaylists({
     updatePlaylists,
   ]);
 
+  const openSmartPlaylistBuilder = useCallback((existing?: SmartPlaylist) => {
+    if (existing) {
+      setEditingSmartPlaylistId(existing.builtIn ? null : existing.id);
+      setSmartBuilderName(existing.builtIn ? `${existing.name} (Custom)` : existing.name);
+      setSmartBuilderMatchAll(existing.matchAll);
+      setSmartBuilderRules(existing.rules.map((r) => ({ ...r })));
+      setSmartBuilderSortBy(existing.sortBy ?? 'default');
+      setSmartBuilderSortDirection(existing.sortDirection ?? 'descending');
+      setSmartBuilderLimit(existing.limit ? String(existing.limit) : '');
+    } else {
+      setEditingSmartPlaylistId(null);
+      setSmartBuilderName('');
+      setSmartBuilderMatchAll(true);
+      setSmartBuilderRules([{ field: 'genre', value: '' }]);
+      setSmartBuilderSortBy('default');
+      setSmartBuilderSortDirection('descending');
+      setSmartBuilderLimit('');
+    }
+    setIsSmartBuilderOpen(true);
+  }, []);
+
+  const duplicateSmartPlaylist = useCallback(
+    (source: SmartPlaylist) => {
+      const copy = duplicateSmartPlaylistAsCustom(source);
+      setSmartPlaylists((prev) => [...prev, copy]);
+      setNotice(`Duplicated “${source.name}” as “${copy.name}”.`);
+    },
+    [setNotice, setSmartPlaylists],
+  );
+
   const saveSmartPlaylist = useCallback(() => {
     const trimmed = smartBuilderName.trim();
     if (!trimmed) {
@@ -340,31 +413,83 @@ export function useMusicBatchAndSmartPlaylists({
       setNotice('Add at least one valid smart playlist rule.');
       return;
     }
+    const parsedLimit = Number(smartBuilderLimit.trim());
+    const limit =
+      smartBuilderLimit.trim().length > 0 && Number.isInteger(parsedLimit) && parsedLimit > 0
+        ? parsedLimit
+        : undefined;
     const now = Date.now();
-    const created: SmartPlaylist = {
-      id: `smart-${now}-${Math.random().toString(36).slice(2, 6)}`,
-      name: trimmed,
-      matchAll: smartBuilderMatchAll,
-      rules: cleanRules,
-      createdAt: now,
-      updatedAt: now,
-    };
-    setSmartPlaylists((prev) => [...prev, created]);
+
+    if (editingSmartPlaylistId) {
+      setSmartPlaylists((prev) =>
+        prev.map((item) =>
+          item.id === editingSmartPlaylistId
+            ? {
+                ...item,
+                name: trimmed,
+                matchAll: smartBuilderMatchAll,
+                rules: cleanRules,
+                sortBy: smartBuilderSortBy,
+                sortDirection: smartBuilderSortDirection,
+                limit,
+                updatedAt: now,
+              }
+            : item,
+        ),
+      );
+      setNotice(`Updated smart playlist “${trimmed}”.`);
+    } else {
+      const created: SmartPlaylist = {
+        id: `smart-${now}-${Math.random().toString(36).slice(2, 6)}`,
+        name: trimmed,
+        matchAll: smartBuilderMatchAll,
+        rules: cleanRules,
+        sortBy: smartBuilderSortBy,
+        sortDirection: smartBuilderSortDirection,
+        limit,
+        createdAt: now,
+        updatedAt: now,
+      };
+      setSmartPlaylists((prev) => [...prev, created]);
+      setNotice(`Created smart playlist “${trimmed}”.`);
+    }
     setIsSmartBuilderOpen(false);
+    setEditingSmartPlaylistId(null);
     setSmartBuilderName('');
     setSmartBuilderRules([{ field: 'genre', value: '' }]);
-    setNotice(`Created smart playlist “${trimmed}”.`);
-  }, [setNotice, setSmartPlaylists, smartBuilderMatchAll, smartBuilderName, smartBuilderRules]);
+    setSmartBuilderSortBy('default');
+    setSmartBuilderSortDirection('descending');
+    setSmartBuilderLimit('');
+  }, [
+    editingSmartPlaylistId,
+    setNotice,
+    setSmartPlaylists,
+    smartBuilderLimit,
+    smartBuilderMatchAll,
+    smartBuilderName,
+    smartBuilderRules,
+    smartBuilderSortBy,
+    smartBuilderSortDirection,
+  ]);
 
   return {
     isSmartBuilderOpen,
     setIsSmartBuilderOpen,
+    editingSmartPlaylistId,
+    openSmartPlaylistBuilder,
+    duplicateSmartPlaylist,
     smartBuilderName,
     setSmartBuilderName,
     smartBuilderMatchAll,
     setSmartBuilderMatchAll,
     smartBuilderRules,
     setSmartBuilderRules,
+    smartBuilderSortBy,
+    setSmartBuilderSortBy,
+    smartBuilderSortDirection,
+    setSmartBuilderSortDirection,
+    smartBuilderLimit,
+    setSmartBuilderLimit,
     selectionMode,
     setSelectionMode,
     selectedTrackIds,
@@ -383,6 +508,7 @@ export function useMusicBatchAndSmartPlaylists({
     batchFavoriteSelected,
     batchAddToPlaylist,
     saveBatchMetadata,
+    batchCleanupTags,
     batchRemoveSelected,
     saveSmartPlaylist,
   };

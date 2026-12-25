@@ -64,6 +64,9 @@ export function QueueSheet({
   onMoveTrack,
   onDragStateChange,
   onRemoveTrack,
+  onJumpToTrack,
+  onUndoQueueChange,
+  canUndoQueueChange = false,
   onSaveAsPlaylist,
 }: {
   visible: boolean;
@@ -81,6 +84,9 @@ export function QueueSheet({
   onMoveTrack: (trackId: string, targetIndex: number) => void;
   onDragStateChange: (trackId: string | null) => void;
   onRemoveTrack: (track: Track, index: number) => void;
+  onJumpToTrack?: (track: Track, index: number) => void;
+  onUndoQueueChange?: () => void;
+  canUndoQueueChange?: boolean;
   onSaveAsPlaylist?: () => void;
 }) {
   const availableTracks = tracks.filter(
@@ -135,6 +141,16 @@ export function QueueSheet({
               )}
             </View>
             <View style={styles.queueHeaderActions}>
+              {!isAddingQueueTracks && canUndoQueueChange && onUndoQueueChange && (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Undo last queue change"
+                  onPress={onUndoQueueChange}
+                  style={styles.queueAddButton}
+                >
+                  <Text style={styles.queueAddButtonText}>UNDO</Text>
+                </Pressable>
+              )}
               {!isAddingQueueTracks && playbackQueue.length > 0 && onSaveAsPlaylist && (
                 <Pressable
                   accessibilityRole="button"
@@ -246,7 +262,13 @@ export function QueueSheet({
                     styles={styles}
                     title={track.title}
                   />
-                  <View style={styles.queueTrackCopy}>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={`Play ${track.title} from queue`}
+                    disabled={track.unavailable === true || !onJumpToTrack}
+                    onPress={() => onJumpToTrack?.(track, index)}
+                    style={styles.queueTrackCopy}
+                  >
                     <Text
                       numberOfLines={1}
                       style={[
@@ -259,7 +281,7 @@ export function QueueSheet({
                     <Text numberOfLines={1} style={styles.queueTrackArtist}>
                       {track.artist}
                     </Text>
-                  </View>
+                  </Pressable>
                   <View style={styles.queueActions}>
                     <Pressable
                       accessibilityRole="button"

@@ -104,6 +104,7 @@ export function LibraryHeader({
   selectedCount = 0,
   onToggleSelectionMode,
   onOpenSmartPlaylistBuilder,
+  onOpenDrivingMode,
 }: {
   browseMode: string;
   selectedGroupTitle?: string;
@@ -138,6 +139,7 @@ export function LibraryHeader({
   selectedCount?: number;
   onToggleSelectionMode?: () => void;
   onOpenSmartPlaylistBuilder?: () => void;
+  onOpenDrivingMode?: () => void;
 }) {
   const hasSelection = Boolean(selectedGroupTitle || selectedPlaylistName);
   const title =
@@ -234,6 +236,16 @@ export function LibraryHeader({
               ]}
             >
               <Text style={styles.shuffleButtonText}>⤨ SHUFFLE</Text>
+            </Pressable>
+          )}
+          {onOpenDrivingMode && tracksExist && (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Open driving mode"
+              onPress={onOpenDrivingMode}
+              style={styles.shuffleButton}
+            >
+              <Text style={styles.shuffleButtonText}>◎ DRIVE</Text>
             </Pressable>
           )}
           <View style={styles.songCount}>

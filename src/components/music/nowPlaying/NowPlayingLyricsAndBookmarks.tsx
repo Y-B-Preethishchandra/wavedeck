@@ -1,3 +1,4 @@
+import { useEffect, useRef, type ComponentRef } from 'react';
 import { ScrollView, Text, TextInput, View } from 'react-native';
 
 import GlassSurface from '../../common/GlassSurface';
@@ -18,6 +19,7 @@ export function NowPlayingLyricsAndBookmarks({
   showLyrics,
   lrcLines,
   activeLrcIndex,
+  reduceMotion = false,
   bookmarkPromptOpen,
   bookmarkLabelDraft,
   onBookmarkLabelDraftChange,
@@ -36,6 +38,7 @@ export function NowPlayingLyricsAndBookmarks({
   showLyrics: boolean;
   lrcLines: LrcLine[];
   activeLrcIndex: number;
+  reduceMotion?: boolean;
   bookmarkPromptOpen: boolean;
   bookmarkLabelDraft: string;
   onBookmarkLabelDraftChange: (draft: string) => void;
@@ -44,6 +47,24 @@ export function NowPlayingLyricsAndBookmarks({
   onDeleteBookmark?: (id: string) => void;
   onSeek: (position: number) => void;
 }) {
+  const lyricsScrollRef = useRef<ComponentRef<typeof ScrollView> | null>(null);
+  const lineYOffsetsRef = useRef<Record<number, number>>({});
+  const lastManualScrollAtRef = useRef(0);
+
+  useEffect(() => {
+    lineYOffsetsRef.current = {};
+  }, [track?.id]);
+
+  useEffect(() => {
+    if (!showLyrics || activeLrcIndex < 0) return;
+    if (Date.now() - lastManualScrollAtRef.current < 3_500) return;
+    const targetY = lineYOffsetsRef.current[activeLrcIndex];
+    if (typeof targetY !== 'number') return;
+    lyricsScrollRef.current?.scrollTo({
+      y: Math.max(0, targetY - 78),
+      animated: !reduceMotion,
+    });
+  }, [activeLrcIndex, reduceMotion, showLyrics]);
   return (
     <>
       {bookmarkPromptOpen && onAddBookmark && (
@@ -146,12 +167,24 @@ export function NowPlayingLyricsAndBookmarks({
             {lrcLines.length > 0 ? 'SYNCED LYRICS (TAP LINE TO SEEK)' : 'LYRICS'}
           </Text>
           {lrcLines.length > 0 ? (
-            <View style={nowPlayingExtraStyles.lyricsLines}>
+            <ScrollView
+              ref={lyricsScrollRef}
+              nestedScrollEnabled
+              onScrollBeginDrag={() => {
+                lastManualScrollAtRef.current = Date.now();
+              }}
+              showsVerticalScrollIndicator={false}
+              style={nowPlayingExtraStyles.lyricsScroller}
+              contentContainerStyle={nowPlayingExtraStyles.lyricsLines}
+            >
               {lrcLines.map((line, index) => {
                 const isActive = index === activeLrcIndex;
                 return (
                   <Pressable
                     key={`${line.time}-${index}`}
+                    onLayout={(event) => {
+                      lineYOffsetsRef.current[index] = event.nativeEvent.layout.y;
+                    }}
                     accessibilityRole="button"
                     onPress={() => onSeek(line.time)}
                     style={[
@@ -182,7 +215,7 @@ export function NowPlayingLyricsAndBookmarks({
                   </Pressable>
                 );
               })}
-            </View>
+            </ScrollView>
           ) : (
             <Text style={[nowPlayingExtraStyles.plainLyrics, { color: palette.secondaryText }]}>
               {track?.lyrics?.trim()}

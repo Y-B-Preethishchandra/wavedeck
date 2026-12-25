@@ -10,11 +10,23 @@ import {
 import { getTrackArtworkUri } from '../../utils/music/musicUtils';
 import GlassSurface from '../common/GlassSurface';
 import Pressable from '../common/TVFocusablePressable';
-import { Artwork } from './PlaybackPrimitives';
+import { Artwork, QueueDragHandle } from './PlaybackPrimitives';
+
+function formatPlayedAgo(playedAt: number): string {
+  const diffSec = Math.max(0, Math.floor((Date.now() - playedAt) / 1000));
+  if (diffSec < 60) return 'JUST NOW';
+  const diffMin = Math.floor(diffSec / 60);
+  if (diffMin < 60) return `${diffMin}M AGO`;
+  const diffHr = Math.floor(diffMin / 60);
+  if (diffHr < 24) return `${diffHr}H AGO`;
+  const d = new Date(playedAt);
+  return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' }).toUpperCase();
+}
 
 interface TrackListRowProps {
   item: Track;
   index: number;
+  playedAt?: number;
   isCurrent: boolean;
   isPlaying: boolean;
   isSelected: boolean;
@@ -27,11 +39,14 @@ interface TrackListRowProps {
   onPlay: (track: Track) => void;
   onToggleFavorite: (track: Track) => void;
   onOpenOptions: (track: Track) => void;
+  canReorderInPlaylist?: boolean;
+  onMoveInPlaylist?: (trackId: string, targetIndex: number) => void;
 }
 
 export function TrackListRow({
   item,
   index,
+  playedAt,
   isCurrent,
   isPlaying,
   isSelected,
@@ -44,6 +59,8 @@ export function TrackListRow({
   onPlay,
   onToggleFavorite,
   onOpenOptions,
+  canReorderInPlaylist = false,
+  onMoveInPlaylist,
 }: TrackListRowProps) {
   const unavailable = item.unavailable === true;
   const unavailableLabel =
@@ -53,9 +70,11 @@ export function TrackListRow({
         ? 'UNSUPPORTED FORMAT'
         : unavailable
           ? 'FILE UNAVAILABLE'
-          : item.rememberPosition
-            ? 'LONG-FORM'
-            : 'LOCAL';
+          : playedAt !== undefined && playedAt > 0
+            ? formatPlayedAgo(playedAt)
+            : item.rememberPosition
+              ? 'LONG-FORM'
+              : 'LOCAL';
 
   return (
     <GlassSurface
@@ -103,6 +122,16 @@ export function TrackListRow({
           <Text style={styles.trackNumber}>
             {isCurrent && isPlaying ? '♫' : String(index + 1).padStart(2, '0')}
           </Text>
+        )}
+        {canReorderInPlaylist && onMoveInPlaylist && !selectionMode && (
+          <QueueDragHandle
+            id={item.id}
+            index={index}
+            title={item.title}
+            onMove={onMoveInPlaylist}
+            onDragStateChange={() => undefined}
+            styles={styles}
+          />
         )}
         <Artwork seed={item.id} size={48} uri={getTrackArtworkUri(item)} styles={styles} />
         <View style={styles.trackInfo}>
@@ -160,6 +189,8 @@ interface GroupListRowProps {
   isLightTheme: boolean;
   styles: MusicStyles;
   onSelect: (group: LibraryGroup) => void;
+  onPlayGroup?: (group: LibraryGroup) => void;
+  onShuffleGroup?: (group: LibraryGroup) => void;
   onAddToQueue: (group: LibraryGroup) => void;
 }
 
@@ -168,6 +199,8 @@ export function GroupListRow({
   isLightTheme,
   styles,
   onSelect,
+  onPlayGroup,
+  onShuffleGroup,
   onAddToQueue,
 }: GroupListRowProps) {
   return (
@@ -192,6 +225,28 @@ export function GroupListRow({
         </View>
         <Text style={styles.groupArrow}>›</Text>
       </Pressable>
+      {onPlayGroup && (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={`Play ${group.title}`}
+          onPress={() => onPlayGroup(group)}
+          hitSlop={8}
+          style={styles.groupQuickButton}
+        >
+          <Text style={styles.groupQuickGlyph}>▶</Text>
+        </Pressable>
+      )}
+      {onShuffleGroup && (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={`Shuffle ${group.title}`}
+          onPress={() => onShuffleGroup(group)}
+          hitSlop={8}
+          style={styles.groupQuickButton}
+        >
+          <Text style={styles.groupQuickGlyph}>⤨</Text>
+        </Pressable>
+      )}
       <Pressable
         accessibilityRole="button"
         accessibilityLabel={`Add ${group.title} songs to playback queue`}
@@ -212,6 +267,9 @@ interface PlaylistListRowProps {
   isLightTheme: boolean;
   styles: MusicStyles;
   onSelect: (playlist: Playlist) => void;
+  onPlayPlaylist?: (playlist: Playlist) => void;
+  onShufflePlaylist?: (playlist: Playlist) => void;
+  onDuplicatePlaylist?: (playlist: Playlist) => void;
   onExportM3u8: (playlist: Playlist) => void;
   onRename: (playlist: Playlist) => void;
   onDelete: (playlist: Playlist) => void;
@@ -223,6 +281,9 @@ export function PlaylistListRow({
   isLightTheme,
   styles,
   onSelect,
+  onPlayPlaylist,
+  onShufflePlaylist,
+  onDuplicatePlaylist,
   onExportM3u8,
   onRename,
   onDelete,
@@ -256,6 +317,28 @@ export function PlaylistListRow({
         </View>
         <Text style={styles.groupArrow}>›</Text>
       </Pressable>
+      {onPlayPlaylist && playlistTracks.length > 0 && (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={`Play playlist ${playlist.name}`}
+          onPress={() => onPlayPlaylist(playlist)}
+          hitSlop={8}
+          style={styles.groupQuickButton}
+        >
+          <Text style={styles.groupQuickGlyph}>▶</Text>
+        </Pressable>
+      )}
+      {onShufflePlaylist && playlistTracks.length > 0 && (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={`Shuffle playlist ${playlist.name}`}
+          onPress={() => onShufflePlaylist(playlist)}
+          hitSlop={8}
+          style={styles.groupQuickButton}
+        >
+          <Text style={styles.groupQuickGlyph}>⤨</Text>
+        </Pressable>
+      )}
       <Pressable
         accessibilityRole="button"
         accessibilityLabel={`Export playlist ${playlist.name} as M3U8`}
@@ -265,6 +348,17 @@ export function PlaylistListRow({
       >
         <Text style={styles.playlistManageText}>↓</Text>
       </Pressable>
+      {onDuplicatePlaylist && (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={`Duplicate playlist ${playlist.name}`}
+          onPress={() => onDuplicatePlaylist(playlist)}
+          hitSlop={8}
+          style={styles.playlistManageButton}
+        >
+          <Text style={styles.playlistManageText}>⧉</Text>
+        </Pressable>
+      )}
       {!playlist.generatedByAi && (
         <>
           <Pressable

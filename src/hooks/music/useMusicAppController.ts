@@ -3,6 +3,7 @@ import { THEME_COLORS } from '../../constants/theme';
 import { createMusicStyles } from '../../styles/music/musicStyles';
 import { type EqualizerSettings } from '../../types/equalizer';
 import { type Track } from '../../types/music';
+import { effectiveTrackVolume } from '../../utils/music/importHelpers';
 import { useMusicAiSync } from './useMusicAiSync';
 import { useMusicAudioGraph } from './useMusicAudioGraph';
 import { useMusicBackHandler } from './useMusicBackHandler';
@@ -44,7 +45,9 @@ export function useMusicAppController() {
     getInterruptedCheck: () => ({ hasTrack: false, isPlaying: false }),
   });
   const sleepExpireBridgeRef = useRef<() => void>(() => {});
+  const sleepFadeBridgeRef = useRef<(scale: number) => void>(() => {});
   const persistSessionBridgeRef = useRef<() => void>(() => {});
+  const saveQueueUndoBridgeRef = useRef<(label: string) => void>(() => {});
   const sortedTracksBridgeRef = useRef<Track[]>([]);
   const dropScanBridgeRef = useRef<() => void>(() => {});
   const backgroundPauseBridgeRef = useRef<() => void>(() => {});
@@ -125,6 +128,10 @@ export function useMusicAppController() {
     sleepExpireBridgeRef.current();
   }, []);
 
+  const handleApplySleepFadeScale = useCallback((scale: number) => {
+    sleepFadeBridgeRef.current(scale);
+  }, []);
+
   const prefs = useMusicPreferences({
     setNotice,
     getCurrentTrack: getNotificationCurrentTrack,
@@ -134,6 +141,7 @@ export function useMusicAppController() {
     onApplyEqualizerSettings: audioGraph.applyEqualizerSettings,
     onSyncPreampGain: audioGraph.syncPreampGain,
     onSyncWebVolume: audioGraph.syncWebVolume,
+    onApplySleepFadeScale: handleApplySleepFadeScale,
     onSleepTimerExpire: handleSleepTimerExpire,
     onUpdateNotificationState: notifications.updateNotification,
     isNotificationActive: notifications.isNotificationActive,
@@ -143,8 +151,14 @@ export function useMusicAppController() {
     setAudioRouteNameBridgeRef.current = prefs.setAudioRouteName;
   }, [prefs.setAudioRouteName]);
 
-  const { applyEqualizerSettings, equalizerSettingsRef, getActiveHandle } = audioGraph;
-  const { playerVolumeRef, playbackSpeedRef, replayGainEnabledRef } = prefs;
+  const { applyEqualizerSettings, equalizerSettingsRef, getActiveHandle, isWebGraphConnected } = audioGraph;
+  const {
+    playerVolumeRef,
+    playbackSpeedRef,
+    replayGainEnabledRef,
+    crossfadeCurveRef,
+    fadeOnPlayPauseRef,
+  } = prefs;
   const { isNotificationActive, updateNotification } = notifications;
 
   const changeEqualizerSettings = useCallback(
@@ -168,9 +182,21 @@ export function useMusicAppController() {
     () => replayGainEnabledRef.current,
     [replayGainEnabledRef],
   );
+  const getCrossfadeCurveBridge = useCallback(
+    () => crossfadeCurveRef.current,
+    [crossfadeCurveRef],
+  );
+  const getFadeOnPlayPauseBridge = useCallback(
+    () => fadeOnPlayPauseRef.current,
+    [fadeOnPlayPauseRef],
+  );
   const getSortedTracksBridge = useCallback(() => sortedTracksBridgeRef.current, []);
   const handleClosePlayer = useCallback(() => setIsPlayerOpen(false), [setIsPlayerOpen]);
   const handlePersistSessionNow = useCallback(() => persistSessionBridgeRef.current(), []);
+  const handleSaveQueueUndoSnapshot = useCallback(
+    (label: string) => saveQueueUndoBridgeRef.current(label),
+    [],
+  );
 
   const engine = useMusicPlaybackEngine({
     setNotice,
@@ -187,6 +213,11 @@ export function useMusicAppController() {
     getPlayerVolume: getPlayerVolumeBridge,
     getPlaybackSpeed: getPlaybackSpeedBridge,
     getReplayGainEnabled: getReplayGainEnabledBridge,
+    getWebGraphConnected: isWebGraphConnected,
+    getCrossfadeCurve: getCrossfadeCurveBridge,
+    getFadeOnPlayPause: getFadeOnPlayPauseBridge,
+    onRecordPlayHistory: persistence.recordPlayHistory,
+    onSaveQueueUndoSnapshot: handleSaveQueueUndoSnapshot,
     isShuffling: prefs.isShuffling,
     isRepeating: prefs.isRepeating,
     isRepeatAll: prefs.isRepeatAll,
@@ -209,6 +240,7 @@ export function useMusicAppController() {
     tracks: persistence.tracks,
     playlists: persistence.playlists,
     smartPlaylists: persistence.smartPlaylists,
+    playHistory: persistence.playHistory,
     currentTrack: engine.currentTrack,
     playbackCurrentTime: engine.playback.currentTime,
     isIptvTab: shell.isIptvTab,
@@ -368,6 +400,8 @@ export function useMusicAppController() {
     setSmartPlaylists: persistence.setSmartPlaylists,
     customEqPresets: prefs.customEqPresets,
     setCustomEqPresets: prefs.setCustomEqPresets,
+    playHistory: persistence.playHistory,
+    setPlayHistory: persistence.setPlayHistory,
     theme: persistence.theme,
     setTheme: persistence.setTheme,
     playerTheme: prefs.playerTheme,
@@ -376,12 +410,20 @@ export function useMusicAppController() {
     setGaplessPlayback: prefs.setGaplessPlayback,
     crossfadeSeconds: prefs.crossfadeSeconds,
     setCrossfadeSeconds: prefs.setCrossfadeSeconds,
+    crossfadeCurve: prefs.crossfadeCurve,
+    setCrossfadeCurve: prefs.setCrossfadeCurve,
+    fadeOnPlayPause: prefs.fadeOnPlayPause,
+    setFadeOnPlayPause: prefs.setFadeOnPlayPause,
+    sleepTimerFadeOut: prefs.sleepTimerFadeOut,
+    setSleepTimerFadeOut: prefs.setSleepTimerFadeOut,
     replayGainEnabled: prefs.replayGainEnabled,
     setReplayGainEnabled: prefs.setReplayGainEnabled,
     audioRoutePreference: prefs.audioRoutePreference,
     setAudioRoutePreference: prefs.setAudioRoutePreference,
     skipIntervalSeconds: prefs.skipIntervalSeconds,
     setSkipIntervalSeconds: prefs.setSkipIntervalSeconds,
+    preservesPitch: prefs.preservesPitch,
+    setPreservesPitch: prefs.setPreservesPitch,
     visualizerEnabled: prefs.visualizerEnabled,
     setVisualizerEnabled: prefs.setVisualizerEnabled,
     equalizerSettings: audioGraph.equalizerSettings,
@@ -400,7 +442,23 @@ export function useMusicAppController() {
   useEffect(() => {
     reconcileQueueBridgeRef.current = engine.reconcileQueueIds;
     sleepExpireBridgeRef.current = engine.handleSleepTimerExpirePlayback;
+    sleepFadeBridgeRef.current = (scale: number) => {
+      try {
+        const handle = getActiveHandle();
+        if (!handle || !engine.currentTrackRef.current) return;
+        const base = effectiveTrackVolume(
+          playerVolumeRef.current,
+          engine.currentTrackRef.current,
+          replayGainEnabledRef.current,
+          isWebGraphConnected(),
+        );
+        handle.setVolume(Math.max(0, Math.min(1, base * scale)));
+      } catch {
+        // Sleep fade volume adjustment is best-effort.
+      }
+    };
     persistSessionBridgeRef.current = sessionPersistence.persistPlaybackSession;
+    saveQueueUndoBridgeRef.current = queueActions.saveQueueUndoSnapshot;
     sortedTracksBridgeRef.current = libraryView.sortedTracks;
     dropScanBridgeRef.current = dropFolder.requestDropFolderScan;
     backgroundPauseBridgeRef.current = engine.pauseForBackgroundTransition;
@@ -495,6 +553,8 @@ export function useMusicAppController() {
     closePlaylistEditor: playlistsAndBatch.closePlaylistEditor,
     isEqualizerOpen: shell.isEqualizerOpen,
     setIsEqualizerOpen: shell.setIsEqualizerOpen,
+    isDrivingModeOpen: shell.isDrivingModeOpen,
+    setIsDrivingModeOpen: shell.setIsDrivingModeOpen,
     isQueueOpen: shell.isQueueOpen,
     closeQueueSheet: () => {
       shell.setIsQueueOpen(false);

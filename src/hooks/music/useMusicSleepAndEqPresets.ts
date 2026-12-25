@@ -17,6 +17,8 @@ interface UseMusicSleepAndEqPresetsParams {
   replayGainEnabledRef: React.RefObject<boolean>;
   equalizerSettings: EqualizerSettings;
   equalizerSettingsRef: React.RefObject<EqualizerSettings>;
+  sleepTimerFadeOut: boolean;
+  onApplySleepFadeScale?: (scale: number) => void;
   onApplyEqualizerSettings: (
     settings: EqualizerSettings,
     activeTrack: Track | null,
@@ -32,6 +34,8 @@ export function useMusicSleepAndEqPresets({
   replayGainEnabledRef,
   equalizerSettings,
   equalizerSettingsRef,
+  sleepTimerFadeOut,
+  onApplySleepFadeScale,
   onApplyEqualizerSettings,
   onSleepTimerExpire,
 }: UseMusicSleepAndEqPresetsParams) {
@@ -50,10 +54,14 @@ export function useMusicSleepAndEqPresets({
 
   const onApplyEqRef = useRef(onApplyEqualizerSettings);
   const onSleepExpireRef = useRef(onSleepTimerExpire);
+  const onSleepFadeScaleRef = useRef(onApplySleepFadeScale);
+  const sleepTimerFadeOutRef = useRef(sleepTimerFadeOut);
   useEffect(() => {
     onApplyEqRef.current = onApplyEqualizerSettings;
     onSleepExpireRef.current = onSleepTimerExpire;
-  }, [onApplyEqualizerSettings, onSleepTimerExpire]);
+    onSleepFadeScaleRef.current = onApplySleepFadeScale;
+    sleepTimerFadeOutRef.current = sleepTimerFadeOut;
+  }, [onApplyEqualizerSettings, onApplySleepFadeScale, onSleepTimerExpire, sleepTimerFadeOut]);
 
   useEffect(() => {
     stopAfterCurrentTrackRef.current = stopAfterCurrentTrack;
@@ -77,7 +85,10 @@ export function useMusicSleepAndEqPresets({
   }, [setNotice]);
 
   useEffect(() => {
-    if (sleepTimerEndsAt === null) return;
+    if (sleepTimerEndsAt === null) {
+      onSleepFadeScaleRef.current?.(1);
+      return;
+    }
     void AsyncStorage.setItem(SLEEP_TIMER_KEY, JSON.stringify(sleepTimerEndsAt)).catch(
       (error: unknown) => setNotice(`Could not save sleep timer: ${errorMessage(error)}`),
     );
@@ -86,10 +97,16 @@ export function useMusicSleepAndEqPresets({
       setSleepTimerRemainingMinutes(
         remainingMs <= 0 ? 0 : Math.ceil(remainingMs / 60_000),
       );
+      if (sleepTimerFadeOutRef.current && remainingMs > 0 && remainingMs <= 10_000) {
+        onSleepFadeScaleRef.current?.(Math.max(0.05, remainingMs / 10_000));
+      } else if (remainingMs > 10_000) {
+        onSleepFadeScaleRef.current?.(1);
+      }
       if (remainingMs <= 0) clearInterval(remainingTimer);
-    }, 1_000);
+    }, 250);
     const timeout = setTimeout(() => {
       onSleepExpireRef.current();
+      onSleepFadeScaleRef.current?.(1);
       setIptvSleepPauseVersion((version) => version + 1);
       setSleepTimerEndsAt(null);
       setSleepTimerMinutes(0);
@@ -102,6 +119,24 @@ export function useMusicSleepAndEqPresets({
       clearTimeout(timeout);
     };
   }, [setNotice, sleepTimerEndsAt]);
+
+  const extendSleepTimer = useCallback(
+    (extraMinutes: number) => {
+      if (!Number.isFinite(extraMinutes) || extraMinutes <= 0) return;
+      setStopAfterCurrentTrack(false);
+      setSleepTimerEndsAt((current) => {
+        const base = current !== null && current > Date.now() ? current : Date.now();
+        const nextEnd = base + extraMinutes * 60_000;
+        const totalRemainingMin = Math.max(1, Math.ceil((nextEnd - Date.now()) / 60_000));
+        setSleepTimerMinutes(totalRemainingMin);
+        setSleepTimerRemainingMinutes(totalRemainingMin);
+        return nextEnd;
+      });
+      onSleepFadeScaleRef.current?.(1);
+      setNotice(`Sleep timer extended by ${extraMinutes} minutes.`);
+    },
+    [setNotice],
+  );
 
   useEffect(() => {
     let active = true;
@@ -266,6 +301,7 @@ export function useMusicSleepAndEqPresets({
     stopAfterCurrentTrackRef,
     isSleepTimerOpen,
     setIsSleepTimerOpen,
+    extendSleepTimer,
     iptvSleepPauseVersion,
     equalizerLoaded,
     customEqPresets,

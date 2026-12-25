@@ -1,4 +1,4 @@
-import { useCallback, useRef } from 'react';
+import { useCallback, useEffect, useRef } from 'react';
 import { Platform } from 'react-native';
 import { AudioManager, type AudioContext, type AudioTagHandle } from 'react-native-audio-api';
 import { type Track } from '../../types/music';
@@ -24,6 +24,9 @@ interface UseMusicTransportControlsParams {
   getPlayerVolume: () => number;
   getPlaybackSpeed: () => number;
   getReplayGainEnabled: () => boolean;
+  getWebGraphConnected: () => boolean;
+  getFadeOnPlayPause: () => boolean;
+  onSaveQueueUndoSnapshot?: (label: string) => void;
   isShuffling: boolean;
   isRepeating: boolean;
   isRepeatAll: boolean;
@@ -72,6 +75,9 @@ export function useMusicTransportControls({
   getPlayerVolume,
   getPlaybackSpeed,
   getReplayGainEnabled,
+  getWebGraphConnected,
+  getFadeOnPlayPause,
+  onSaveQueueUndoSnapshot,
   isShuffling,
   isRepeating,
   isRepeatAll,
@@ -96,6 +102,60 @@ export function useMusicTransportControls({
   applySeekPositionState,
 }: UseMusicTransportControlsParams) {
   const playCommandGenerationRef = useRef(0);
+  const volumeRampIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
+
+  const clearVolumeRamp = useCallback(() => {
+    if (volumeRampIntervalRef.current !== null) {
+      clearInterval(volumeRampIntervalRef.current);
+      volumeRampIntervalRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => clearVolumeRamp, [clearVolumeRamp]);
+
+  const rampHandleVolume = useCallback(
+    (
+      handle: AudioTagHandle | null,
+      fromVolume: number,
+      toVolume: number,
+      durationMs: number,
+      onComplete?: () => void,
+    ) => {
+      clearVolumeRamp();
+      if (!handle || durationMs <= 0) {
+        try {
+          handle?.setVolume(toVolume);
+        } catch {
+          // Volume adjustment is best-effort.
+        }
+        onComplete?.();
+        return;
+      }
+      const steps = 4;
+      const stepMs = Math.max(20, Math.round(durationMs / steps));
+      let step = 0;
+      try {
+        handle.setVolume(fromVolume);
+      } catch {
+        // Best-effort.
+      }
+      volumeRampIntervalRef.current = setInterval(() => {
+        step += 1;
+        const ratio = Math.min(1, step / steps);
+        const nextVol = fromVolume + (toVolume - fromVolume) * ratio;
+        try {
+          handle.setVolume(nextVol);
+        } catch {
+          // Best-effort.
+        }
+        if (step >= steps) {
+          clearVolumeRamp();
+          onComplete?.();
+        }
+      }, stepMs);
+    },
+    [clearVolumeRamp],
+  );
 
   const playTrack = useCallback(
     (
@@ -110,6 +170,7 @@ export function useMusicTransportControls({
         setNotice('This track is unavailable. Restore source access or rescan the folder.');
         return;
       }
+      clearVolumeRamp();
       listening.flushPendingListeningSeconds();
       const activeTrack = getCurrentTrack();
       const currentTime = getCurrentTime();
@@ -119,6 +180,14 @@ export function useMusicTransportControls({
       onPauseIptvIfPlaying();
       crossfade.cancelPendingCrossfade();
       if (queue) {
+        const currentQueue = getPlaybackQueue();
+        if (
+          currentQueue.length > 1 &&
+          (currentQueue.length !== queue.length ||
+            currentQueue.some((item, idx) => item.id !== queue[idx]?.id))
+        ) {
+          onSaveQueueUndoSnapshot?.('replace');
+        }
         const availableTracks = queue.filter((item) => item.id !== track.id);
         setPlaybackQueueSynced(
           isShuffling
@@ -152,7 +221,12 @@ export function useMusicTransportControls({
                 getSlotHandle(crossfade.getActiveAudioSlotSnapshot()) ?? activeHandle;
               targetHandle?.setPlaybackRate(getPlaybackSpeed());
               targetHandle?.setVolume(
-                effectiveTrackVolume(getPlayerVolume(), track, getReplayGainEnabled()),
+                effectiveTrackVolume(
+                  getPlayerVolume(),
+                  track,
+                  getReplayGainEnabled(),
+                  getWebGraphConnected(),
+                ),
               );
               targetHandle?.seekToTime(0);
               targetHandle?.play();
@@ -197,7 +271,12 @@ export function useMusicTransportControls({
         getSlotHandle('b')?.pause();
         getSlotHandle('b')?.setVolume(0);
         getSlotHandle('a')?.setVolume(
-          effectiveTrackVolume(getPlayerVolume(), track, getReplayGainEnabled()),
+          effectiveTrackVolume(
+            getPlayerVolume(),
+            track,
+            getReplayGainEnabled(),
+            getWebGraphConnected(),
+          ),
         );
       } catch {
         // Slot cleanup is best-effort.
@@ -209,17 +288,21 @@ export function useMusicTransportControls({
     [
       audioContext,
       beginNewTrackLoad,
+      clearVolumeRamp,
       crossfade,
       getCurrentTime,
       getCurrentTrack,
+      getPlaybackQueue,
       getPlaybackSpeed,
       getPlayerVolume,
       getReplayGainEnabled,
       getSlotHandle,
+      getWebGraphConnected,
       isShuffling,
       listening,
       markRestartSameTrack,
       onPauseIptvIfPlaying,
+      onSaveQueueUndoSnapshot,
       setActiveSlotHandle,
       setNotice,
       setPlaybackQueueSynced,
@@ -246,6 +329,7 @@ export function useMusicTransportControls({
   const resumeActivePlayback = useCallback(
     (activeTrack: Track | null) => {
       if (!activeTrack) return;
+      clearVolumeRamp();
       onPauseIptvIfPlaying();
       const commandGeneration = ++playCommandGenerationRef.current;
       const targetTrackId = activeTrack.id;
@@ -262,12 +346,24 @@ export function useMusicTransportControls({
         startPlayback: () => {
           const handle = getActiveHandle();
           handle?.setPlaybackRate(getPlaybackSpeed());
+          const targetVol = effectiveTrackVolume(
+            getPlayerVolume(),
+            activeTrack,
+            getReplayGainEnabled(),
+            getWebGraphConnected(),
+          );
           if (!crossfade.hasActiveCrossfadeTimer()) {
-            handle?.setVolume(
-              effectiveTrackVolume(getPlayerVolume(), activeTrack, getReplayGainEnabled()),
-            );
+            if (getFadeOnPlayPause() && targetVol > 0.02) {
+              handle?.setVolume(0);
+              handle?.play();
+              rampHandleVolume(handle, 0, targetVol, 160);
+            } else {
+              handle?.setVolume(targetVol);
+              handle?.play();
+            }
+          } else {
+            handle?.play();
           }
-          handle?.play();
           updateNotification('playing', getCurrentTime(), activeTrack);
         },
       }).catch((error: unknown) => {
@@ -279,16 +375,20 @@ export function useMusicTransportControls({
     },
     [
       audioContext,
+      clearVolumeRamp,
       crossfade,
       getActiveHandle,
       getCurrentTime,
       getCurrentTrack,
+      getFadeOnPlayPause,
       getPlaybackSpeed,
       getPlayerVolume,
       getReplayGainEnabled,
+      getWebGraphConnected,
       markPlaybackPaused,
       markPlaybackResumed,
       onPauseIptvIfPlaying,
+      rampHandleVolume,
       setNotice,
       updateNotification,
     ],
@@ -296,19 +396,62 @@ export function useMusicTransportControls({
 
   const pauseActivePlayback = useCallback(() => {
     playCommandGenerationRef.current += 1;
+    clearVolumeRamp();
     if (crossfade.isCrossfadeBusy()) {
       crossfade.cancelPendingCrossfade();
     } else {
       crossfade.pauseInactiveSlot();
     }
+    const activeTrack = getCurrentTrack();
+    const targetTrackId = activeTrack?.id ?? null;
+    const targetVol = effectiveTrackVolume(
+      getPlayerVolume(),
+      activeTrack,
+      getReplayGainEnabled(),
+      getWebGraphConnected(),
+    );
+    const wasPlaying = isPlaying();
     markPlaybackPaused();
-    try {
-      getActiveHandle()?.pause();
-    } catch {
-      // Pausing active playback is best-effort if the handle rejects it.
+    const handle = getActiveHandle();
+    if (getFadeOnPlayPause() && wasPlaying && handle && targetVol > 0.02) {
+      const commandGen = playCommandGenerationRef.current;
+      rampHandleVolume(handle, targetVol, 0, 140, () => {
+        if (
+          commandGen !== playCommandGenerationRef.current ||
+          getCurrentTrack()?.id !== targetTrackId
+        ) {
+          return;
+        }
+        try {
+          handle.pause();
+          handle.setVolume(targetVol);
+        } catch {
+          // Pausing active playback is best-effort.
+        }
+      });
+    } else {
+      try {
+        handle?.pause();
+      } catch {
+        // Pausing active playback is best-effort if the handle rejects it.
+      }
     }
     updateNotification('paused', getCurrentTime());
-  }, [crossfade, getActiveHandle, getCurrentTime, markPlaybackPaused, updateNotification]);
+  }, [
+    clearVolumeRamp,
+    crossfade,
+    getActiveHandle,
+    getCurrentTime,
+    getCurrentTrack,
+    getFadeOnPlayPause,
+    getPlayerVolume,
+    getReplayGainEnabled,
+    getWebGraphConnected,
+    isPlaying,
+    markPlaybackPaused,
+    rampHandleVolume,
+    updateNotification,
+  ]);
 
   const togglePlayback = useCallback(() => {
     const activeTrack = getCurrentTrack();
@@ -346,6 +489,7 @@ export function useMusicTransportControls({
   const seekTo = useCallback(
     (position: number) => {
       try {
+        clearVolumeRamp();
         const duration = getDuration();
         const clampedPosition = Number.isFinite(position)
           ? Math.max(0, duration > 0 ? Math.min(position, duration) : position)
@@ -353,8 +497,15 @@ export function useMusicTransportControls({
         listening.flushPendingListeningSeconds();
         if (crossfade.isCrossfadeBusy()) {
           crossfade.cancelPendingCrossfade();
+        }
+        if (!crossfade.hasActiveCrossfadeTimer()) {
           getActiveHandle()?.setVolume(
-            effectiveTrackVolume(getPlayerVolume(), getCurrentTrack(), getReplayGainEnabled()),
+            effectiveTrackVolume(
+              getPlayerVolume(),
+              getCurrentTrack(),
+              getReplayGainEnabled(),
+              getWebGraphConnected(),
+            ),
           );
         }
         applySeekPositionState(clampedPosition);
@@ -368,12 +519,14 @@ export function useMusicTransportControls({
     },
     [
       applySeekPositionState,
+      clearVolumeRamp,
       crossfade,
       getActiveHandle,
       getCurrentTrack,
       getDuration,
       getPlayerVolume,
       getReplayGainEnabled,
+      getWebGraphConnected,
       isNotificationActive,
       isPlaying,
       listening,

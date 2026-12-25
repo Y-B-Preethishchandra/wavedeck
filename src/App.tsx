@@ -8,6 +8,8 @@ import { NowPlayingSheet } from './components/music/nowPlaying/NowPlayingSheet';
 import { SLEEP_TIMER_KEY } from './constants/music';
 import { useMusicAppController } from './hooks/music/useMusicAppController';
 import { normalizeAbLoopBounds } from './utils/music/musicUtils';
+import { nextAvailableQueueIndex } from './utils/music/playbackState';
+import { type Track } from './types/music';
 
 function MusicPlayer() {
   const c = useMusicAppController();
@@ -16,6 +18,8 @@ function MusicPlayer() {
     setNotice,
     isPlayerOpen,
     setIsPlayerOpen,
+    setIsSettingsOpen,
+    setIsIptvTab,
     isQueueOpen,
     setIsQueueOpen,
     isAddingQueueTracks,
@@ -24,6 +28,8 @@ function MusicPlayer() {
     setDraggingQueueTrackId,
     isEqualizerOpen,
     setIsEqualizerOpen,
+    isDrivingModeOpen,
+    setIsDrivingModeOpen,
     trackOptionsTrack,
     setTrackOptionsTrack,
     detailsTrack,
@@ -44,6 +50,14 @@ function MusicPlayer() {
     changeEqualizerSettings,
   } = c;
 
+  const upNextIndex = nextAvailableQueueIndex(
+    engine.playbackQueue,
+    engine.currentTrack?.id,
+    1,
+    prefs.isRepeatAll,
+  );
+  const upNextTrack = upNextIndex >= 0 ? engine.playbackQueue[upNextIndex] ?? null : null;
+
   return (
     <SafeAreaView style={styles.safeArea} edges={['top', 'left', 'right']}>
       <StatusBar style={isLightTheme ? 'dark' : 'light'} />
@@ -61,6 +75,7 @@ function MusicPlayer() {
         playerTheme={prefs.playerTheme}
         playback={engine.playback}
         playbackSpeed={prefs.playbackSpeed}
+        preservesPitch={prefs.preservesPitch}
         playerVolume={prefs.playerVolume}
         isShuffling={prefs.isShuffling}
         isRepeating={prefs.isRepeating}
@@ -68,7 +83,9 @@ function MusicPlayer() {
         sleepTimerEndsAt={prefs.sleepTimerEndsAt}
         sleepTimerRemainingMinutes={prefs.sleepTimerRemainingMinutes}
         playbackQueueLength={engine.playbackQueue.length}
-        equalizerLoaded={prefs.equalizerLoaded}
+        equalizerLoaded={
+          Platform.OS === 'web' ? audioGraph.audioContext !== null : prefs.equalizerLoaded
+        }
         onClose={() => setIsPlayerOpen(false)}
         onOpenSleepTimer={() => prefs.setIsSleepTimerOpen(true)}
         onOpenQueue={() => {
@@ -76,8 +93,8 @@ function MusicPlayer() {
           setIsQueueOpen(true);
         }}
         onOpenEqualizer={() => {
-          if (Platform.OS === 'web') {
-            setNotice('Equalizer processing is available in the iOS and Android apps.');
+          if (Platform.OS === 'web' && audioGraph.audioContext === null) {
+            setNotice('Web Audio equalizer is unsupported in this browser.');
           } else {
             setIsEqualizerOpen(true);
           }
@@ -85,6 +102,7 @@ function MusicPlayer() {
         onSeek={engine.seekTo}
         onVolumeChange={prefs.changeVolume}
         onPlaybackSpeedChange={prefs.setPlaybackSpeed}
+        onTogglePreservesPitch={() => prefs.setPreservesPitch((v) => !v)}
         onToggleShuffle={queueActions.toggleShuffle}
         onPrevious={() => engine.handleSkipPress(-1)}
         onPreviousPressIn={engine.handleSkipPressIn}
@@ -155,6 +173,29 @@ function MusicPlayer() {
         visualizerEnabled={prefs.visualizerEnabled}
         onToggleVisualizer={() => prefs.setVisualizerEnabled((v) => !v)}
         getSpectrumBins={audioGraph.getSpectrumBins}
+        upNextTrack={upNextTrack}
+        reduceMotion={prefs.reduceMotion}
+        onGoToArtist={(track) => {
+          setIsPlayerOpen(false);
+          setIsSettingsOpen(false);
+          setIsIptvTab(false);
+          libraryView.navigateToArtist(track);
+        }}
+        onGoToAlbum={(track) => {
+          setIsPlayerOpen(false);
+          setIsSettingsOpen(false);
+          setIsIptvTab(false);
+          libraryView.navigateToAlbum(track);
+        }}
+        onOpenTrackOptions={(track) => {
+          setIsPlayerOpen(false);
+          setTrackOptionsTrack(track);
+        }}
+        onOpenDrivingMode={() => {
+          setIsPlayerOpen(false);
+          setIsDrivingModeOpen(true);
+        }}
+        onNotice={setNotice}
       />
 
       <MusicModals
@@ -173,6 +214,7 @@ function MusicPlayer() {
         onCloseQueue={() => setIsQueueOpen(false)}
         onToggleAddingQueueTracks={() => setIsAddingQueueTracks((value) => !value)}
         onClearQueue={() => {
+          queueActions.saveQueueUndoSnapshot('clear');
           engine.flushPendingListeningSeconds();
           engine.clearCurrentPlayback(true);
           engine.setPlaybackQueueSynced([]);
@@ -184,6 +226,12 @@ function MusicPlayer() {
         onMoveQueueTrack={queueActions.moveQueueTrack}
         onQueueDragStateChange={setDraggingQueueTrackId}
         onRemoveQueueTrack={queueActions.removeQueueTrack}
+        onJumpToQueueTrack={(track) => {
+          engine.playTrack(track, engine.playbackQueue);
+          setIsQueueOpen(false);
+        }}
+        onUndoQueueChange={queueActions.undoQueueChange}
+        canUndoQueueChange={queueActions.previousQueueSnapshot !== null}
         onSaveQueueAsPlaylist={() => void queueActions.saveQueueAsPlaylist()}
         trackOptionsTrack={trackOptionsTrack}
         onCloseTrackOptions={() => setTrackOptionsTrack(null)}
@@ -254,8 +302,10 @@ function MusicPlayer() {
         }
         isMetadataEditorOpen={playlistsAndBatch.isMetadataEditorOpen}
         metadataEditorFields={playlistsAndBatch.metadataEditorFields}
+        isLookingUpOnlineMetadata={playlistsAndBatch.isLookingUpMetadata}
         onCloseMetadataEditor={() => playlistsAndBatch.setIsMetadataEditorOpen(false)}
         onMetadataEditorFieldsChange={playlistsAndBatch.setMetadataEditorFields}
+        onLookupOnlineMetadata={() => void playlistsAndBatch.lookupTrackTagsOnline()}
         onSaveMetadataEditor={() => void playlistsAndBatch.saveMetadataEditor()}
         isPlaylistEditorOpen={playlistsAndBatch.isPlaylistEditorOpen}
         isEditingExistingPlaylist={Boolean(playlistsAndBatch.playlistEditorId)}
@@ -273,13 +323,20 @@ function MusicPlayer() {
         onAutoPruneDuplicates={() => void trackCrud.autoPruneDuplicates()}
         onKeepDuplicateTrack={trackCrud.keepDuplicateTrack}
         isSmartBuilderOpen={playlistsAndBatch.isSmartBuilderOpen}
+        isEditingSmartPlaylist={Boolean(playlistsAndBatch.editingSmartPlaylistId)}
         smartBuilderName={playlistsAndBatch.smartBuilderName}
         smartBuilderMatchAll={playlistsAndBatch.smartBuilderMatchAll}
         smartBuilderRules={playlistsAndBatch.smartBuilderRules}
+        smartBuilderSortBy={playlistsAndBatch.smartBuilderSortBy}
+        smartBuilderSortDirection={playlistsAndBatch.smartBuilderSortDirection}
+        smartBuilderLimit={playlistsAndBatch.smartBuilderLimit}
         onCloseSmartBuilder={() => playlistsAndBatch.setIsSmartBuilderOpen(false)}
         onSmartBuilderNameChange={playlistsAndBatch.setSmartBuilderName}
         onSmartBuilderMatchAllChange={playlistsAndBatch.setSmartBuilderMatchAll}
         onSmartBuilderRulesChange={playlistsAndBatch.setSmartBuilderRules}
+        onSmartBuilderSortByChange={playlistsAndBatch.setSmartBuilderSortBy}
+        onSmartBuilderSortDirectionChange={playlistsAndBatch.setSmartBuilderSortDirection}
+        onSmartBuilderLimitChange={playlistsAndBatch.setSmartBuilderLimit}
         onSaveSmartPlaylist={playlistsAndBatch.saveSmartPlaylist}
         batchPlaylistModalOpen={playlistsAndBatch.batchPlaylistModalOpen}
         selectedCount={playlistsAndBatch.selectedTrackIds.size}
@@ -290,11 +347,16 @@ function MusicPlayer() {
         batchTagDraft={playlistsAndBatch.batchTagDraft}
         onCloseBatchMetadataModal={() => playlistsAndBatch.setBatchMetadataModalOpen(false)}
         onBatchTagDraftChange={playlistsAndBatch.setBatchTagDraft}
+        onBatchCleanupTags={(action) => void playlistsAndBatch.batchCleanupTags(action)}
         onSaveBatchMetadata={() => void playlistsAndBatch.saveBatchMetadata()}
         isSleepTimerOpen={prefs.isSleepTimerOpen}
         sleepTimerMinutes={prefs.sleepTimerMinutes}
+        sleepTimerEndsAt={prefs.sleepTimerEndsAt}
         stopAfterCurrentTrack={prefs.stopAfterCurrentTrack}
+        sleepTimerFadeOut={prefs.sleepTimerFadeOut}
         onCloseSleepTimer={() => prefs.setIsSleepTimerOpen(false)}
+        onExtendSleepTimer={prefs.extendSleepTimer}
+        onToggleSleepTimerFadeOut={() => prefs.setSleepTimerFadeOut((v) => !v)}
         onToggleStopAfterTrack={() => {
           const next = !prefs.stopAfterCurrentTrack;
           prefs.setStopAfterCurrentTrack(next);
@@ -326,6 +388,27 @@ function MusicPlayer() {
             minutes > 0 ? `Sleep timer set for ${minutes} minutes.` : 'Sleep timer canceled.',
           );
           prefs.setIsSleepTimerOpen(false);
+        }}
+        isDrivingModeOpen={isDrivingModeOpen}
+        drivingPlayback={engine.playback}
+        skipIntervalSeconds={prefs.skipIntervalSeconds}
+        onCloseDrivingMode={() => setIsDrivingModeOpen(false)}
+        onDrivingTogglePlayback={engine.togglePlayback}
+        onDrivingPrevious={() => engine.handleSkipPress(-1)}
+        onDrivingNext={() => engine.handleSkipPress(1)}
+        onDrivingSeek={engine.seekTo}
+        onDrivingToggleFavorite={() => {
+          if (engine.currentTrack) trackCrud.toggleTrackFavorite(engine.currentTrack);
+        }}
+        onDrivingShuffleLibrary={() => {
+          const playable = persistence.tracks.filter((t) => t.unavailable !== true);
+          queueActions.startShuffle(playable);
+        }}
+        onDrivingPlayPlaylist={(playlist) => {
+          const list = playlist.trackIds
+            .map((id) => libraryView.tracksById.get(id))
+            .filter((t): t is Track => Boolean(t && t.unavailable !== true));
+          if (list[0]) engine.playTrack(list[0], list);
         }}
         isEqualizerOpen={isEqualizerOpen}
         equalizerSettings={audioGraph.equalizerSettings}

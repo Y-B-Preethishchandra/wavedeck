@@ -3,6 +3,8 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Platform } from 'react-native';
 import {
   LIBRARY_KEY,
+  MAX_PLAY_HISTORY_ENTRIES,
+  PLAY_HISTORY_KEY,
   PLAYLISTS_KEY,
   SMART_PLAYLISTS_KEY,
   THEME_KEY,
@@ -22,6 +24,7 @@ import {
   webTrackUri,
 } from '../../services/storage/webAudioLibrary';
 import {
+  type PlayHistoryEntry,
   type Playlist,
   type SmartPlaylist,
   type Track,
@@ -49,6 +52,8 @@ export function useMusicPersistence({
   const [playlistsReady, setPlaylistsReady] = useState(false);
   const [smartPlaylists, setSmartPlaylists] = useState<SmartPlaylist[]>([]);
   const [smartPlaylistsLoaded, setSmartPlaylistsLoaded] = useState(false);
+  const [playHistory, setPlayHistory] = useState<PlayHistoryEntry[]>([]);
+  const [playHistoryLoaded, setPlayHistoryLoaded] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
 
   const tracksRef = useRef<Track[]>([]);
@@ -248,6 +253,55 @@ export function useMusicPersistence({
 
   useEffect(() => {
     let active = true;
+    void AsyncStorage.getItem(PLAY_HISTORY_KEY)
+      .then((saved) => {
+        if (!active || !saved) return;
+        const parsed: unknown = JSON.parse(saved);
+        if (Array.isArray(parsed)) {
+          const valid = parsed.filter(
+            (item): item is PlayHistoryEntry =>
+              typeof item === 'object' &&
+              item !== null &&
+              typeof (item as Partial<PlayHistoryEntry>).trackId === 'string' &&
+              typeof (item as Partial<PlayHistoryEntry>).playedAt === 'number' &&
+              Number.isFinite((item as Partial<PlayHistoryEntry>).playedAt),
+          );
+          setPlayHistory(valid.slice(0, MAX_PLAY_HISTORY_ENTRIES));
+        }
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        if (active) setPlayHistoryLoaded(true);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!playHistoryLoaded) return;
+    void AsyncStorage.setItem(PLAY_HISTORY_KEY, JSON.stringify(playHistory)).catch(
+      () => undefined,
+    );
+  }, [playHistory, playHistoryLoaded]);
+
+  const recordPlayHistory = useCallback((trackId: string) => {
+    const now = Date.now();
+    setPlayHistory((current) => {
+      const top = current[0];
+      if (top && top.trackId === trackId && now - top.playedAt < 5_000) {
+        return current;
+      }
+      return [{ trackId, playedAt: now }, ...current].slice(0, MAX_PLAY_HISTORY_ENTRIES);
+    });
+  }, []);
+
+  const clearPlayHistory = useCallback(() => {
+    setPlayHistory([]);
+  }, []);
+
+  useEffect(() => {
+    let active = true;
     let loadSucceeded = false;
     const load = withMusicStorageLock(async () => {
       const saved = await AsyncStorage.getItem(PLAYLISTS_KEY);
@@ -343,6 +397,10 @@ export function useMusicPersistence({
     replacePlaylistsState,
     smartPlaylists,
     setSmartPlaylists,
+    playHistory,
+    setPlayHistory,
+    recordPlayHistory,
+    clearPlayHistory,
     isLoading,
     makeWebObjectUrl,
     revokeWebObjectUrl,

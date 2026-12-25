@@ -196,4 +196,36 @@ export const nowPlayingExtraStyles = StyleSheet.create({
     fontWeight: '800',
     fontVariant: ['tabular-nums'],
   },
+  lyricsScroller: {
+    maxHeight: 230,
+  },
+  albumSubline: {
+    fontSize: 12,
+    marginTop: 4,
+    textAlign: 'center',
+  },
+  upNextCard: {
+    width: '100%',
+    borderRadius: 12,
+    borderWidth: 1,
+    marginBottom: 10,
+  },
+  upNextContent: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    gap: 8,
+  },
+  upNextText: {
+    flex: 1,
+    fontSize: 11,
+    fontWeight: '600',
+  },
+  upNextLabel: {
+    fontSize: 9,
+    fontWeight: '900',
+    letterSpacing: 1,
+  },
 });

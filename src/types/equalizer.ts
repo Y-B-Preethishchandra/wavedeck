@@ -2,6 +2,8 @@ export type EqualizerSettings = {
   enabled: boolean;
   bands: number[];
   preampDb?: number;
+  mono?: boolean;
+  balance?: number;
 };
 
 export const EQUALIZER_BANDS = [
@@ -37,6 +39,12 @@ export function isEqualizerSettings(value: unknown): value is EqualizerSettings 
       (typeof settings.preampDb === 'number' &&
         Number.isFinite(settings.preampDb) &&
         settings.preampDb >= -12 &&
-        settings.preampDb <= 12))
+        settings.preampDb <= 12)) &&
+    (settings.mono === undefined || typeof settings.mono === 'boolean') &&
+    (settings.balance === undefined ||
+      (typeof settings.balance === 'number' &&
+        Number.isFinite(settings.balance) &&
+        settings.balance >= -1 &&
+        settings.balance <= 1))
   );
 }

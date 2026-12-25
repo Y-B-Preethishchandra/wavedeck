@@ -3,10 +3,18 @@ import assert from 'node:assert/strict';
 
 import {
   DEFAULT_SMART_PLAYLISTS,
+  duplicateSmartPlaylistAsCustom,
   evaluateSmartPlaylist,
   isSmartPlaylist,
   pickBestDuplicateKeeper,
 } from '../src/utils/music/smartPlaylists';
+import {
+  applyBatchTagCleanup,
+  parseFilenameTags,
+  toSmartTitleCase,
+} from '../src/utils/music/tagCleanup';
+import { isEqualizerSettings } from '../src/types/equalizer';
+import reviewHelpers from '../src/utils/reviewHelpers.cjs';
 import { isTrack } from '../src/utils/music/musicUtils';
 import { parseM3u } from '../src/utils/iptv/playlist';
 import {
@@ -436,4 +444,172 @@ test('smart playlist validator and evaluator preserve forward compatibility for 
     matched.map((t) => t.id),
     ['fav'],
   );
+});
+
+test('isEqualizerSettings supports mono and balance with backward compatibility and strict bounds', () => {
+  assert.equal(
+    isEqualizerSettings({ enabled: true, bands: [0, 0, 0, 0, 0] }),
+    true,
+  );
+  assert.equal(
+    isEqualizerSettings({
+      enabled: true,
+      bands: [2, 0, -1, 1, 3],
+      preampDb: -2,
+      mono: true,
+      balance: -0.5,
+    }),
+    true,
+  );
+  assert.equal(
+    isEqualizerSettings({
+      enabled: true,
+      bands: [0, 0, 0, 0, 0],
+      balance: 1.5,
+    }),
+    false,
+  );
+  assert.equal(
+    isEqualizerSettings({
+      enabled: true,
+      bands: [0, 0, 0, 0, 0],
+      mono: 'yes' as never,
+    }),
+    false,
+  );
+});
+
+test('smart playlists support sorting, limit, duplicating, and forward-compatible unknown sortBy', () => {
+  const tracks: Track[] = [
+    makeTrack({ id: 'a', title: 'Alpha', artist: 'Zed', playCount: 2, bpm: 95 }),
+    makeTrack({ id: 'b', title: 'Beta', artist: 'Amy', playCount: 9, bpm: 130 }),
+    makeTrack({ id: 'c', title: 'Gamma', artist: 'Bob', playCount: 5, bpm: 110 }),
+  ];
+
+  const sortedByPlays = evaluateSmartPlaylist(
+    {
+      id: 'sp-plays',
+      name: 'Top Plays',
+      matchAll: false,
+      rules: [{ field: 'minPlays', value: 1 }],
+      sortBy: 'playCount',
+      sortDirection: 'descending',
+      limit: 2,
+      createdAt: 1,
+      updatedAt: 1,
+    },
+    tracks,
+  );
+  assert.deepEqual(
+    sortedByPlays.map((t) => t.id),
+    ['b', 'c'],
+  );
+
+  const duplicated = duplicateSmartPlaylistAsCustom(DEFAULT_SMART_PLAYLISTS[0], 1234);
+  assert.equal(duplicated.builtIn, false);
+  assert.match(duplicated.name, /\(Copy\)$/);
+
+  const futureSort = {
+    id: 'sp-future-sort',
+    name: 'Future Sort',
+    matchAll: true,
+    rules: [{ field: 'minPlays', value: 1 }],
+    sortBy: 'futureEnergyScore',
+    createdAt: 1,
+    updatedAt: 1,
+  };
+  assert.equal(isSmartPlaylist(futureSort), true);
+  assert.equal(evaluateSmartPlaylist(futureSort as never, tracks).length, 3);
+});
+
+test('batch tag cleanup helpers trim whitespace, fix Title Case, and parse filenames', () => {
+  assert.equal(toSmartTitleCase('  the dark SIDE   of the MOON '), 'The Dark SIDE of the MOON');
+  assert.deepEqual(parseFilenameTags('03 - Daft Punk - Digital Love.mp3'), {
+    trackNumber: 3,
+    artist: 'Daft Punk',
+    title: 'Digital Love',
+  });
+  assert.deepEqual(parseFilenameTags('07. Midnight_City.flac'), {
+    trackNumber: 7,
+    title: 'Midnight City',
+  });
+
+  const dirty = makeTrack({
+    fileName: '04 - Massive Attack - Teardrop.mp3',
+    title: '  teardrop  in   the rain ',
+    artist: '  massive   attack ',
+    album: '  mezzanine ',
+  });
+  const trimmed = applyBatchTagCleanup(dirty, 'trim');
+  assert.equal(trimmed.title, 'teardrop in the rain');
+  assert.equal(trimmed.artist, 'massive attack');
+  assert.equal(trimmed.album, 'mezzanine');
+
+  const cased = applyBatchTagCleanup(trimmed, 'titleCase');
+  assert.equal(cased.title, 'Teardrop in the Rain');
+  assert.equal(cased.artist, 'Massive Attack');
+  assert.equal(cased.album, 'Mezzanine');
+
+  const parsed = applyBatchTagCleanup(
+    makeTrack({ fileName: '04 - Massive Attack - Teardrop.mp3', title: 'Track04', artist: 'Unknown' }),
+    'parseFilename',
+  );
+  assert.equal(parsed.trackNumber, 4);
+  assert.equal(parsed.artist, 'Massive Attack');
+  assert.equal(parsed.title, 'Teardrop');
+});
+
+test('equal-power crossfade curve preserves constant power and unified backup preserves playHistory and playback settings', () => {
+  const linearMid = reviewHelpers.crossfadeGains(1500, 3000, 'linear');
+  assert.equal(linearMid.outgoing, 0.5);
+  assert.equal(linearMid.incoming, 0.5);
+
+  const eqPowerMid = reviewHelpers.crossfadeGains(1500, 3000, 'equalPower');
+  const sumSquares = eqPowerMid.outgoing ** 2 + eqPowerMid.incoming ** 2;
+  assert.ok(Math.abs(sumSquares - 1) < 1e-6);
+
+  const payload = buildUnifiedBackupPayload({
+    tracks: [],
+    playlists: [],
+    smartPlaylists: [],
+    customEqPresets: [],
+    playHistory: [{ trackId: 't1', playedAt: 1_700_000_000_000 }],
+    appSettings: {
+      crossfadeCurve: 'equalPower',
+      fadeOnPlayPause: true,
+      sleepTimerFadeOut: false,
+      preservesPitch: false,
+      equalizerSettings: {
+        enabled: true,
+        bands: [0, 0, 0, 0, 0],
+        mono: true,
+        balance: -0.25,
+      },
+    },
+    iptv: {
+      sources: [],
+      guides: [],
+      favoriteChannelIds: [],
+      settings: { theme: 'dark' } as never,
+      reminders: [],
+    },
+  });
+
+  const restored = parseUnifiedBackupPayload(
+    JSON.stringify({
+      ...payload,
+      playHistory: [
+        { trackId: 't1', playedAt: 1_700_000_000_000 },
+        { trackId: 'bad', playedAt: 'nope' },
+      ],
+    }),
+  );
+  assert.equal(restored.playHistory?.length, 1);
+  assert.equal(restored.playHistory?.[0].trackId, 't1');
+  assert.equal(restored.appSettings?.crossfadeCurve, 'equalPower');
+  assert.equal(restored.appSettings?.fadeOnPlayPause, true);
+  assert.equal(restored.appSettings?.sleepTimerFadeOut, false);
+  assert.equal(restored.appSettings?.preservesPitch, false);
+  assert.equal(restored.appSettings?.equalizerSettings?.mono, true);
+  assert.equal(restored.appSettings?.equalizerSettings?.balance, -0.25);
 });

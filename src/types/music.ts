@@ -40,15 +40,32 @@ export type SmartPlaylistRule = {
   value?: string | number | boolean;
 };
 
+export type SmartPlaylistSortBy =
+  | 'default'
+  | 'name'
+  | 'artist'
+  | 'addedAt'
+  | 'playCount'
+  | 'lastPlayedAt'
+  | 'bpm'
+  | 'random';
+
 export type SmartPlaylist = {
   id: string;
   name: string;
   matchAll: boolean;
   rules: SmartPlaylistRule[];
   limit?: number;
+  sortBy?: SmartPlaylistSortBy;
+  sortDirection?: 'ascending' | 'descending';
   builtIn?: boolean;
   createdAt: number;
   updatedAt: number;
+};
+
+export type PlayHistoryEntry = {
+  trackId: string;
+  playedAt: number;
 };
 
 export type Track = {
@@ -153,6 +170,8 @@ export type CollectionMode = Exclude<
 >;
 
 export type SortMode =
+  | 'playlistOrder'
+  | 'albumOrder'
   | 'name'
   | 'artist'
   | 'album'
@@ -188,6 +207,13 @@ export type Playlist = {
 };
 
 export type LibraryListItem =
-  | { kind: 'track'; track: Track }
+  | {
+      kind: 'track';
+      track: Track;
+      displayIndex?: number;
+      playedAt?: number;
+      historyKey?: string;
+    }
+  | { kind: 'discHeader'; id: string; discNumber: number }
   | { kind: 'group'; group: LibraryGroup }
   | { kind: 'playlist'; playlist: Playlist };

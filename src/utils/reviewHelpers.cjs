@@ -24,9 +24,13 @@ function normalizeRepeatMode(mode) {
   return mode === 'one' || mode === 'all' ? mode : 'off';
 }
 
-function crossfadeGains(elapsedMs, durationMs) {
+function crossfadeGains(elapsedMs, durationMs, curve = 'linear') {
   const safeDuration = Math.max(1, durationMs);
   const ratio = Math.max(0, Math.min(1, elapsedMs / safeDuration));
+  if (curve === 'equalPower') {
+    const angle = ratio * (Math.PI / 2);
+    return { outgoing: Math.cos(angle), incoming: Math.sin(angle) };
+  }
   return { outgoing: 1 - ratio, incoming: ratio };
 }
 

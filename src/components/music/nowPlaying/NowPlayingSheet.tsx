@@ -1,13 +1,15 @@
 import Slider from '@react-native-community/slider';
 import { useEffect, useMemo, useState } from 'react';
-import { Modal, Platform, ScrollView, Text, View } from 'react-native';
+import { Modal, PanResponder, Platform, ScrollView, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import GlassSurface from '../../common/GlassSurface';
 import Pressable from '../../common/TVFocusablePressable';
+import { FINE_PLAYBACK_SPEEDS } from '../../../constants/music';
 import { THEME_COLORS, type ThemeMode } from '../../../constants/theme';
 import type { LrcLine, Track } from '../../../types/music';
 import { getTrackArtworkUri } from '../../../utils/music/musicUtils';
+import MusicCastControls from '../MusicCastControls';
 import { Artwork, ProgressBar } from '../PlaybackPrimitives';
 import { NowPlayingFeatureStrip, NowPlayingTransport } from './NowPlayingControls';
 import { NowPlayingLyricsAndBookmarks } from './NowPlayingLyricsAndBookmarks';
@@ -23,6 +25,7 @@ export function NowPlayingSheet({
   playerTheme,
   playback,
   playbackSpeed,
+  preservesPitch = true,
   playerVolume,
   isShuffling,
   isRepeating,
@@ -38,6 +41,7 @@ export function NowPlayingSheet({
   onSeek,
   onVolumeChange,
   onPlaybackSpeedChange,
+  onTogglePreservesPitch,
   onToggleShuffle,
   onPrevious,
   onPreviousPressIn,
@@ -64,6 +68,13 @@ export function NowPlayingSheet({
   visualizerEnabled = false,
   onToggleVisualizer,
   getSpectrumBins,
+  upNextTrack = null,
+  reduceMotion = false,
+  onGoToArtist,
+  onGoToAlbum,
+  onOpenTrackOptions,
+  onOpenDrivingMode,
+  onNotice,
 }: {
   visible: boolean;
   track: Track | null;
@@ -78,6 +89,7 @@ export function NowPlayingSheet({
   playerTheme: 'lime' | 'violet' | 'sunset' | 'ocean';
   playback: { currentTime: number; duration: number; playing: boolean };
   playbackSpeed: number;
+  preservesPitch?: boolean;
   playerVolume: number;
   isShuffling: boolean;
   isRepeating: boolean;
@@ -93,6 +105,7 @@ export function NowPlayingSheet({
   onSeek: (position: number) => void;
   onVolumeChange: (value: number) => void;
   onPlaybackSpeedChange: (speed: number) => void;
+  onTogglePreservesPitch?: () => void;
   onToggleShuffle: () => void;
   onPrevious: () => void;
   onPreviousPressIn: () => void;
@@ -119,6 +132,13 @@ export function NowPlayingSheet({
   visualizerEnabled?: boolean;
   onToggleVisualizer?: () => void;
   getSpectrumBins?: () => number[];
+  upNextTrack?: Track | null;
+  reduceMotion?: boolean;
+  onGoToArtist?: (track: Track) => void;
+  onGoToAlbum?: (track: Track) => void;
+  onOpenTrackOptions?: (track: Track) => void;
+  onOpenDrivingMode?: () => void;
+  onNotice?: (message: string) => void;
 }) {
   const [showLyrics, setShowLyrics] = useState(false);
   const [spectrumBins, setSpectrumBins] = useState<number[]>(() =>
@@ -190,6 +210,27 @@ export function NowPlayingSheet({
     [isLight],
   );
   const hasAnyLyrics = lrcLines.length > 0 || Boolean(track?.lyrics?.trim());
+  const artworkPanResponder = useMemo(
+    () =>
+      PanResponder.create({
+        onMoveShouldSetPanResponder: (_, gesture) =>
+          !Platform.isTV && (Math.abs(gesture.dx) > 18 || gesture.dy > 20),
+        onPanResponderRelease: (_, gesture) => {
+          if (gesture.dy > 52 && Math.abs(gesture.dy) > Math.abs(gesture.dx) * 1.2) {
+            onClose();
+            return;
+          }
+          if (gesture.dx < -48 && Math.abs(gesture.dx) > Math.abs(gesture.dy) * 1.2) {
+            onNext();
+            return;
+          }
+          if (gesture.dx > 48 && Math.abs(gesture.dx) > Math.abs(gesture.dy) * 1.2) {
+            onPrevious();
+          }
+        },
+      }),
+    [onClose, onNext, onPrevious],
+  );
   const playerThemes = {
     lime: '#D6F36A',
     violet: '#A99AE8',
@@ -267,8 +308,8 @@ export function NowPlayingSheet({
             <Pressable
               accessibilityRole="button"
               accessibilityLabel={
-                Platform.OS === 'web'
-                  ? 'Equalizer is unavailable in the web player'
+                Platform.OS === 'web' && !equalizerLoaded
+                  ? 'Equalizer is loading'
                   : 'Open equalizer'
               }
               accessibilityState={{ disabled: !equalizerLoaded }}
@@ -278,6 +319,37 @@ export function NowPlayingSheet({
             >
               <Text style={styles.equalizerButtonIcon}>♫</Text>
             </Pressable>
+            {onOpenDrivingMode && (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Open driving mode"
+                onPress={onOpenDrivingMode}
+                style={styles.queueButton}
+              >
+                <Text style={styles.equalizerButtonIcon}>◎</Text>
+              </Pressable>
+            )}
+            {track && onOpenTrackOptions && (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={`More options for ${track.title}`}
+                onPress={() => onOpenTrackOptions(track)}
+                style={styles.queueButton}
+              >
+                <Text style={styles.equalizerButtonIcon}>⋯</Text>
+              </Pressable>
+            )}
+            {track && (
+              <MusicCastControls
+                trackId={track.id}
+                trackTitle={track.title}
+                trackArtist={track.artist}
+                trackAlbum={track.album}
+                trackUri={track.uri}
+                tintColor={colors.accent}
+                onNotice={onNotice}
+              />
+            )}
           </View>
         </View>
 
@@ -286,27 +358,57 @@ export function NowPlayingSheet({
           showsVerticalScrollIndicator={false}
         >
           {track && (
-            <GlassSurface
-              light={isLight}
-              contentStyle={styles.artworkFrameContent}
-              intensity={30}
-              style={styles.artworkFrame}
-            >
-              <Artwork
-                seed={track.id}
-                size={artworkSize - 18}
-                uri={getTrackArtworkUri(track)}
-                styles={styles}
-              />
-            </GlassSurface>
+            <View {...(Platform.isTV ? {} : artworkPanResponder.panHandlers)}>
+              <GlassSurface
+                light={isLight}
+                contentStyle={styles.artworkFrameContent}
+                intensity={30}
+                style={styles.artworkFrame}
+              >
+                <Artwork
+                  seed={track.id}
+                  size={artworkSize - 18}
+                  uri={getTrackArtworkUri(track)}
+                  styles={styles}
+                />
+              </GlassSurface>
+            </View>
           )}
           <View style={styles.nowPlayingInfo}>
             <Text numberOfLines={2} style={styles.nowPlayingTitle}>
               {track?.title}
             </Text>
-            <Text numberOfLines={1} style={styles.nowPlayingArtist}>
-              {track?.artist}
-            </Text>
+            {track && onGoToArtist ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={`Open artist ${track.artist}`}
+                onPress={() => onGoToArtist(track)}
+              >
+                <Text numberOfLines={1} style={[styles.nowPlayingArtist, { textDecorationLine: 'underline' }]}>
+                  {track.artist}
+                </Text>
+              </Pressable>
+            ) : (
+              <Text numberOfLines={1} style={styles.nowPlayingArtist}>
+                {track?.artist}
+              </Text>
+            )}
+            {track && (track.album || track.year) && (
+              <Pressable
+                accessibilityRole="button"
+                disabled={!track.album || !onGoToAlbum}
+                onPress={() => {
+                  if (track.album) onGoToAlbum?.(track);
+                }}
+              >
+                <Text
+                  numberOfLines={1}
+                  style={[nowPlayingExtraStyles.albumSubline, { color: palette.muted }]}
+                >
+                  {[track.album, track.year].filter(Boolean).join(' · ')}
+                </Text>
+              </Pressable>
+            )}
           </View>
 
           {visualizerEnabled && (
@@ -368,27 +470,78 @@ export function NowPlayingSheet({
             horizontal
             showsHorizontalScrollIndicator={false}
           >
-            {[0.75, 1, 1.25, 1.5, 2].map((speed) => (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Decrease playback speed by 0.05x"
+              onPress={() =>
+                onPlaybackSpeedChange(
+                  Math.max(0.5, Math.round((playbackSpeed - 0.05) * 100) / 100),
+                )
+              }
+              style={styles.filterChip}
+            >
+              <Text style={styles.filterChipText}>−.05</Text>
+            </Pressable>
+            {FINE_PLAYBACK_SPEEDS.map((speed) => (
               <Pressable
                 accessibilityRole="button"
-                accessibilityState={{ selected: playbackSpeed === speed }}
+                accessibilityState={{ selected: Math.abs(playbackSpeed - speed) < 0.01 }}
                 key={speed}
                 onPress={() => onPlaybackSpeedChange(speed)}
                 style={[
                   styles.filterChip,
-                  playbackSpeed === speed && styles.filterChipSelected,
+                  Math.abs(playbackSpeed - speed) < 0.01 && styles.filterChipSelected,
                 ]}
               >
                 <Text
                   style={[
                     styles.filterChipText,
-                    playbackSpeed === speed && styles.filterChipTextSelected,
+                    Math.abs(playbackSpeed - speed) < 0.01 && styles.filterChipTextSelected,
                   ]}
                 >
                   {speed}x
                 </Text>
               </Pressable>
             ))}
+            {!FINE_PLAYBACK_SPEEDS.some((s) => Math.abs(s - playbackSpeed) < 0.01) && (
+              <View style={[styles.filterChip, styles.filterChipSelected]}>
+                <Text style={[styles.filterChipText, styles.filterChipTextSelected]}>
+                  {playbackSpeed.toFixed(2)}x
+                </Text>
+              </View>
+            )}
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Increase playback speed by 0.05x"
+              onPress={() =>
+                onPlaybackSpeedChange(
+                  Math.min(2, Math.round((playbackSpeed + 0.05) * 100) / 100),
+                )
+              }
+              style={styles.filterChip}
+            >
+              <Text style={styles.filterChipText}>+.05</Text>
+            </Pressable>
+            {onTogglePreservesPitch && (
+              <Pressable
+                accessibilityRole="switch"
+                accessibilityState={{ checked: preservesPitch }}
+                accessibilityLabel={
+                  preservesPitch ? 'Pitch lock enabled' : 'Varispeed pitch shift enabled'
+                }
+                onPress={onTogglePreservesPitch}
+                style={[styles.filterChip, !preservesPitch && styles.filterChipSelected]}
+              >
+                <Text
+                  style={[
+                    styles.filterChipText,
+                    !preservesPitch && styles.filterChipTextSelected,
+                  ]}
+                >
+                  {preservesPitch ? 'Pitch Lock' : 'Varispeed'}
+                </Text>
+              </Pressable>
+            )}
           </ScrollView>
 
           <NowPlayingFeatureStrip
@@ -429,6 +582,7 @@ export function NowPlayingSheet({
             showLyrics={showLyrics}
             lrcLines={lrcLines}
             activeLrcIndex={activeLrcIndex}
+            reduceMotion={reduceMotion}
             bookmarkPromptOpen={bookmarkPromptOpen}
             bookmarkLabelDraft={bookmarkLabelDraft}
             onBookmarkLabelDraftChange={setBookmarkLabelDraft}
@@ -437,6 +591,32 @@ export function NowPlayingSheet({
             onDeleteBookmark={onDeleteBookmark}
             onSeek={onSeek}
           />
+
+          {upNextTrack && (
+            <GlassSurface
+              light={isLight}
+              intensity={22}
+              style={[nowPlayingExtraStyles.upNextCard, { borderColor: palette.controlBorder }]}
+              contentStyle={nowPlayingExtraStyles.upNextContent}
+            >
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={`Up next: ${upNextTrack.title} by ${upNextTrack.artist}. Open queue.`}
+                onPress={onOpenQueue}
+                style={{ flex: 1, flexDirection: 'row', alignItems: 'center', gap: 8 }}
+              >
+                <Text style={[nowPlayingExtraStyles.upNextLabel, { color: colors.accent }]}>
+                  UP NEXT
+                </Text>
+                <Text
+                  numberOfLines={1}
+                  style={[nowPlayingExtraStyles.upNextText, { color: palette.primaryText }]}
+                >
+                  {upNextTrack.title} · {upNextTrack.artist}
+                </Text>
+              </Pressable>
+            </GlassSurface>
+          )}
 
           <NowPlayingTransport
             isLight={isLight}

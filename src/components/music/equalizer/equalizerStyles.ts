@@ -279,5 +279,38 @@ export function createEqualizerStyles(COLORS: EqualizerThemePalette) {
       fontWeight: '900',
       letterSpacing: 1.5,
     },
+    audioToolsRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: 10,
+      marginTop: 10,
+      paddingTop: 10,
+      borderTopWidth: 1,
+      borderTopColor: COLORS.border,
+    },
+    monoChip: {
+      minHeight: 32,
+      paddingHorizontal: 12,
+      borderRadius: 10,
+      backgroundColor: COLORS.controlSurface,
+      borderWidth: 1,
+      borderColor: COLORS.controlBorder,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    monoChipSelected: {
+      backgroundColor: COLORS.selectedSurface,
+      borderColor: COLORS.selectedBorder,
+    },
+    monoChipText: {
+      color: COLORS.secondary,
+      fontSize: 10,
+      fontWeight: '800',
+      letterSpacing: 0.6,
+    },
+    monoChipTextSelected: {
+      color: COLORS.accent,
+    },
   });
 }

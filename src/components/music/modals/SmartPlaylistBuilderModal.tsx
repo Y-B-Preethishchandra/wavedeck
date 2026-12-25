@@ -6,35 +6,53 @@ import { type MusicStyles } from '../../../styles/music/musicStyles';
 import {
   type SmartPlaylistRule,
   type SmartPlaylistRuleField,
+  type SmartPlaylistSortBy,
 } from '../../../types/music';
-import { SMART_PLAYLIST_FIELDS } from '../../../utils/music/smartPlaylists';
+import {
+  SMART_PLAYLIST_FIELDS,
+  SMART_PLAYLIST_SORT_OPTIONS,
+} from '../../../utils/music/smartPlaylists';
 import Pressable from '../../common/TVFocusablePressable';
 
 interface SmartPlaylistBuilderModalProps {
   visible: boolean;
+  isEditing?: boolean;
   name: string;
   matchAll: boolean;
   rules: SmartPlaylistRule[];
+  sortBy?: SmartPlaylistSortBy;
+  sortDirection?: 'ascending' | 'descending';
+  limit?: string;
   mutedColor: ThemeColors['muted'];
   styles: MusicStyles;
   onClose: () => void;
   onNameChange: (value: string) => void;
   onMatchAllChange: (matchAll: boolean) => void;
   onRulesChange: (updater: (prev: SmartPlaylistRule[]) => SmartPlaylistRule[]) => void;
+  onSortByChange?: (sortBy: SmartPlaylistSortBy) => void;
+  onSortDirectionChange?: (direction: 'ascending' | 'descending') => void;
+  onLimitChange?: (limit: string) => void;
   onSave: () => void;
 }
 
 export function SmartPlaylistBuilderModal({
   visible,
+  isEditing = false,
   name,
   matchAll,
   rules,
+  sortBy = 'default',
+  sortDirection = 'descending',
+  limit = '',
   mutedColor,
   styles,
   onClose,
   onNameChange,
   onMatchAllChange,
   onRulesChange,
+  onSortByChange,
+  onSortDirectionChange,
+  onLimitChange,
   onSave,
 }: SmartPlaylistBuilderModalProps) {
   return (
@@ -54,7 +72,9 @@ export function SmartPlaylistBuilderModal({
           <View style={styles.detailsHeader}>
             <View style={styles.detailsHeading}>
               <Text style={styles.eyebrow}>RULE-BASED PLAYLIST</Text>
-              <Text style={styles.detailsTitle}>New Smart Playlist</Text>
+              <Text style={styles.detailsTitle}>
+                {isEditing ? 'Edit Smart Playlist' : 'New Smart Playlist'}
+              </Text>
             </View>
             <Pressable
               accessibilityRole="button"
@@ -179,6 +199,63 @@ export function SmartPlaylistBuilderModal({
             >
               <Text style={styles.filterChipText}>＋ Add rule</Text>
             </Pressable>
+            {onSortByChange && (
+              <View style={{ marginBottom: 12 }}>
+                <Text style={[styles.eyebrow, { marginBottom: 6 }]}>SORT & LIMIT</Text>
+                <ScrollView
+                  horizontal
+                  showsHorizontalScrollIndicator={false}
+                  contentContainerStyle={styles.filterChips}
+                >
+                  {SMART_PLAYLIST_SORT_OPTIONS.map((opt) => (
+                    <Pressable
+                      key={opt.id}
+                      accessibilityRole="button"
+                      accessibilityState={{ selected: sortBy === opt.id }}
+                      onPress={() => onSortByChange(opt.id)}
+                      style={[styles.filterChip, sortBy === opt.id && styles.filterChipSelected]}
+                    >
+                      <Text
+                        style={[
+                          styles.filterChipText,
+                          sortBy === opt.id && styles.filterChipTextSelected,
+                        ]}
+                      >
+                        {opt.label}
+                      </Text>
+                    </Pressable>
+                  ))}
+                </ScrollView>
+                <View style={{ flexDirection: 'row', gap: 8, marginTop: 6, alignItems: 'center' }}>
+                  {onSortDirectionChange && sortBy !== 'default' && sortBy !== 'random' && (
+                    <Pressable
+                      accessibilityRole="button"
+                      onPress={() =>
+                        onSortDirectionChange(
+                          sortDirection === 'ascending' ? 'descending' : 'ascending',
+                        )
+                      }
+                      style={styles.filterChip}
+                    >
+                      <Text style={styles.filterChipText}>
+                        {sortDirection === 'ascending' ? '↑ ASC' : '↓ DESC'}
+                      </Text>
+                    </Pressable>
+                  )}
+                  {onLimitChange && (
+                    <TextInput
+                      accessibilityLabel="Maximum track limit"
+                      keyboardType="number-pad"
+                      onChangeText={onLimitChange}
+                      placeholder="Track limit (optional)"
+                      placeholderTextColor={mutedColor}
+                      style={[styles.playlistNameInput, { flex: 1, marginBottom: 0 }]}
+                      value={limit}
+                    />
+                  )}
+                </View>
+              </View>
+            )}
             <View style={styles.playlistEditorActions}>
               <Pressable
                 accessibilityRole="button"

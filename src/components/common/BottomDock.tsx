@@ -1,4 +1,7 @@
+import { useMemo } from 'react';
 import {
+  PanResponder,
+  Platform,
   Text,
   View,
   type TextStyle,
@@ -125,6 +128,31 @@ export function BottomDock({
   const isPlaylistsSelected =
     !isIptvTab && !isSettingsOpen && browseMode === 'playlists';
 
+  const miniPanResponder = useMemo(
+    () =>
+      PanResponder.create({
+        onMoveShouldSetPanResponder: (_, gesture) =>
+          !Platform.isTV &&
+          (Math.abs(gesture.dx) > 18 || gesture.dy < -18) &&
+          (Math.abs(gesture.dx) > Math.abs(gesture.dy) || gesture.dy < -18),
+        onPanResponderRelease: (event, gesture) => {
+          const synthetic = { stopPropagation: () => event.stopPropagation?.() };
+          if (gesture.dy < -32 && Math.abs(gesture.dy) > Math.abs(gesture.dx)) {
+            onOpenPlayer();
+            return;
+          }
+          if (gesture.dx < -44 && Math.abs(gesture.dx) > Math.abs(gesture.dy) * 1.2) {
+            onNext(synthetic);
+            return;
+          }
+          if (gesture.dx > 44 && Math.abs(gesture.dx) > Math.abs(gesture.dy) * 1.2) {
+            onPrevious(synthetic);
+          }
+        },
+      }),
+    [onNext, onOpenPlayer, onPrevious],
+  );
+
   return (
     <View style={styles.bottomDock}>
       <View
@@ -134,6 +162,7 @@ export function BottomDock({
         ]}
       >
         {currentTrack && (
+          <View {...(Platform.isTV ? {} : miniPanResponder.panHandlers)}>
           <GlassSurface
             blurTarget={blurTarget}
             light={isLight}
@@ -220,6 +249,7 @@ export function BottomDock({
               )}
             </Pressable>
           </GlassSurface>
+          </View>
         )}
         {browseMenuOpen && (
           <GlassSurface

@@ -25,6 +25,8 @@ interface UseMusicBackHandlerParams {
   closePlaylistEditor: () => void;
   isEqualizerOpen: boolean;
   setIsEqualizerOpen: (open: boolean) => void;
+  isDrivingModeOpen?: boolean;
+  setIsDrivingModeOpen?: (open: boolean) => void;
   isQueueOpen: boolean;
   closeQueueSheet: () => void;
   isPlayerOpen: boolean;
@@ -70,6 +72,8 @@ export function useMusicBackHandler({
   closePlaylistEditor,
   isEqualizerOpen,
   setIsEqualizerOpen,
+  isDrivingModeOpen = false,
+  setIsDrivingModeOpen,
   isQueueOpen,
   closeQueueSheet,
   isPlayerOpen,
@@ -137,6 +141,10 @@ export function useMusicBackHandler({
         setIsEqualizerOpen(false);
         return true;
       }
+      if (isDrivingModeOpen && setIsDrivingModeOpen) {
+        setIsDrivingModeOpen(false);
+        return true;
+      }
       if (isQueueOpen) {
         closeQueueSheet();
         return true;
@@ -184,6 +192,7 @@ export function useMusicBackHandler({
     detailsTrack,
     duplicateReviewCount,
     isBrowseMenuOpen,
+    isDrivingModeOpen,
     isEqualizerOpen,
     isIptvTab,
     isMetadataEditorOpen,
@@ -203,6 +212,7 @@ export function useMusicBackHandler({
     setBatchMetadataModalOpen,
     setBatchPlaylistModalOpen,
     setIsBrowseMenuOpen,
+    setIsDrivingModeOpen,
     setIsEqualizerOpen,
     setIsIptvTab,
     setIsMetadataEditorOpen,

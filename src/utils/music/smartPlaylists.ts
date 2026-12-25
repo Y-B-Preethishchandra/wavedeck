@@ -1,4 +1,24 @@
-import type { SmartPlaylist, SmartPlaylistRule, SmartPlaylistRuleField, Track } from '../../types/music';
+import type {
+  SmartPlaylist,
+  SmartPlaylistRule,
+  SmartPlaylistRuleField,
+  SmartPlaylistSortBy,
+  Track,
+} from '../../types/music';
+
+export const SMART_PLAYLIST_SORT_OPTIONS: {
+  id: SmartPlaylistSortBy;
+  label: string;
+}[] = [
+  { id: 'default', label: 'Library order' },
+  { id: 'addedAt', label: 'Date added' },
+  { id: 'name', label: 'Title' },
+  { id: 'artist', label: 'Artist' },
+  { id: 'playCount', label: 'Play count' },
+  { id: 'lastPlayedAt', label: 'Recently played' },
+  { id: 'bpm', label: 'BPM' },
+  { id: 'random', label: 'Random' },
+];
 
 export const SMART_PLAYLIST_FIELDS: {
   field: SmartPlaylistRuleField;
@@ -88,6 +108,10 @@ export function isSmartPlaylist(value: unknown): value is SmartPlaylist {
     ) &&
     (candidate.limit === undefined ||
       (typeof candidate.limit === 'number' && Number.isFinite(candidate.limit) && candidate.limit > 0)) &&
+    (candidate.sortBy === undefined || typeof candidate.sortBy === 'string') &&
+    (candidate.sortDirection === undefined ||
+      candidate.sortDirection === 'ascending' ||
+      candidate.sortDirection === 'descending') &&
     typeof candidate.createdAt === 'number' &&
     Number.isFinite(candidate.createdAt) &&
     typeof candidate.updatedAt === 'number' &&
@@ -155,6 +179,44 @@ export function matchesSmartRule(track: Track, rule: SmartPlaylistRule, now: num
   }
 }
 
+function sortSmartPlaylistTracks(
+  tracks: Track[],
+  sortBy: SmartPlaylistSortBy | undefined,
+  sortDirection: 'ascending' | 'descending' = 'descending',
+): Track[] {
+  if (!sortBy || sortBy === 'default') return tracks;
+  if (sortBy === 'random') {
+    const shuffled = [...tracks];
+    for (let i = shuffled.length - 1; i > 0; i -= 1) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]];
+    }
+    return shuffled;
+  }
+  const dir = sortDirection === 'ascending' ? 1 : -1;
+  return [...tracks].sort((first, second) => {
+    switch (sortBy) {
+      case 'name':
+        return first.title.localeCompare(second.title) * dir;
+      case 'artist':
+        return (
+          first.artist.localeCompare(second.artist) * dir ||
+          first.title.localeCompare(second.title)
+        );
+      case 'addedAt':
+        return (first.addedAt - second.addedAt) * dir;
+      case 'playCount':
+        return ((first.playCount ?? 0) - (second.playCount ?? 0)) * dir;
+      case 'lastPlayedAt':
+        return ((first.lastPlayedAt ?? 0) - (second.lastPlayedAt ?? 0)) * dir;
+      case 'bpm':
+        return ((first.bpm ?? 0) - (second.bpm ?? 0)) * dir;
+      default:
+        return 0;
+    }
+  });
+}
+
 export function evaluateSmartPlaylist(
   playlist: SmartPlaylist,
   tracks: readonly Track[],
@@ -166,7 +228,23 @@ export function evaluateSmartPlaylist(
       ? playlist.rules.every((rule) => matchesSmartRule(track, rule, now))
       : playlist.rules.some((rule) => matchesSmartRule(track, rule, now));
   });
-  return playlist.limit && playlist.limit > 0 ? filtered.slice(0, playlist.limit) : filtered;
+  const sorted = sortSmartPlaylistTracks(filtered, playlist.sortBy, playlist.sortDirection);
+  return playlist.limit && playlist.limit > 0 ? sorted.slice(0, playlist.limit) : sorted;
+}
+
+export function duplicateSmartPlaylistAsCustom(
+  source: SmartPlaylist,
+  now = Date.now(),
+): SmartPlaylist {
+  return {
+    ...source,
+    id: `smart-${now}-${Math.random().toString(36).slice(2, 7)}`,
+    name: `${source.name} (Copy)`,
+    builtIn: false,
+    rules: source.rules.map((rule) => ({ ...rule })),
+    createdAt: now,
+    updatedAt: now,
+  };
 }
 
 export function pickBestDuplicateKeeper(group: readonly Track[]): Track {

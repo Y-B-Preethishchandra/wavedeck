@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef } from 'react';
 import { type AudioContext, type AudioTagHandle } from 'react-native-audio-api';
 import { type EqualizerSettings } from '../../types/equalizer';
 import { type Track } from '../../types/music';
+import { effectiveTrackVolume } from '../../utils/music/importHelpers';
 import { saveTrackResumePosition, stopAndMuteSlots } from '../../utils/music/playbackHelpers';
 import { nextAvailableQueueIndex } from '../../utils/music/playbackState';
 import { useMusicAudioLoadAndError } from './useMusicAudioLoadAndError';
@@ -38,6 +39,11 @@ interface UseMusicPlaybackEngineParams {
   getPlayerVolume: () => number;
   getPlaybackSpeed: () => number;
   getReplayGainEnabled: () => boolean;
+  getWebGraphConnected: () => boolean;
+  getCrossfadeCurve: () => 'linear' | 'equalPower';
+  getFadeOnPlayPause: () => boolean;
+  onRecordPlayHistory: (trackId: string) => void;
+  onSaveQueueUndoSnapshot?: (label: string) => void;
   isShuffling: boolean;
   isRepeating: boolean;
   isRepeatAll: boolean;
@@ -77,6 +83,11 @@ export function useMusicPlaybackEngine(params: UseMusicPlaybackEngineParams) {
     getPlayerVolume,
     getPlaybackSpeed,
     getReplayGainEnabled,
+    getWebGraphConnected,
+    getCrossfadeCurve,
+    getFadeOnPlayPause,
+    onRecordPlayHistory,
+    onSaveQueueUndoSnapshot,
     isShuffling,
     isRepeating,
     isRepeatAll,
@@ -105,11 +116,12 @@ export function useMusicPlaybackEngine(params: UseMusicPlaybackEngineParams) {
   const handleCrossfadeComplete = useCallback(
     ({ nextTrack, incomingHandle }: { nextTrack: Track; incomingHandle: AudioTagHandle | null }) => {
       session.promoteCrossfadeCompleteState(nextTrack);
+      onRecordPlayHistory(nextTrack.id);
       incomingHandle?.setPlaybackRate(getPlaybackSpeed());
       incomingHandle?.play();
       updateNotification('playing', 0, nextTrack, nextTrack.duration ?? 0);
     },
-    [getPlaybackSpeed, session, updateNotification],
+    [getPlaybackSpeed, onRecordPlayHistory, session, updateNotification],
   );
 
   const crossfade = useMusicCrossfade({
@@ -120,6 +132,8 @@ export function useMusicPlaybackEngine(params: UseMusicPlaybackEngineParams) {
     getCurrentTrack: session.getCurrentTrack,
     getPlayerVolume,
     getReplayGainEnabled,
+    getWebGraphConnected,
+    getCrossfadeCurve,
     getPlaybackSpeed,
     getEqualizerSettings,
     syncPreampGain,
@@ -278,6 +292,9 @@ export function useMusicPlaybackEngine(params: UseMusicPlaybackEngineParams) {
     getPlayerVolume,
     getPlaybackSpeed,
     getReplayGainEnabled,
+    getWebGraphConnected,
+    getFadeOnPlayPause,
+    onSaveQueueUndoSnapshot,
     isShuffling,
     isRepeating,
     isRepeatAll,
@@ -343,6 +360,8 @@ export function useMusicPlaybackEngine(params: UseMusicPlaybackEngineParams) {
     getPlayerVolume,
     getPlaybackSpeed,
     getReplayGainEnabled,
+    getWebGraphConnected,
+    onRecordPlayHistory,
     isRepeating,
     isRepeatAll,
     gaplessPlayback,
@@ -431,13 +450,31 @@ export function useMusicPlaybackEngine(params: UseMusicPlaybackEngineParams) {
     crossfade.cancelPendingCrossfade();
     try {
       crossfade.pauseInactiveSlot();
-      getActiveHandle()?.pause();
+      const activeHandle = getActiveHandle();
+      activeHandle?.pause();
+      activeHandle?.setVolume(
+        effectiveTrackVolume(
+          getPlayerVolume(),
+          session.getCurrentTrack(),
+          getReplayGainEnabled(),
+          getWebGraphConnected(),
+        ),
+      );
     } catch {
       // Sleep timer transport cleanup is best-effort.
     }
     session.setPlaybackPlayingState(false);
     hideNotification({ reportError: true });
-  }, [crossfade, getActiveHandle, hideNotification, listening, session]);
+  }, [
+    crossfade,
+    getActiveHandle,
+    getPlayerVolume,
+    getReplayGainEnabled,
+    getWebGraphConnected,
+    hideNotification,
+    listening,
+    session,
+  ]);
 
   const handleNotificationDismissPlayback = useCallback(() => {
     listening.flushPendingListeningSeconds();

@@ -31,6 +31,8 @@ interface UseMusicPlaybackCallbacksParams {
   getPlayerVolume: () => number;
   getPlaybackSpeed: () => number;
   getReplayGainEnabled: () => boolean;
+  getWebGraphConnected: () => boolean;
+  onRecordPlayHistory: (trackId: string) => void;
   isRepeating: boolean;
   isRepeatAll: boolean;
   gaplessPlayback: boolean;
@@ -86,6 +88,8 @@ export function useMusicPlaybackCallbacks({
   getPlayerVolume,
   getPlaybackSpeed,
   getReplayGainEnabled,
+  getWebGraphConnected,
+  onRecordPlayHistory,
   isRepeating,
   isRepeatAll,
   gaplessPlayback,
@@ -241,6 +245,7 @@ export function useMusicPlaybackCallbacks({
       if (getLastRecordedPlayTrack() !== trackId) {
         setLastRecordedPlayTrack(trackId);
         recordTrackPlayStart(updateLibrary, trackId, setNotice);
+        onRecordPlayHistory(trackId);
       }
       updateNotification('playing', getPlaybackSnapshot().currentTime, getCurrentTrack());
     },
@@ -253,6 +258,7 @@ export function useMusicPlaybackCallbacks({
       getPlaybackSnapshot,
       getPlayerVolume,
       getReplayGainEnabled,
+      onRecordPlayHistory,
       setLastRecordedPlayTrack,
       setNotice,
       setPlaybackPlayingState,
@@ -330,12 +336,18 @@ export function useMusicPlaybackCallbacks({
         crossfade.promoteIncomingSlot(incomingSlot);
         syncPreampGain(nextIncomingTrack, getReplayGainEnabled(), getEqualizerSettings());
         incomingHandle?.setVolume(
-          effectiveTrackVolume(getPlayerVolume(), nextIncomingTrack, getReplayGainEnabled()),
+          effectiveTrackVolume(
+            getPlayerVolume(),
+            nextIncomingTrack,
+            getReplayGainEnabled(),
+            getWebGraphConnected(),
+          ),
         );
         incomingHandle?.setPlaybackRate(getPlaybackSpeed());
         incomingHandle?.play();
         setLastRecordedPlayTrack(nextIncomingTrack.id);
         recordTrackPlayStart(updateLibrary, nextIncomingTrack.id, setNotice);
+        onRecordPlayHistory(nextIncomingTrack.id);
         updateNotification('playing', 0, nextIncomingTrack, nextIncomingTrack.duration ?? 0);
         return;
       }
@@ -358,10 +370,18 @@ export function useMusicPlaybackCallbacks({
           // Rewinding the preloaded gapless slot is best-effort.
         }
         incomingHandle?.setVolume(
-          effectiveTrackVolume(getPlayerVolume(), nextIncomingTrack, getReplayGainEnabled()),
+          effectiveTrackVolume(
+            getPlayerVolume(),
+            nextIncomingTrack,
+            getReplayGainEnabled(),
+            getWebGraphConnected(),
+          ),
         );
         incomingHandle?.setPlaybackRate(getPlaybackSpeed());
         incomingHandle?.play();
+        setLastRecordedPlayTrack(nextIncomingTrack.id);
+        recordTrackPlayStart(updateLibrary, nextIncomingTrack.id, setNotice);
+        onRecordPlayHistory(nextIncomingTrack.id);
         updateNotification('playing', 0, nextIncomingTrack, nextIncomingTrack.duration ?? 0);
         return;
       }
@@ -387,10 +407,12 @@ export function useMusicPlaybackCallbacks({
       getPlayerVolume,
       getReplayGainEnabled,
       getSlotHandle,
+      getWebGraphConnected,
       hideNotification,
       isRepeatAll,
       isRepeating,
       listening,
+      onRecordPlayHistory,
       playTrack,
       promoteGaplessTrackState,
       resetAbLoopState,

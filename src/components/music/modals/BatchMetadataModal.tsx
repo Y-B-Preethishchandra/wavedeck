@@ -3,6 +3,7 @@ import { Modal, ScrollView, StyleSheet, Text, TextInput, View } from 'react-nati
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { type ThemeColors } from '../../../constants/theme';
 import { type MusicStyles } from '../../../styles/music/musicStyles';
+import { type BatchTagCleanupAction } from '../../../utils/music/tagCleanup';
 import Pressable from '../../common/TVFocusablePressable';
 
 export interface BatchTagDraft {
@@ -20,6 +21,7 @@ interface BatchMetadataModalProps {
   styles: MusicStyles;
   onClose: () => void;
   onDraftChange: (updater: (prev: BatchTagDraft) => BatchTagDraft) => void;
+  onCleanupTags?: (action: BatchTagCleanupAction) => void;
   onApply: () => void;
 }
 
@@ -31,6 +33,7 @@ export function BatchMetadataModal({
   styles,
   onClose,
   onDraftChange,
+  onCleanupTags,
   onApply,
 }: BatchMetadataModalProps) {
   return (
@@ -75,6 +78,38 @@ export function BatchMetadataModal({
                 value={draft[field]}
               />
             ))}
+            {onCleanupTags && (
+              <View style={{ marginTop: 4, marginBottom: 12 }}>
+                <Text style={[styles.eyebrow, { marginBottom: 8 }]}>TAG CLEANUP HELPERS</Text>
+                <ScrollView
+                  horizontal
+                  showsHorizontalScrollIndicator={false}
+                  contentContainerStyle={styles.filterChips}
+                >
+                  <Pressable
+                    accessibilityRole="button"
+                    onPress={() => onCleanupTags('trim')}
+                    style={styles.filterChip}
+                  >
+                    <Text style={styles.filterChipText}>Trim whitespace</Text>
+                  </Pressable>
+                  <Pressable
+                    accessibilityRole="button"
+                    onPress={() => onCleanupTags('titleCase')}
+                    style={styles.filterChip}
+                  >
+                    <Text style={styles.filterChipText}>Fix Title Case</Text>
+                  </Pressable>
+                  <Pressable
+                    accessibilityRole="button"
+                    onPress={() => onCleanupTags('parseFilename')}
+                    style={styles.filterChip}
+                  >
+                    <Text style={styles.filterChipText}>Parse filename tags</Text>
+                  </Pressable>
+                </ScrollView>
+              </View>
+            )}
             <View style={styles.playlistEditorActions}>
               <Pressable
                 accessibilityRole="button"

@@ -17,6 +17,7 @@ export function AudioHost({
   audioContext,
   isRepeating,
   playbackSpeed,
+  preservesPitch = true,
   gaplessPlayback,
   refA,
   refB,
@@ -34,6 +35,7 @@ export function AudioHost({
   audioContext: AudioContext | null;
   isRepeating: boolean;
   playbackSpeed: number;
+  preservesPitch?: boolean;
   gaplessPlayback: boolean;
   refA: RefObject<AudioTagHandle | null>;
   refB: RefObject<AudioTagHandle | null>;
@@ -72,7 +74,7 @@ export function AudioHost({
           if (activeSlot === 'a') onPlay(track.id);
         }}
         playbackRate={playbackSpeed}
-        preservesPitch
+        preservesPitch={preservesPitch}
         ref={refA}
         source={activeSlot === 'a' ? track.uri : incomingTrack?.uri ?? ''}
         preload={getAudioSlotPreload(
@@ -107,7 +109,7 @@ export function AudioHost({
           if (activeSlot === 'b') onPlay(track.id);
         }}
         playbackRate={playbackSpeed}
-        preservesPitch
+        preservesPitch={preservesPitch}
         ref={refB}
         source={activeSlot === 'b' ? track.uri : incomingTrack?.uri ?? ''}
         preload={getAudioSlotPreload(

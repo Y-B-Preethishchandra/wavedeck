@@ -1,8 +1,10 @@
+import { useState } from 'react';
 import {
   Modal,
   ScrollView,
   StyleSheet,
   Text,
+  TextInput,
   View,
   type TextStyle,
   type ViewStyle,
@@ -270,22 +272,39 @@ function Option({
 export function SleepTimerSheet({
   visible,
   selectedMinutes,
+  sleepTimerEndsAt = null,
   stopAfterCurrentTrack = false,
+  sleepTimerFadeOut = true,
   styles,
   onClose,
   onSelect,
+  onExtendTimer,
   onToggleStopAfterTrack,
+  onToggleFadeOut,
 }: {
   visible: boolean;
   selectedMinutes: number;
+  sleepTimerEndsAt?: number | null;
   stopAfterCurrentTrack?: boolean;
+  sleepTimerFadeOut?: boolean;
   styles: SheetStyles & {
     queueSheet: ViewStyle;
+    playlistNameInput?: TextStyle;
   };
   onClose: () => void;
   onSelect: (minutes: number) => void;
+  onExtendTimer?: (extraMinutes: number) => void;
   onToggleStopAfterTrack?: () => void;
+  onToggleFadeOut?: () => void;
 }) {
+  const [customMinutes, setCustomMinutes] = useState('');
+  const submitCustom = () => {
+    const parsed = Number(customMinutes.trim());
+    if (!Number.isInteger(parsed) || parsed < 1 || parsed > 360) return;
+    setCustomMinutes('');
+    onSelect(parsed);
+  };
+
   return (
     <Modal
       animationType="slide"
@@ -311,6 +330,33 @@ export function SleepTimerSheet({
             </Pressable>
           </View>
           <View style={styles.trackOptionsList}>
+            {sleepTimerEndsAt !== null && onExtendTimer && (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Extend sleep timer by 5 minutes"
+                onPress={() => {
+                  onExtendTimer(5);
+                  onClose();
+                }}
+                style={styles.trackOption}
+              >
+                <Text style={styles.trackOptionText}>+5 minutes</Text>
+              </Pressable>
+            )}
+            {onToggleFadeOut && (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityState={{ checked: sleepTimerFadeOut }}
+                onPress={onToggleFadeOut}
+                style={styles.trackOption}
+              >
+                <Text style={styles.trackOptionText}>
+                  {sleepTimerFadeOut
+                    ? '✓ Gentle 10s volume fade-out'
+                    : 'Gentle 10s volume fade-out'}
+                </Text>
+              </Pressable>
+            )}
             {onToggleStopAfterTrack && (
               <Pressable
                 accessibilityRole="button"
@@ -342,6 +388,27 @@ export function SleepTimerSheet({
                 </Text>
               </Pressable>
             ))}
+            <View style={{ flexDirection: 'row', gap: 8, marginTop: 4 }}>
+              <TextInput
+                accessibilityLabel="Custom sleep timer minutes"
+                keyboardType="number-pad"
+                maxLength={3}
+                onChangeText={setCustomMinutes}
+                onSubmitEditing={submitCustom}
+                placeholder="Custom minutes (1–360)"
+                placeholderTextColor="#8892A0"
+                style={[styles.trackOption, styles.trackOptionText, { flex: 1 }]}
+                value={customMinutes}
+              />
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Set custom sleep timer"
+                onPress={submitCustom}
+                style={[styles.trackOption, { paddingHorizontal: 18 }]}
+              >
+                <Text style={styles.trackOptionText}>SET</Text>
+              </Pressable>
+            </View>
           </View>
         </SafeAreaView>
       </View>

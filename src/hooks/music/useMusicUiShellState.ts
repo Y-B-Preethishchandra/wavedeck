@@ -26,6 +26,7 @@ export function useMusicUiShellState() {
   const [isAddingQueueTracks, setIsAddingQueueTracks] = useState(false);
   const [draggingQueueTrackId, setDraggingQueueTrackId] = useState<string | null>(null);
   const [isEqualizerOpen, setIsEqualizerOpen] = useState(false);
+  const [isDrivingModeOpen, setIsDrivingModeOpen] = useState(false);
   const [trackOptionsTrack, setTrackOptionsTrack] = useState<Track | null>(null);
   const [detailsTrack, setDetailsTrack] = useState<Track | null>(null);
 
@@ -81,6 +82,8 @@ export function useMusicUiShellState() {
     setDraggingQueueTrackId,
     isEqualizerOpen,
     setIsEqualizerOpen,
+    isDrivingModeOpen,
+    setIsDrivingModeOpen,
     trackOptionsTrack,
     setTrackOptionsTrack,
     detailsTrack,

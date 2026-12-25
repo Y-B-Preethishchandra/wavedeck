@@ -22,10 +22,12 @@ export interface MetadataEditorFields {
 interface MetadataEditorModalProps {
   visible: boolean;
   fields: MetadataEditorFields;
+  isLookingUpOnline?: boolean;
   colors: Pick<ThemeColors, 'muted' | 'accent'>;
   styles: MusicStyles;
   onClose: () => void;
   onFieldsChange: (updater: (current: MetadataEditorFields) => MetadataEditorFields) => void;
+  onLookupOnline?: () => void;
   onSave: () => void;
 }
 
@@ -46,10 +48,12 @@ const METADATA_FIELD_DEFS = [
 export function MetadataEditorModal({
   visible,
   fields,
+  isLookingUpOnline = false,
   colors,
   styles,
   onClose,
   onFieldsChange,
+  onLookupOnline,
   onSave,
 }: MetadataEditorModalProps) {
   return (
@@ -110,6 +114,21 @@ export function MetadataEditorModal({
                 value={fields[field]}
               />
             ))}
+            {onLookupOnline && (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityState={{ disabled: isLookingUpOnline }}
+                disabled={isLookingUpOnline}
+                onPress={onLookupOnline}
+                style={[styles.filterChip, { alignSelf: 'flex-start', marginBottom: 10 }]}
+              >
+                <Text style={styles.filterChipText}>
+                  {isLookingUpOnline
+                    ? 'Searching MusicBrainz & LRCLIB…'
+                    : '✦ Fetch missing cover art & lyrics (online)'}
+                </Text>
+              </Pressable>
+            )}
             <Text style={styles.settingsNote}>
               Changes are library-only overrides. Source embedded tags are preserved and are not rewritten by this app.
             </Text>

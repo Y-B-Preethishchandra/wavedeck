@@ -14,6 +14,7 @@ export const REPEAT_MODE_KEY = 'soundroom.repeat-mode.v1';
 export const SLEEP_TIMER_KEY = 'soundroom.sleep-timer.v1';
 export const PLAYER_THEME_KEY = 'soundroom.player-theme.v1';
 export const PLAYBACK_SESSION_KEY = 'soundroom.playback-session.v1';
+export const PLAY_HISTORY_KEY = 'soundroom.play-history.v1';
 export const PLAYBACK_SPEED_KEY = 'soundroom.playback-speed.v1';
 export const AUDIO_ROUTE_KEY = 'soundroom.audio-route.v1';
 export const DROP_FOLDER_KEY = 'soundroom.drop-folder.v1';
@@ -23,6 +24,9 @@ export const ARTWORK_FOLDER = 'soundroom-artwork';
 export const MUSIC_SCAN_BATCH_SIZE = 4;
 export const DIRECTORY_ENTRY_BATCH_SIZE = 32;
 export const METADATA_ENRICH_BATCH_SIZE = 2;
+export const MAX_PLAY_HISTORY_ENTRIES = 200;
+
+export const FINE_PLAYBACK_SPEEDS = [0.5, 0.75, 0.85, 1, 1.1, 1.25, 1.5, 1.75, 2] as const;
 
 export const PLAYER_THEMES = {
   lime: '#D6F36A',
@@ -37,6 +41,8 @@ export const DEFAULT_EQUALIZER: EqualizerSettings = {
   enabled: true,
   bands: [0, 0, 0, 0, 0],
   preampDb: 0,
+  mono: false,
+  balance: 0,
 };
 
 export const SMART_PLAYLISTS_KEY = 'soundroom.smart-playlists.v1';

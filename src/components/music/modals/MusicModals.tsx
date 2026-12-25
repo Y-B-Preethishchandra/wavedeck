@@ -7,8 +7,10 @@ import {
   type CustomEqualizerPreset,
   type Playlist,
   type SmartPlaylistRule,
+  type SmartPlaylistSortBy,
   type Track,
 } from '../../../types/music';
+import { type BatchTagCleanupAction } from '../../../utils/music/tagCleanup';
 import { compareMetadataValues } from '../../../utils/music/musicUtils';
 import EqualizerSheet from '../equalizer/EqualizerSheet';
 import { QueueSheet } from '../QueueSheet';
@@ -19,6 +21,7 @@ import {
 } from '../TrackSheets';
 import { BatchMetadataModal, type BatchTagDraft } from './BatchMetadataModal';
 import { BatchPlaylistModal } from './BatchPlaylistModal';
+import { DrivingModeModal } from './DrivingModeModal';
 import { DuplicateReviewModal } from './DuplicateReviewModal';
 import { MetadataEditorModal, type MetadataEditorFields } from './MetadataEditorModal';
 import { PlaylistEditorModal } from './PlaylistEditorModal';
@@ -45,6 +48,9 @@ interface MusicModalsProps {
   onMoveQueueTrack: (trackId: string, targetIndex: number) => void;
   onQueueDragStateChange: (trackId: string | null) => void;
   onRemoveQueueTrack: (track: Track, index: number) => void;
+  onJumpToQueueTrack?: (track: Track, index: number) => void;
+  onUndoQueueChange?: () => void;
+  canUndoQueueChange?: boolean;
   onSaveQueueAsPlaylist: () => void;
   trackOptionsTrack: Track | null;
   onCloseTrackOptions: () => void;
@@ -68,10 +74,12 @@ interface MusicModalsProps {
   onTogglePlaylistTrack: (playlist: Playlist, track: Track, updatedAt: number) => void;
   isMetadataEditorOpen: boolean;
   metadataEditorFields: MetadataEditorFields;
+  isLookingUpOnlineMetadata?: boolean;
   onCloseMetadataEditor: () => void;
   onMetadataEditorFieldsChange: (
     updater: (current: MetadataEditorFields) => MetadataEditorFields,
   ) => void;
+  onLookupOnlineMetadata?: () => void;
   onSaveMetadataEditor: () => void;
   isPlaylistEditorOpen: boolean;
   isEditingExistingPlaylist: boolean;
@@ -86,15 +94,22 @@ interface MusicModalsProps {
   onAutoPruneDuplicates: () => void;
   onKeepDuplicateTrack: (keeper: Track, group: Track[]) => void;
   isSmartBuilderOpen: boolean;
+  isEditingSmartPlaylist?: boolean;
   smartBuilderName: string;
   smartBuilderMatchAll: boolean;
   smartBuilderRules: SmartPlaylistRule[];
+  smartBuilderSortBy?: SmartPlaylistSortBy;
+  smartBuilderSortDirection?: 'ascending' | 'descending';
+  smartBuilderLimit?: string;
   onCloseSmartBuilder: () => void;
   onSmartBuilderNameChange: (value: string) => void;
   onSmartBuilderMatchAllChange: (matchAll: boolean) => void;
   onSmartBuilderRulesChange: (
     updater: (prev: SmartPlaylistRule[]) => SmartPlaylistRule[],
   ) => void;
+  onSmartBuilderSortByChange?: (sortBy: SmartPlaylistSortBy) => void;
+  onSmartBuilderSortDirectionChange?: (dir: 'ascending' | 'descending') => void;
+  onSmartBuilderLimitChange?: (limit: string) => void;
   onSaveSmartPlaylist: () => void;
   batchPlaylistModalOpen: boolean;
   selectedCount: number;
@@ -105,13 +120,29 @@ interface MusicModalsProps {
   batchTagDraft: BatchTagDraft;
   onCloseBatchMetadataModal: () => void;
   onBatchTagDraftChange: (updater: (prev: BatchTagDraft) => BatchTagDraft) => void;
+  onBatchCleanupTags?: (action: BatchTagCleanupAction) => void;
   onSaveBatchMetadata: () => void;
   isSleepTimerOpen: boolean;
   sleepTimerMinutes: number;
+  sleepTimerEndsAt?: number | null;
   stopAfterCurrentTrack: boolean;
+  sleepTimerFadeOut?: boolean;
   onCloseSleepTimer: () => void;
   onToggleStopAfterTrack: () => void;
+  onToggleSleepTimerFadeOut?: () => void;
+  onExtendSleepTimer?: (extraMinutes: number) => void;
   onSelectSleepTimer: (minutes: number) => void;
+  isDrivingModeOpen?: boolean;
+  drivingPlayback?: { currentTime: number; duration: number; playing: boolean };
+  skipIntervalSeconds?: 15 | 30;
+  onCloseDrivingMode?: () => void;
+  onDrivingTogglePlayback?: () => void;
+  onDrivingPrevious?: () => void;
+  onDrivingNext?: () => void;
+  onDrivingSeek?: (seconds: number) => void;
+  onDrivingToggleFavorite?: () => void;
+  onDrivingShuffleLibrary?: () => void;
+  onDrivingPlayPlaylist?: (playlist: Playlist) => void;
   isEqualizerOpen: boolean;
   equalizerSettings: EqualizerSettings;
   customEqPresets: CustomEqualizerPreset[];
@@ -138,15 +169,22 @@ export function MusicModals(props: MusicModalsProps) {
       />
       <SmartPlaylistBuilderModal
         visible={props.isSmartBuilderOpen}
+        isEditing={props.isEditingSmartPlaylist}
         name={props.smartBuilderName}
         matchAll={props.smartBuilderMatchAll}
         rules={props.smartBuilderRules}
+        sortBy={props.smartBuilderSortBy}
+        sortDirection={props.smartBuilderSortDirection}
+        limit={props.smartBuilderLimit}
         mutedColor={colors.muted}
         styles={styles}
         onClose={props.onCloseSmartBuilder}
         onNameChange={props.onSmartBuilderNameChange}
         onMatchAllChange={props.onSmartBuilderMatchAllChange}
         onRulesChange={props.onSmartBuilderRulesChange}
+        onSortByChange={props.onSmartBuilderSortByChange}
+        onSortDirectionChange={props.onSmartBuilderSortDirectionChange}
+        onLimitChange={props.onSmartBuilderLimitChange}
         onSave={props.onSaveSmartPlaylist}
       />
       <BatchPlaylistModal
@@ -166,6 +204,7 @@ export function MusicModals(props: MusicModalsProps) {
         styles={styles}
         onClose={props.onCloseBatchMetadataModal}
         onDraftChange={props.onBatchTagDraftChange}
+        onCleanupTags={props.onBatchCleanupTags}
         onApply={props.onSaveBatchMetadata}
       />
       <QueueSheet
@@ -184,6 +223,9 @@ export function MusicModals(props: MusicModalsProps) {
         onMoveTrack={props.onMoveQueueTrack}
         onDragStateChange={props.onQueueDragStateChange}
         onRemoveTrack={props.onRemoveQueueTrack}
+        onJumpToTrack={props.onJumpToQueueTrack}
+        onUndoQueueChange={props.onUndoQueueChange}
+        canUndoQueueChange={props.canUndoQueueChange}
         onSaveAsPlaylist={props.onSaveQueueAsPlaylist}
       />
       <TrackOptionsSheet
@@ -222,10 +264,12 @@ export function MusicModals(props: MusicModalsProps) {
       <MetadataEditorModal
         visible={props.isMetadataEditorOpen}
         fields={props.metadataEditorFields}
+        isLookingUpOnline={props.isLookingUpOnlineMetadata}
         colors={{ muted: colors.muted, accent: colors.accent }}
         styles={styles}
         onClose={props.onCloseMetadataEditor}
         onFieldsChange={props.onMetadataEditorFieldsChange}
+        onLookupOnline={props.onLookupOnlineMetadata}
         onSave={props.onSaveMetadataEditor}
       />
       <PlaylistEditorModal
@@ -242,12 +286,35 @@ export function MusicModals(props: MusicModalsProps) {
       <SleepTimerSheet
         visible={props.isSleepTimerOpen}
         selectedMinutes={props.sleepTimerMinutes}
+        sleepTimerEndsAt={props.sleepTimerEndsAt}
         stopAfterCurrentTrack={props.stopAfterCurrentTrack}
+        sleepTimerFadeOut={props.sleepTimerFadeOut}
         styles={styles}
         onClose={props.onCloseSleepTimer}
+        onExtendTimer={props.onExtendSleepTimer}
+        onToggleFadeOut={props.onToggleSleepTimerFadeOut}
         onToggleStopAfterTrack={props.onToggleStopAfterTrack}
         onSelect={props.onSelectSleepTimer}
       />
+      {props.onCloseDrivingMode && props.drivingPlayback && (
+        <DrivingModeModal
+          visible={Boolean(props.isDrivingModeOpen)}
+          track={props.currentTrack}
+          playback={props.drivingPlayback}
+          skipIntervalSeconds={props.skipIntervalSeconds ?? 15}
+          playlists={props.playlists}
+          colors={colors}
+          styles={styles}
+          onClose={props.onCloseDrivingMode}
+          onTogglePlayback={props.onDrivingTogglePlayback ?? (() => undefined)}
+          onPrevious={props.onDrivingPrevious ?? (() => undefined)}
+          onNext={props.onDrivingNext ?? (() => undefined)}
+          onSeek={props.onDrivingSeek ?? (() => undefined)}
+          onToggleFavorite={props.onDrivingToggleFavorite ?? (() => undefined)}
+          onShuffleLibrary={props.onDrivingShuffleLibrary ?? (() => undefined)}
+          onPlayPlaylist={props.onDrivingPlayPlaylist ?? (() => undefined)}
+        />
+      )}
       <EqualizerSheet
         light={props.isLightTheme}
         onChange={props.onEqualizerChange}

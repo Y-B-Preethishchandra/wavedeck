@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import { type AdvancedFilterMode } from '../../components/music/LibraryView';
 import { BROWSE_MODES, SORT_OPTIONS } from '../../constants/music';
 import {
@@ -6,6 +6,7 @@ import {
   type CollectionMode,
   type LibraryGroup,
   type LibraryListItem,
+  type PlayHistoryEntry,
   type Playlist,
   type SmartPlaylist,
   type SortMode,
@@ -30,6 +31,7 @@ interface UseMusicLibraryViewParams {
   tracks: Track[];
   playlists: Playlist[];
   smartPlaylists: SmartPlaylist[];
+  playHistory?: PlayHistoryEntry[];
   currentTrack: Track | null;
   playbackCurrentTime: number;
   isIptvTab: boolean;
@@ -40,6 +42,7 @@ export function useMusicLibraryView({
   tracks,
   playlists,
   smartPlaylists,
+  playHistory = [],
   currentTrack,
   playbackCurrentTime,
   isIptvTab,
@@ -49,10 +52,43 @@ export function useMusicLibraryView({
   const [advancedFilter, setAdvancedFilter] = useState<AdvancedFilterMode>('all');
   const [browseMode, setBrowseMode] = useState<BrowseMode>('songs');
   const [sortMode, setSortMode] = useState<SortMode>('name');
+  const [playlistSortOverride, setPlaylistSortOverride] = useState<SortMode | null>(null);
+  const [albumSortOverride, setAlbumSortOverride] = useState<SortMode | null>(null);
   const [sortDirection, setSortDirection] = useState<'ascending' | 'descending'>('ascending');
   const [selectedGroup, setSelectedGroup] = useState<LibraryGroup | null>(null);
   const [selectedPlaylistId, setSelectedPlaylistId] = useState<string | null>(null);
   const [selectedSmartPlaylistId, setSelectedSmartPlaylistId] = useState<string | null>(null);
+  const [recentViewMode, setRecentViewMode] = useState<'unique' | 'sessions'>('unique');
+
+  const selectGroup = useCallback((group: LibraryGroup | null) => {
+    setSelectedGroup(group);
+    setAlbumSortOverride(null);
+  }, []);
+
+  const selectPlaylistId = useCallback((id: string | null) => {
+    setSelectedPlaylistId(id);
+    setPlaylistSortOverride(null);
+  }, []);
+
+  const effectiveSortMode: SortMode =
+    selectedPlaylistId !== null
+      ? (playlistSortOverride ?? 'playlistOrder')
+      : browseMode === 'albums' && selectedGroup !== null
+        ? (albumSortOverride ?? 'albumOrder')
+        : sortMode;
+
+  const handleSortModeChange = useCallback(
+    (nextMode: SortMode) => {
+      if (selectedPlaylistId !== null) {
+        setPlaylistSortOverride(nextMode);
+      } else if (browseMode === 'albums' && selectedGroup !== null) {
+        setAlbumSortOverride(nextMode);
+      } else {
+        setSortMode(nextMode);
+      }
+    },
+    [browseMode, selectedGroup, selectedPlaylistId],
+  );
 
   const visibleTracks = useMemo(() => {
     const query = search.trim().toLocaleLowerCase();
@@ -171,11 +207,26 @@ export function useMusicLibraryView({
     [allSmartPlaylists, selectedSmartPlaylistId],
   );
 
+  const latestHistoryByTrackId = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const entry of playHistory) {
+      const existing = map.get(entry.trackId) ?? 0;
+      if (entry.playedAt > existing) {
+        map.set(entry.trackId, entry.playedAt);
+      }
+    }
+    return map;
+  }, [playHistory]);
+
   const tracksForList = useMemo(() => {
     if (browseMode === 'recent') {
       return [...visibleTracks]
-        .sort((first, second) => (second.lastPlayedAt ?? 0) - (first.lastPlayedAt ?? 0))
-        .filter((track) => (track.lastPlayedAt ?? 0) > 0);
+        .filter((track) => (latestHistoryByTrackId.get(track.id) ?? track.lastPlayedAt ?? 0) > 0)
+        .sort(
+          (first, second) =>
+            (latestHistoryByTrackId.get(second.id) ?? second.lastPlayedAt ?? 0) -
+            (latestHistoryByTrackId.get(first.id) ?? first.lastPlayedAt ?? 0),
+        );
     }
     if (browseMode === 'mostPlayed') {
       return [...visibleTracks]
@@ -192,8 +243,10 @@ export function useMusicLibraryView({
     if (selectedPlaylistId !== null) {
       const playlist = playlists.find((item) => item.id === selectedPlaylistId);
       if (!playlist) return [];
-      const playlistTrackIds = new Set(playlist.trackIds);
-      return visibleTracks.filter((track) => playlistTrackIds.has(track.id));
+      const visibleById = new Map(visibleTracks.map((track) => [track.id, track]));
+      return playlist.trackIds
+        .map((id) => visibleById.get(id))
+        .filter((track): track is Track => track !== undefined);
     }
     if (selectedGroup && browseMode !== 'songs' && browseMode !== 'playlists') {
       const collectionMode: CollectionMode = browseMode;
@@ -202,12 +255,22 @@ export function useMusicLibraryView({
       );
     }
     return visibleTracks;
-  }, [browseMode, playlists, selectedGroup, selectedPlaylistId, selectedSmartPlaylist, visibleTracks]);
+  }, [
+    browseMode,
+    latestHistoryByTrackId,
+    playlists,
+    selectedGroup,
+    selectedPlaylistId,
+    selectedSmartPlaylist,
+    visibleTracks,
+  ]);
 
   const sortedTracks = useMemo(() => {
     if (browseMode === 'recent') {
       return [...tracksForList].sort(
-        (first, second) => (second.lastPlayedAt ?? 0) - (first.lastPlayedAt ?? 0),
+        (first, second) =>
+          (latestHistoryByTrackId.get(second.id) ?? second.lastPlayedAt ?? 0) -
+          (latestHistoryByTrackId.get(first.id) ?? first.lastPlayedAt ?? 0),
       );
     }
     if (browseMode === 'mostPlayed') {
@@ -217,13 +280,30 @@ export function useMusicLibraryView({
           (second.lastPlayedAt ?? 0) - (first.lastPlayedAt ?? 0),
       );
     }
+    if (selectedSmartPlaylist !== null) {
+      return tracksForList;
+    }
+    if (selectedPlaylistId !== null && effectiveSortMode === 'playlistOrder') {
+      return sortDirection === 'descending' ? [...tracksForList].reverse() : tracksForList;
+    }
+    if (browseMode === 'albums' && selectedGroup !== null && effectiveSortMode === 'albumOrder') {
+      const dir = sortDirection === 'ascending' ? 1 : -1;
+      return [...tracksForList].sort((first, second) => {
+        const discDiff = (first.discNumber ?? 1) - (second.discNumber ?? 1);
+        if (discDiff !== 0) return discDiff * dir;
+        const firstTrackNum = first.trackNumber ?? Number.MAX_SAFE_INTEGER;
+        const secondTrackNum = second.trackNumber ?? Number.MAX_SAFE_INTEGER;
+        if (firstTrackNum !== secondTrackNum) return (firstTrackNum - secondTrackNum) * dir;
+        return compareMetadataValues(first.title, second.title) * dir;
+      });
+    }
     return tracksForList
       .map((track) => ({
         track,
-        sortValue: trackSortValue(track, sortMode),
+        sortValue: trackSortValue(track, effectiveSortMode),
       }))
       .sort((first, second) => {
-        if (sortMode === 'dateAdded') {
+        if (effectiveSortMode === 'dateAdded') {
           const comparison = first.track.addedAt - second.track.addedAt;
           return (
             comparison * (sortDirection === 'ascending' ? 1 : -1) ||
@@ -231,13 +311,22 @@ export function useMusicLibraryView({
           );
         }
         return (
-          compareSortValues(first.sortValue, second.sortValue, sortMode, sortDirection) ||
+          compareSortValues(first.sortValue, second.sortValue, effectiveSortMode, sortDirection) ||
           compareMetadataValues(first.track.title, second.track.title) *
             (sortDirection === 'ascending' ? 1 : -1)
         );
       })
       .map(({ track }) => track);
-  }, [browseMode, sortDirection, sortMode, tracksForList]);
+  }, [
+    browseMode,
+    effectiveSortMode,
+    latestHistoryByTrackId,
+    selectedGroup,
+    selectedPlaylistId,
+    selectedSmartPlaylist,
+    sortDirection,
+    tracksForList,
+  ]);
 
   const selectedPlaylist =
     playlists.find((playlist) => playlist.id === selectedPlaylistId) ?? null;
@@ -263,8 +352,101 @@ export function useMusicLibraryView({
       return visiblePlaylists.map((playlist) => ({ kind: 'playlist', playlist }));
     }
     if (listingGroups) return groupedLibrary.map((group) => ({ kind: 'group', group }));
-    return sortedTracks.map((track) => ({ kind: 'track', track }));
-  }, [groupedLibrary, listingGroups, listingPlaylists, sortedTracks, visiblePlaylists]);
+    if (browseMode === 'recent' && recentViewMode === 'sessions' && playHistory.length > 0) {
+      const visibleById = new Map(visibleTracks.map((track) => [track.id, track]));
+      const sessionItems: LibraryListItem[] = [];
+      playHistory.forEach((entry, idx) => {
+        const track = visibleById.get(entry.trackId);
+        if (!track) return;
+        sessionItems.push({
+          kind: 'track',
+          track,
+          displayIndex: sessionItems.length,
+          playedAt: entry.playedAt,
+          historyKey: `${entry.trackId}:${entry.playedAt}:${idx}`,
+        });
+      });
+      return sessionItems;
+    }
+    if (browseMode === 'recent') {
+      return sortedTracks.map((track, idx) => ({
+        kind: 'track',
+        track,
+        displayIndex: idx,
+        playedAt: latestHistoryByTrackId.get(track.id) ?? track.lastPlayedAt,
+      }));
+    }
+    if (browseMode === 'albums' && selectedGroup !== null && effectiveSortMode === 'albumOrder') {
+      const distinctDiscs = new Set(sortedTracks.map((t) => t.discNumber ?? 1));
+      if (distinctDiscs.size > 1) {
+        const items: LibraryListItem[] = [];
+        let lastDisc: number | null = null;
+        sortedTracks.forEach((track, idx) => {
+          const disc = track.discNumber ?? 1;
+          if (disc !== lastDisc) {
+            items.push({ kind: 'discHeader', id: `disc-header-${disc}`, discNumber: disc });
+            lastDisc = disc;
+          }
+          items.push({ kind: 'track', track, displayIndex: idx });
+        });
+        return items;
+      }
+    }
+    return sortedTracks.map((track, idx) => ({ kind: 'track', track, displayIndex: idx }));
+  }, [
+    browseMode,
+    effectiveSortMode,
+    groupedLibrary,
+    latestHistoryByTrackId,
+    listingGroups,
+    listingPlaylists,
+    playHistory,
+    recentViewMode,
+    selectedGroup,
+    sortedTracks,
+    visiblePlaylists,
+    visibleTracks,
+  ]);
+
+  const fixedHistoryView =
+    browseMode === 'recent' || browseMode === 'mostPlayed' || selectedSmartPlaylist !== null;
+
+  const alphaIndexEntries = useMemo(() => {
+    const alphaSortModes = new Set<SortMode>([
+      'name',
+      'artist',
+      'album',
+      'albumArtist',
+      'composer',
+      'genre',
+    ]);
+    if (
+      fixedHistoryView ||
+      selectedSmartPlaylist !== null ||
+      !alphaSortModes.has(effectiveSortMode) ||
+      libraryItems.length < 15
+    ) {
+      return [];
+    }
+    const seen = new Set<string>();
+    const entries: { letter: string; itemIndex: number }[] = [];
+    libraryItems.forEach((item, idx) => {
+      if (item.kind === 'discHeader') return;
+      const rawLabel =
+        item.kind === 'group'
+          ? groupSortValue(item.group, effectiveSortMode, browseMode)
+          : item.kind === 'playlist'
+            ? item.playlist.name
+            : trackSortValue(item.track, effectiveSortMode);
+      const firstChar = rawLabel.trim().charAt(0).toLocaleUpperCase();
+      const letter = /^[A-Z]$/.test(firstChar) ? firstChar : '#';
+      if (!seen.has(letter)) {
+        seen.add(letter);
+        entries.push({ letter, itemIndex: idx });
+      }
+    });
+    return entries.length >= 3 ? entries : [];
+  }, [browseMode, effectiveSortMode, fixedHistoryView, libraryItems, selectedSmartPlaylist]);
 
   const activeModeLabel =
     selectedPlaylist?.name ??
@@ -280,7 +462,6 @@ export function useMusicLibraryView({
     : listingGroups
       ? groupedLibrary.length
       : tracksForList.length;
-  const fixedHistoryView = browseMode === 'recent' || browseMode === 'mostPlayed';
 
   const sortOptionsForView = useMemo(() => {
     const knownSortFields = new Set([
@@ -305,10 +486,60 @@ export function useMusicLibraryView({
           label: field,
         })),
     ];
+    if (selectedPlaylistId !== null) {
+      return [{ id: 'playlistOrder' as const, label: 'Playlist order' }, ...availableSortOptions];
+    }
+    if (browseMode === 'albums' && selectedGroup !== null) {
+      return [{ id: 'albumOrder' as const, label: 'Track / Disc' }, ...availableSortOptions];
+    }
     return listingPlaylists
       ? SORT_OPTIONS.filter((option) => option.id === 'name' || option.id === 'dateAdded')
       : availableSortOptions;
-  }, [listingPlaylists, tracks]);
+  }, [browseMode, listingPlaylists, selectedGroup, selectedPlaylistId, tracks]);
+
+  const navigateToArtist = useCallback(
+    (track: Track) => {
+      const details = groupDetails(track, 'artists');
+      if (!details) return;
+      setSearch('');
+      setAdvancedFilter('all');
+      setSelectedPlaylistId(null);
+      setSelectedSmartPlaylistId(null);
+      setBrowseMode('artists');
+      selectGroup({
+        ...details,
+        count: 1,
+        tracks: [track],
+        newestAddedAt: track.addedAt,
+        oldestAddedAt: track.addedAt,
+        metadata: track.metadata ?? {},
+        artworkUri: getTrackArtworkUri(track),
+      });
+    },
+    [selectGroup],
+  );
+
+  const navigateToAlbum = useCallback(
+    (track: Track) => {
+      const details = groupDetails(track, 'albums');
+      if (!details) return;
+      setSearch('');
+      setAdvancedFilter('all');
+      setSelectedPlaylistId(null);
+      setSelectedSmartPlaylistId(null);
+      setBrowseMode('albums');
+      selectGroup({
+        ...details,
+        count: 1,
+        tracks: [track],
+        newestAddedAt: track.addedAt,
+        oldestAddedAt: track.addedAt,
+        metadata: track.metadata ?? {},
+        artworkUri: getTrackArtworkUri(track),
+      });
+    },
+    [selectGroup],
+  );
 
   const currentLrcLines = useMemo(
     () => parseLrcLyrics(currentTrack?.lyrics ?? currentTrack?.metadata?.Lyrics ?? ''),
@@ -327,16 +558,18 @@ export function useMusicLibraryView({
     setAdvancedFilter,
     browseMode,
     setBrowseMode,
-    sortMode,
-    setSortMode,
+    sortMode: effectiveSortMode,
+    setSortMode: handleSortModeChange,
     sortDirection,
     setSortDirection,
     selectedGroup,
-    setSelectedGroup,
+    setSelectedGroup: selectGroup,
     selectedPlaylistId,
-    setSelectedPlaylistId,
+    setSelectedPlaylistId: selectPlaylistId,
     selectedSmartPlaylistId,
     setSelectedSmartPlaylistId,
+    recentViewMode,
+    setRecentViewMode,
     visibleTracks,
     tracksById,
     groupedLibrary,
@@ -349,6 +582,7 @@ export function useMusicLibraryView({
     listingPlaylists,
     visiblePlaylists,
     libraryItems,
+    alphaIndexEntries,
     activeModeLabel,
     activeBrowseMode,
     isBrowseSelected,
@@ -358,5 +592,7 @@ export function useMusicLibraryView({
     sortOptionsForView,
     currentLrcLines,
     activeLrcIndex,
+    navigateToArtist,
+    navigateToAlbum,
   };
 }

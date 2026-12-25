@@ -8,6 +8,7 @@ import {
 } from '../../types/music';
 import { TRACK_METADATA_VERSION } from '../../utils/music/audioMetadata';
 import { errorMessage, syncTrackMetadataRecord } from '../../utils/music/musicUtils';
+import { lookupOnlineTrackMetadata } from '../../utils/music/onlineTagLookup';
 import { useMusicBatchAndSmartPlaylists } from './useMusicBatchAndSmartPlaylists';
 
 interface UseMusicPlaylistsAndBatchParams {
@@ -78,6 +79,7 @@ export function useMusicPlaylistsAndBatch(params: UseMusicPlaylistsAndBatchParam
   const [metadataEditorFields, setMetadataEditorFields] = useState<MetadataEditorFields>(
     INITIAL_METADATA_FIELDS,
   );
+  const [isLookingUpMetadata, setIsLookingUpMetadata] = useState(false);
 
   const openMetadataEditor = useCallback((track: Track) => {
     setMetadataEditorTrack(track);
@@ -332,6 +334,123 @@ export function useMusicPlaylistsAndBatch(params: UseMusicPlaylistsAndBatchParam
     [selectedPlaylistId, setNotice, setSelectedPlaylistId, updatePlaylists],
   );
 
+  const movePlaylistTrack = useCallback(
+    async (playlistId: string, trackId: string, targetIndex: number) => {
+      try {
+        await updatePlaylists((currentPlaylists) =>
+          currentPlaylists.map((playlist) => {
+            if (playlist.id !== playlistId) return playlist;
+            const sourceIndex = playlist.trackIds.indexOf(trackId);
+            if (sourceIndex < 0 || playlist.trackIds.length < 2) return playlist;
+            const boundedTarget = Math.max(
+              0,
+              Math.min(targetIndex, playlist.trackIds.length - 1),
+            );
+            if (sourceIndex === boundedTarget) return playlist;
+            const nextIds = [...playlist.trackIds];
+            const [moved] = nextIds.splice(sourceIndex, 1);
+            nextIds.splice(boundedTarget, 0, moved);
+            return { ...playlist, trackIds: nextIds, updatedAt: Date.now() };
+          }),
+        );
+      } catch (error) {
+        setNotice(`Could not reorder playlist: ${errorMessage(error)}`);
+      }
+    },
+    [setNotice, updatePlaylists],
+  );
+
+  const duplicatePlaylist = useCallback(
+    async (playlist: Playlist) => {
+      const baseName = `${playlist.name} (Copy)`;
+      let candidateName = baseName;
+      let suffix = 2;
+      while (
+        playlistsRef.current.some(
+          (item) => item.name.toLocaleLowerCase() === candidateName.toLocaleLowerCase(),
+        )
+      ) {
+        candidateName = `${baseName} ${suffix}`;
+        suffix += 1;
+      }
+      const now = Date.now();
+      const cloned: Playlist = {
+        id: `${now}-${Math.random().toString(36).slice(2, 8)}`,
+        name: candidateName,
+        trackIds: [...playlist.trackIds],
+        createdAt: now,
+        updatedAt: now,
+        generatedByAi: false,
+      };
+      try {
+        await updatePlaylists((current) => [...current, cloned]);
+        setNotice(`Duplicated playlist as “${candidateName}”.`);
+      } catch (error) {
+        setNotice(`Could not duplicate playlist: ${errorMessage(error)}`);
+      }
+    },
+    [playlistsRef, setNotice, updatePlaylists],
+  );
+
+  const lookupTrackTagsOnline = useCallback(async () => {
+    if (!metadataEditorTrack || isLookingUpMetadata) return;
+    const title = metadataEditorFields.title.trim();
+    const artist = metadataEditorFields.artist.trim();
+    if (!title) {
+      setNotice('Enter a song title before looking up cover art and lyrics.');
+      return;
+    }
+    setIsLookingUpMetadata(true);
+    try {
+      const match = await lookupOnlineTrackMetadata({
+        title,
+        artist,
+        album: metadataEditorFields.album.trim() || undefined,
+        duration: metadataEditorTrack.duration,
+      });
+      if (!match.album && !match.year && !match.artworkUrl && !match.lyrics) {
+        setNotice('No matching album art or lyrics found online for this track.');
+        return;
+      }
+      setMetadataEditorFields((current) => ({
+        ...current,
+        album: current.album.trim() || match.album || '',
+        year: current.year.trim() || match.year || '',
+      }));
+      if (match.artworkUrl || match.lyrics) {
+        const updatedTracks = await updateLibrary((currentTracks) =>
+          currentTracks.map((track) => {
+            if (track.id !== metadataEditorTrack.id) return track;
+            return {
+              ...track,
+              ...(match.artworkUrl && !track.customArtworkUri && !track.artworkUri
+                ? { artworkUri: match.artworkUrl }
+                : {}),
+              ...(match.lyrics && !track.lyrics ? { lyrics: match.lyrics } : {}),
+            };
+          }),
+        );
+        syncActiveTrackSnapshots(updatedTracks);
+      }
+      setNotice(
+        `Fetched details${match.sourceSummary ? ` from ${match.sourceSummary}` : ''}. Review fields and tap SAVE.`,
+      );
+    } catch (error) {
+      setNotice(`Online lookup failed: ${errorMessage(error)}`);
+    } finally {
+      setIsLookingUpMetadata(false);
+    }
+  }, [
+    isLookingUpMetadata,
+    metadataEditorFields.album,
+    metadataEditorFields.artist,
+    metadataEditorFields.title,
+    metadataEditorTrack,
+    setNotice,
+    syncActiveTrackSnapshots,
+    updateLibrary,
+  ]);
+
   return {
     ...batchAndSmart,
     playlistTrack,
@@ -346,13 +465,17 @@ export function useMusicPlaylistsAndBatch(params: UseMusicPlaylistsAndBatchParam
     setIsMetadataEditorOpen,
     metadataEditorFields,
     setMetadataEditorFields,
+    isLookingUpMetadata,
     openMetadataEditor,
     saveMetadataEditor,
+    lookupTrackTagsOnline,
     openPlaylistEditor,
     openPlaylistEditorFromBatchSelection,
     closePlaylistEditor,
     savePlaylistEditor,
     togglePlaylistTrack,
+    movePlaylistTrack,
+    duplicatePlaylist,
     deletePlaylist,
   };
 }

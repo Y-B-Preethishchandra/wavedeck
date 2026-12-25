@@ -98,7 +98,9 @@ export function ProgressBar({
   styles: ProgressStyles;
 }) {
   const [width, setWidth] = useState(0);
-  const progress = duration > 0 ? Math.min(currentTime / duration, 1) : 0;
+  const [scrubPosition, setScrubPosition] = useState<number | null>(null);
+  const displayedTime = scrubPosition !== null ? scrubPosition : currentTime;
+  const progress = duration > 0 ? Math.min(displayedTime / duration, 1) : 0;
 
   return (
     <View>
@@ -110,9 +112,14 @@ export function ProgressBar({
           maximumValue={Math.max(duration, 1)}
           minimumTrackTintColor={styles.progressFill.backgroundColor as string}
           minimumValue={0}
-          onSlidingComplete={onSeek}
+          onSlidingStart={(value) => setScrubPosition(value)}
+          onValueChange={(value) => setScrubPosition(value)}
+          onSlidingComplete={(value) => {
+            setScrubPosition(null);
+            onSeek(value);
+          }}
           style={styles.seekSlider}
-          value={Math.min(currentTime, duration)}
+          value={Math.min(displayedTime, Math.max(duration, 0))}
         />
       ) : (
         <Pressable
@@ -134,7 +141,7 @@ export function ProgressBar({
       )}
       {!compact && (
         <View style={styles.timeRow}>
-          <Text style={styles.timeText}>{formatTime(currentTime)}</Text>
+          <Text style={styles.timeText}>{formatTime(displayedTime)}</Text>
           <Text style={styles.timeText}>{formatTime(duration)}</Text>
         </View>
       )}

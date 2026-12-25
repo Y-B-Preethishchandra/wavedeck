@@ -1,6 +1,6 @@
 import type { EqualizerSettings } from "../types/equalizer";
 import type { GuideSource } from "./iptv/guide";
-import type { CustomEqualizerPreset, SmartPlaylist } from "../types/music";
+import type { CustomEqualizerPreset, PlayHistoryEntry, SmartPlaylist } from "../types/music";
 import type { PlaylistSource } from "./iptv/playlist";
 import {
   type PlayerSettings,
@@ -18,9 +18,13 @@ export type AppSettingsBackup = {
   playerTheme?: "lime" | "violet" | "sunset" | "ocean";
   gaplessPlayback?: boolean;
   crossfadeSeconds?: number;
+  crossfadeCurve?: "linear" | "equalPower";
+  fadeOnPlayPause?: boolean;
+  sleepTimerFadeOut?: boolean;
   replayGainEnabled?: boolean;
   audioRoutePreference?: "systemDefault" | "speaker" | "earpiece";
   skipIntervalSeconds?: 15 | 30;
+  preservesPitch?: boolean;
   visualizerEnabled?: boolean;
   equalizerSettings?: EqualizerSettings & { preampDb?: number };
   aiEnabled?: boolean;
@@ -34,6 +38,7 @@ export type UnifiedAppBackup = {
   playlists?: unknown[];
   smartPlaylists?: SmartPlaylist[];
   customEqPresets?: CustomEqualizerPreset[];
+  playHistory?: PlayHistoryEntry[];
   appSettings?: AppSettingsBackup;
   iptv?: {
     sources: PlaylistSource[];
@@ -67,6 +72,7 @@ export function buildUnifiedBackupPayload({
   playlists,
   smartPlaylists,
   customEqPresets,
+  playHistory,
   appSettings,
   iptv,
   includeXtreamCredentials = true,
@@ -75,6 +81,7 @@ export function buildUnifiedBackupPayload({
   playlists: unknown[];
   smartPlaylists: SmartPlaylist[];
   customEqPresets: CustomEqualizerPreset[];
+  playHistory?: PlayHistoryEntry[];
   appSettings: AppSettingsBackup;
   iptv: {
     sources: PlaylistSource[];
@@ -92,6 +99,7 @@ export function buildUnifiedBackupPayload({
     playlists,
     smartPlaylists: smartPlaylists.filter((item) => !item.builtIn),
     customEqPresets,
+    ...(playHistory && playHistory.length > 0 ? { playHistory } : {}),
     appSettings,
     iptv: {
       sources: iptv.sources.map((source) =>
@@ -157,6 +165,16 @@ export function parseUnifiedBackupPayload(rawText: string): UnifiedAppBackup {
     playlists: Array.isArray(candidate.playlists) ? candidate.playlists : [],
     smartPlaylists: Array.isArray(candidate.smartPlaylists) ? candidate.smartPlaylists : [],
     customEqPresets: Array.isArray(candidate.customEqPresets) ? candidate.customEqPresets : [],
+    playHistory: Array.isArray(candidate.playHistory)
+      ? candidate.playHistory.filter(
+          (entry): entry is PlayHistoryEntry =>
+            typeof entry === "object" &&
+            entry !== null &&
+            typeof (entry as Partial<PlayHistoryEntry>).trackId === "string" &&
+            typeof (entry as Partial<PlayHistoryEntry>).playedAt === "number" &&
+            Number.isFinite((entry as Partial<PlayHistoryEntry>).playedAt),
+        )
+      : undefined,
     appSettings:
       candidate.appSettings && typeof candidate.appSettings === "object" && !Array.isArray(candidate.appSettings)
         ? (candidate.appSettings as AppSettingsBackup)

@@ -3,6 +3,8 @@ import { BlurTargetView } from 'expo-blur';
 import { View } from 'react-native';
 import { BROWSE_MENU_MODES } from '../../constants/music';
 import { type MusicAppController } from '../../hooks/music/useMusicAppController';
+import { type Track } from '../../types/music';
+import { evaluateSmartPlaylist } from '../../utils/music/smartPlaylists';
 import { BottomDock } from '../common/BottomDock';
 import IPTVScreen from '../iptv/IPTVScreen';
 import { AudioHost } from './AudioHost';
@@ -23,6 +25,7 @@ export function MusicWorkspace({ c }: MusicWorkspaceProps) {
     setNotice,
     isSettingsOpen,
     setIsSettingsOpen,
+    setIsDrivingModeOpen,
     isIptvTab,
     setIsIptvTab,
     hasVisitedIptvTab,
@@ -65,6 +68,7 @@ export function MusicWorkspace({ c }: MusicWorkspaceProps) {
           audioContext={audioGraph.audioContext}
           isRepeating={prefs.isRepeating}
           playbackSpeed={prefs.playbackSpeed}
+          preservesPitch={prefs.preservesPitch}
           gaplessPlayback={prefs.gaplessPlayback}
           refA={audioGraph.audioRefA}
           refB={audioGraph.audioRefB}
@@ -143,6 +147,10 @@ export function MusicWorkspace({ c }: MusicWorkspaceProps) {
               visualizerEnabled={prefs.visualizerEnabled}
               skipIntervalSeconds={prefs.skipIntervalSeconds}
               crossfadeSeconds={prefs.crossfadeSeconds}
+              crossfadeCurve={prefs.crossfadeCurve}
+              fadeOnPlayPause={prefs.fadeOnPlayPause}
+              sleepTimerFadeOut={prefs.sleepTimerFadeOut}
+              playHistoryCount={persistence.playHistory.length}
               playerTheme={prefs.playerTheme}
               audioRouteName={prefs.audioRouteName}
               audioRoutePreference={prefs.audioRoutePreference}
@@ -182,6 +190,13 @@ export function MusicWorkspace({ c }: MusicWorkspaceProps) {
               onToggleVisualizer={() => prefs.setVisualizerEnabled((value) => !value)}
               onSkipIntervalChange={prefs.setSkipIntervalSeconds}
               onCrossfadeSecondsChange={prefs.setCrossfadeSeconds}
+              onCrossfadeCurveChange={prefs.setCrossfadeCurve}
+              onToggleFadeOnPlayPause={() => prefs.setFadeOnPlayPause((v) => !v)}
+              onToggleSleepTimerFadeOut={() => prefs.setSleepTimerFadeOut((v) => !v)}
+              onClearPlayHistory={() => {
+                persistence.clearPlayHistory();
+                setNotice('Play history cleared.');
+              }}
               onPlayerThemeChange={prefs.setPlayerTheme}
               onAudioRoutePreferenceChange={prefs.setAudioRoutePreference}
               onAnalyticsRangeChange={backupAndAnalytics.setAnalyticsRange}
@@ -207,6 +222,7 @@ export function MusicWorkspace({ c }: MusicWorkspaceProps) {
           ) : (
             <LibraryView
               libraryItems={libraryView.libraryItems}
+              alphaIndexEntries={libraryView.alphaIndexEntries}
               tracks={persistence.tracks}
               visibleTracks={libraryView.visibleTracks}
               tracksById={libraryView.tracksById}
@@ -254,11 +270,24 @@ export function MusicWorkspace({ c }: MusicWorkspaceProps) {
               onOpenBatchMetadataModal={() => playlistsAndBatch.setBatchMetadataModalOpen(true)}
               onBatchRemove={playlistsAndBatch.batchRemoveSelected}
               onToggleSelectionMode={playlistsAndBatch.toggleSelectionMode}
-              onOpenSmartPlaylistBuilder={() => playlistsAndBatch.setIsSmartBuilderOpen(true)}
+              onOpenSmartPlaylistBuilder={(existing) =>
+                playlistsAndBatch.openSmartPlaylistBuilder(existing)
+              }
               onSelectSmartPlaylist={(id) => {
                 libraryView.setSelectedSmartPlaylistId(id);
                 libraryView.setSelectedPlaylistId(null);
                 libraryView.setSelectedGroup(null);
+              }}
+              onDuplicateSmartPlaylist={playlistsAndBatch.duplicateSmartPlaylist}
+              onExportSmartPlaylistM3u8={(sp) => {
+                const matched = evaluateSmartPlaylist(sp, libraryView.visibleTracks);
+                void backupAndAnalytics.exportM3u8({
+                  id: sp.id,
+                  name: sp.name,
+                  trackIds: matched.map((t) => t.id),
+                  createdAt: sp.createdAt,
+                  updatedAt: sp.updatedAt,
+                });
               }}
               onDeleteSmartPlaylist={(id) =>
                 persistence.setSmartPlaylists((prev) => prev.filter((item) => item.id !== id))
@@ -286,13 +315,44 @@ export function MusicWorkspace({ c }: MusicWorkspaceProps) {
               onToggleFavorite={trackCrud.toggleTrackFavorite}
               onOpenTrackOptions={setTrackOptionsTrack}
               onSelectGroup={libraryView.setSelectedGroup}
+              onPlayGroup={(group) => {
+                const playable = group.tracks.filter((t) => t.unavailable !== true);
+                if (playable[0]) engine.playTrack(playable[0], playable);
+              }}
+              onShuffleGroup={(group) => {
+                const playable = group.tracks.filter((t) => t.unavailable !== true);
+                queueActions.startShuffle(playable);
+              }}
               onAddGroupToQueue={(group) => queueActions.addTracksToQueue(group.tracks, group.title)}
               onSelectPlaylist={(playlist) => {
                 libraryView.setSelectedPlaylistId(playlist.id);
                 libraryView.setSelectedGroup(null);
               }}
+              onPlayPlaylist={(playlist) => {
+                const list = playlist.trackIds
+                  .map((id) => libraryView.tracksById.get(id))
+                  .filter((t): t is Track => Boolean(t && t.unavailable !== true));
+                if (list[0]) engine.playTrack(list[0], list);
+              }}
+              onShufflePlaylist={(playlist) => {
+                const list = playlist.trackIds
+                  .map((id) => libraryView.tracksById.get(id))
+                  .filter((t): t is Track => Boolean(t && t.unavailable !== true));
+                queueActions.startShuffle(list);
+              }}
+              onDuplicatePlaylist={(playlist) => void playlistsAndBatch.duplicatePlaylist(playlist)}
+              onMovePlaylistTrack={(playlistId, trackId, targetIndex) =>
+                void playlistsAndBatch.movePlaylistTrack(playlistId, trackId, targetIndex)
+              }
               onExportM3u8={(playlist) => void backupAndAnalytics.exportM3u8(playlist)}
               onDeletePlaylist={playlistsAndBatch.deletePlaylist}
+              recentViewMode={libraryView.recentViewMode}
+              onRecentViewModeChange={libraryView.setRecentViewMode}
+              canUndoQueueChange={queueActions.previousQueueSnapshot !== null}
+              undoQueueLabel={queueActions.previousQueueSnapshot?.label}
+              onUndoQueueChange={queueActions.undoQueueChange}
+              onDismissQueueUndo={queueActions.dismissQueueUndo}
+              onOpenDrivingMode={() => setIsDrivingModeOpen(true)}
             />
           )}
         </BlurTargetView>

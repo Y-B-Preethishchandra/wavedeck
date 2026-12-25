@@ -72,6 +72,8 @@ export function trackSortValue(track: Track, sortMode: SortMode): string {
     case 'track': return track.trackNumber?.toString() ?? track.metadata?.Track ?? '';
     case 'disc': return track.discNumber?.toString() ?? track.metadata?.Disc ?? '';
     case 'bpm': return track.bpm?.toString() ?? track.metadata?.BPM ?? '';
+    case 'playlistOrder': return '';
+    case 'albumOrder': return '';
     case 'dateAdded': return '';
     default: return track.metadata?.[sortMode] ?? '';
   }

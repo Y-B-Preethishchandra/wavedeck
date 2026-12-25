@@ -39,6 +39,7 @@ interface UseMusicPreferencesParams {
     activeTrack: Track | null | undefined,
     replayGainEnabled: boolean,
   ) => void;
+  onApplySleepFadeScale?: (scale: number) => void;
   onSleepTimerExpire: () => void;
   onUpdateNotificationState: (state: 'playing' | 'paused', elapsedTime: number) => void;
   isNotificationActive: () => boolean;
@@ -53,6 +54,7 @@ export function useMusicPreferences({
   onApplyEqualizerSettings,
   onSyncPreampGain,
   onSyncWebVolume,
+  onApplySleepFadeScale,
   onSleepTimerExpire,
   onUpdateNotificationState,
   isNotificationActive,
@@ -64,6 +66,7 @@ export function useMusicPreferences({
 
   const [playbackSpeed, setPlaybackSpeed] = useState(1);
   const playbackSpeedRef = useRef(1);
+  const [preservesPitch, setPreservesPitch] = useState(true);
 
   const [isShuffling, setIsShuffling] = useState(false);
   const [isRepeating, setIsRepeating] = useState(false);
@@ -77,6 +80,11 @@ export function useMusicPreferences({
   const skipIntervalRef = useRef<15 | 30>(15);
   const [visualizerEnabled, setVisualizerEnabled] = useState(false);
   const [crossfadeSeconds, setCrossfadeSeconds] = useState(0);
+  const [crossfadeCurve, setCrossfadeCurve] = useState<'linear' | 'equalPower'>('equalPower');
+  const crossfadeCurveRef = useRef<'linear' | 'equalPower'>('equalPower');
+  const [fadeOnPlayPause, setFadeOnPlayPause] = useState(true);
+  const fadeOnPlayPauseRef = useRef(true);
+  const [sleepTimerFadeOut, setSleepTimerFadeOut] = useState(true);
   const [playerTheme, setPlayerTheme] = useState<PlayerThemeId>('lime');
   const [audioRouteName, setAudioRouteName] = useState('System default');
   const [audioRoutePreference, setAudioRoutePreference] =
@@ -97,6 +105,14 @@ export function useMusicPreferences({
   useEffect(() => {
     playbackSpeedRef.current = playbackSpeed;
   }, [playbackSpeed]);
+
+  useEffect(() => {
+    crossfadeCurveRef.current = crossfadeCurve;
+  }, [crossfadeCurve]);
+
+  useEffect(() => {
+    fadeOnPlayPauseRef.current = fadeOnPlayPause;
+  }, [fadeOnPlayPause]);
 
   useEffect(() => {
     let active = true;
@@ -233,6 +249,20 @@ export function useMusicPreferences({
             if (typeof settings.visualizerEnabled === 'boolean') {
               setVisualizerEnabled(settings.visualizerEnabled);
             }
+            if (settings.crossfadeCurve === 'linear' || settings.crossfadeCurve === 'equalPower') {
+              crossfadeCurveRef.current = settings.crossfadeCurve;
+              setCrossfadeCurve(settings.crossfadeCurve);
+            }
+            if (typeof settings.fadeOnPlayPause === 'boolean') {
+              fadeOnPlayPauseRef.current = settings.fadeOnPlayPause;
+              setFadeOnPlayPause(settings.fadeOnPlayPause);
+            }
+            if (typeof settings.sleepTimerFadeOut === 'boolean') {
+              setSleepTimerFadeOut(settings.sleepTimerFadeOut);
+            }
+            if (typeof settings.preservesPitch === 'boolean') {
+              setPreservesPitch(settings.preservesPitch);
+            }
           }
         }
         if (savedTheme === 'lime' || savedTheme === 'violet' || savedTheme === 'sunset' || savedTheme === 'ocean') {
@@ -240,7 +270,9 @@ export function useMusicPreferences({
         }
         if (savedSpeed) {
           const parsed = Number(savedSpeed);
-          if ([0.75, 1, 1.25, 1.5, 2].includes(parsed)) setPlaybackSpeed(parsed);
+          if (Number.isFinite(parsed) && parsed >= 0.5 && parsed <= 2) {
+            setPlaybackSpeed(Math.round(parsed * 100) / 100);
+          }
         }
       })
       .catch((error: unknown) => {
@@ -266,23 +298,31 @@ export function useMusicPreferences({
       JSON.stringify({
         gaplessPlayback,
         crossfadeSeconds,
+        crossfadeCurve,
+        fadeOnPlayPause,
+        sleepTimerFadeOut,
         replayGainEnabled,
         skipIntervalSeconds,
+        preservesPitch,
         visualizerEnabled,
       }),
     ).catch((error: unknown) => {
       setNotice(`Could not save playback preferences: ${errorMessage(error)}`);
     });
   }, [
+    crossfadeCurve,
     crossfadeSeconds,
+    fadeOnPlayPause,
     gaplessPlayback,
     getPlaybackTiming,
     isNotificationActive,
     onUpdateNotificationState,
     playbackSettingsLoaded,
+    preservesPitch,
     replayGainEnabled,
     setNotice,
     skipIntervalSeconds,
+    sleepTimerFadeOut,
     visualizerEnabled,
   ]);
 
@@ -350,6 +390,8 @@ export function useMusicPreferences({
     replayGainEnabledRef,
     equalizerSettings,
     equalizerSettingsRef,
+    sleepTimerFadeOut,
+    onApplySleepFadeScale,
     onApplyEqualizerSettings,
     onSleepTimerExpire,
   });
@@ -409,6 +451,8 @@ export function useMusicPreferences({
     playbackSpeed,
     setPlaybackSpeed,
     playbackSpeedRef,
+    preservesPitch,
+    setPreservesPitch,
     isShuffling,
     setIsShuffling,
     isRepeating,
@@ -429,6 +473,14 @@ export function useMusicPreferences({
     setVisualizerEnabled,
     crossfadeSeconds,
     setCrossfadeSeconds,
+    crossfadeCurve,
+    setCrossfadeCurve,
+    crossfadeCurveRef,
+    fadeOnPlayPause,
+    setFadeOnPlayPause,
+    fadeOnPlayPauseRef,
+    sleepTimerFadeOut,
+    setSleepTimerFadeOut,
     playerTheme,
     setPlayerTheme,
     audioRouteName,

@@ -137,13 +137,31 @@ export function useMusicAudioLoadAndError({
         const replayGain = getReplayGainEnabled();
         if (Platform.OS === 'web') {
           element.setPlaybackRate(speed);
+          if (audioContext) {
+            try {
+              connectSlotToAudioGraph({
+                element,
+                slot,
+                isActiveSlot,
+                activeTrack: getCurrentTrack(),
+                incomingTrack: crossfade.getIncomingTrackSnapshot(),
+                replayGainEnabled: replayGain,
+                eqSettings: getEqualizerSettings(),
+              });
+              if (audioContext.state === 'suspended') {
+                void audioContext.resume().catch(() => undefined);
+              }
+            } catch {
+              // Graceful fallback to raw <audio> element playback on restricted/legacy browsers.
+            }
+          }
           const targetTrack = isActiveSlot
             ? getCurrentTrack()
             : crossfade.getIncomingTrackSnapshot();
           element.setVolume(
             crossfade.isCrossfadeIncomingActive()
               ? 0
-              : effectiveTrackVolume(volume, targetTrack, replayGain),
+              : effectiveTrackVolume(volume, targetTrack, replayGain, Boolean(audioContext)),
           );
           if (isActiveSlot && shouldStartPlayback) {
             element.play();

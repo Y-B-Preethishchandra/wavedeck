@@ -20,6 +20,7 @@ import { readPersistentValue, writePersistentValue } from '../../services/storag
 import { type EqualizerSettings } from '../../types/equalizer';
 import {
   type CustomEqualizerPreset,
+  type PlayHistoryEntry,
   type Playlist,
   type SmartPlaylist,
   type Track,
@@ -53,13 +54,18 @@ export interface BackupExportContext {
   playlists: Playlist[];
   smartPlaylists: SmartPlaylist[];
   customEqPresets: CustomEqualizerPreset[];
+  playHistory?: PlayHistoryEntry[];
   theme: ThemeMode;
   playerTheme: PlayerThemeId;
   gaplessPlayback: boolean;
   crossfadeSeconds: number;
+  crossfadeCurve?: 'linear' | 'equalPower';
+  fadeOnPlayPause?: boolean;
+  sleepTimerFadeOut?: boolean;
   replayGainEnabled: boolean;
   audioRoutePreference: 'systemDefault' | 'speaker' | 'earpiece';
   skipIntervalSeconds: 15 | 30;
+  preservesPitch?: boolean;
   visualizerEnabled: boolean;
   equalizerSettings: EqualizerSettings;
   aiEnabled: boolean;
@@ -127,14 +133,19 @@ export async function prepareUnifiedBackupExport(
         })),
       smartPlaylists: context.smartPlaylists,
       customEqPresets: context.customEqPresets,
+      playHistory: context.playHistory,
       appSettings: {
         themePreference: context.theme,
         playerTheme: context.playerTheme,
         gaplessPlayback: context.gaplessPlayback,
         crossfadeSeconds: context.crossfadeSeconds,
+        crossfadeCurve: context.crossfadeCurve,
+        fadeOnPlayPause: context.fadeOnPlayPause,
+        sleepTimerFadeOut: context.sleepTimerFadeOut,
         replayGainEnabled: context.replayGainEnabled,
         audioRoutePreference: context.audioRoutePreference,
         skipIntervalSeconds: context.skipIntervalSeconds,
+        preservesPitch: context.preservesPitch,
         visualizerEnabled: context.visualizerEnabled,
         equalizerSettings: context.equalizerSettings,
         aiEnabled: context.aiEnabled,
@@ -295,13 +306,18 @@ export interface RestoreBackupCallbacks {
   updatePlaylists: (updater: (current: Playlist[]) => Playlist[]) => Promise<void>;
   setSmartPlaylists: React.Dispatch<React.SetStateAction<SmartPlaylist[]>>;
   setCustomEqPresets: React.Dispatch<React.SetStateAction<CustomEqualizerPreset[]>>;
+  setPlayHistory?: React.Dispatch<React.SetStateAction<PlayHistoryEntry[]>>;
   setTheme: (theme: ThemeMode) => void;
   setPlayerTheme: (theme: PlayerThemeId) => void;
   setGaplessPlayback: (val: boolean) => void;
   setCrossfadeSeconds: (val: number) => void;
+  setCrossfadeCurve?: (val: 'linear' | 'equalPower') => void;
+  setFadeOnPlayPause?: (val: boolean) => void;
+  setSleepTimerFadeOut?: (val: boolean) => void;
   setReplayGainEnabled: (val: boolean) => void;
   setAudioRoutePreference: (val: 'systemDefault' | 'speaker' | 'earpiece') => void;
   setSkipIntervalSeconds: (val: 15 | 30) => void;
+  setPreservesPitch?: (val: boolean) => void;
   setVisualizerEnabled: (val: boolean) => void;
   applyEqualizerSettings: (settings: EqualizerSettings) => void;
   setAiEnabled: (val: boolean) => void;
@@ -414,6 +430,18 @@ export async function applyUnifiedBackupPayload(
     if (typeof app.crossfadeSeconds === 'number' && [0, 3, 6, 9].includes(app.crossfadeSeconds)) {
       callbacks.setCrossfadeSeconds(app.crossfadeSeconds);
     }
+    if (
+      callbacks.setCrossfadeCurve &&
+      (app.crossfadeCurve === 'linear' || app.crossfadeCurve === 'equalPower')
+    ) {
+      callbacks.setCrossfadeCurve(app.crossfadeCurve);
+    }
+    if (callbacks.setFadeOnPlayPause && typeof app.fadeOnPlayPause === 'boolean') {
+      callbacks.setFadeOnPlayPause(app.fadeOnPlayPause);
+    }
+    if (callbacks.setSleepTimerFadeOut && typeof app.sleepTimerFadeOut === 'boolean') {
+      callbacks.setSleepTimerFadeOut(app.sleepTimerFadeOut);
+    }
     if (typeof app.replayGainEnabled === 'boolean') {
       callbacks.setReplayGainEnabled(app.replayGainEnabled);
     }
@@ -427,6 +455,9 @@ export async function applyUnifiedBackupPayload(
     if (app.skipIntervalSeconds === 15 || app.skipIntervalSeconds === 30) {
       callbacks.setSkipIntervalSeconds(app.skipIntervalSeconds);
     }
+    if (callbacks.setPreservesPitch && typeof app.preservesPitch === 'boolean') {
+      callbacks.setPreservesPitch(app.preservesPitch);
+    }
     if (typeof app.visualizerEnabled === 'boolean') {
       callbacks.setVisualizerEnabled(app.visualizerEnabled);
     }
@@ -436,6 +467,29 @@ export async function applyUnifiedBackupPayload(
     if (typeof app.aiEnabled === 'boolean' && Platform.OS !== 'web') {
       callbacks.setAiEnabled(app.aiEnabled);
       await AsyncStorage.setItem(MUSIC_AI_ENABLED_KEY, app.aiEnabled ? 'true' : 'false');
+    }
+  }
+
+  if (callbacks.setPlayHistory && Array.isArray(backup.playHistory) && backup.playHistory.length > 0) {
+    const validEntries = backup.playHistory
+      .map((entry) => ({
+        trackId: remappedTrackId.get(entry.trackId) ?? entry.trackId,
+        playedAt: entry.playedAt,
+      }))
+      .filter((entry) => availableTrackIds.has(entry.trackId));
+    if (validEntries.length > 0) {
+      callbacks.setPlayHistory((current) => {
+        const seen = new Set(current.map((item) => `${item.trackId}:${item.playedAt}`));
+        const merged = [...current];
+        for (const entry of validEntries) {
+          const key = `${entry.trackId}:${entry.playedAt}`;
+          if (!seen.has(key)) {
+            seen.add(key);
+            merged.push(entry);
+          }
+        }
+        return merged.sort((a, b) => b.playedAt - a.playedAt).slice(0, 200);
+      });
     }
   }
 

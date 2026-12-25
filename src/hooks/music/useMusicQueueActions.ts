@@ -31,6 +31,12 @@ interface UseMusicQueueActionsParams {
   setNotice: (message: string) => void;
 }
 
+export interface QueueUndoSnapshot {
+  queue: Track[];
+  currentTrack: Track | null;
+  label: string;
+}
+
 export function useMusicQueueActions({
   currentTrack,
   currentTrackRef,
@@ -56,15 +62,46 @@ export function useMusicQueueActions({
   const [queueRowOffsets, setQueueRowOffsets] = useState(
     () => new Map<string, Animated.Value>(),
   );
+  const [previousQueueSnapshot, setPreviousQueueSnapshot] =
+    useState<QueueUndoSnapshot | null>(null);
+
+  const saveQueueUndoSnapshot = useCallback(
+    (label: string) => {
+      const queue = [...playbackQueueRef.current];
+      const active = currentTrackRef.current;
+      if (queue.length === 0 && !active) return;
+      setPreviousQueueSnapshot({ queue, currentTrack: active, label });
+    },
+    [currentTrackRef, playbackQueueRef],
+  );
+
+  const undoQueueChange = useCallback(() => {
+    if (!previousQueueSnapshot) return;
+    const { queue, currentTrack: savedTrack } = previousQueueSnapshot;
+    setPreviousQueueSnapshot(null);
+    if (queue.length === 0) return;
+    resetActiveCrossfade();
+    if (savedTrack && queue.some((item) => item.id === savedTrack.id)) {
+      playTrack(savedTrack, queue);
+    } else {
+      setPlaybackQueueSynced(queue);
+    }
+    setNotice('Restored previous playback queue.');
+  }, [playTrack, previousQueueSnapshot, resetActiveCrossfade, setNotice, setPlaybackQueueSynced]);
+
+  const dismissQueueUndo = useCallback(() => {
+    setPreviousQueueSnapshot(null);
+  }, []);
 
   const startShuffle = useCallback(
     (queue: Track[]) => {
       if (queue.length === 0) return;
+      saveQueueUndoSnapshot('shuffle');
       const shuffledQueue = shuffleTracks(queue);
       setIsShuffling(true);
       playTrack(shuffledQueue[0], shuffledQueue);
     },
-    [playTrack, setIsShuffling],
+    [playTrack, saveQueueUndoSnapshot, setIsShuffling],
   );
 
   const toggleShuffle = useCallback(() => {
@@ -270,6 +307,10 @@ export function useMusicQueueActions({
 
   return {
     queueRowOffsets,
+    previousQueueSnapshot,
+    saveQueueUndoSnapshot,
+    undoQueueChange,
+    dismissQueueUndo,
     startShuffle,
     toggleShuffle,
     addTracksToQueue,

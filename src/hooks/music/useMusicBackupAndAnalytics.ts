@@ -8,6 +8,7 @@ import { type PlayerSettings } from '../../services/storage/iptvStorage';
 import { type EqualizerSettings } from '../../types/equalizer';
 import {
   type CustomEqualizerPreset,
+  type PlayHistoryEntry,
   type Playlist,
   type SmartPlaylist,
   type Track,
@@ -30,6 +31,8 @@ interface UseMusicBackupAndAnalyticsParams {
   setSmartPlaylists: React.Dispatch<React.SetStateAction<SmartPlaylist[]>>;
   customEqPresets: CustomEqualizerPreset[];
   setCustomEqPresets: React.Dispatch<React.SetStateAction<CustomEqualizerPreset[]>>;
+  playHistory?: PlayHistoryEntry[];
+  setPlayHistory?: React.Dispatch<React.SetStateAction<PlayHistoryEntry[]>>;
   theme: ThemeMode;
   setTheme: (theme: ThemeMode) => void;
   playerTheme: PlayerThemeId;
@@ -38,12 +41,20 @@ interface UseMusicBackupAndAnalyticsParams {
   setGaplessPlayback: (val: boolean) => void;
   crossfadeSeconds: number;
   setCrossfadeSeconds: (val: number) => void;
+  crossfadeCurve?: 'linear' | 'equalPower';
+  setCrossfadeCurve?: (val: 'linear' | 'equalPower') => void;
+  fadeOnPlayPause?: boolean;
+  setFadeOnPlayPause?: (val: boolean) => void;
+  sleepTimerFadeOut?: boolean;
+  setSleepTimerFadeOut?: (val: boolean) => void;
   replayGainEnabled: boolean;
   setReplayGainEnabled: (val: boolean) => void;
   audioRoutePreference: 'systemDefault' | 'speaker' | 'earpiece';
   setAudioRoutePreference: (val: 'systemDefault' | 'speaker' | 'earpiece') => void;
   skipIntervalSeconds: 15 | 30;
   setSkipIntervalSeconds: (val: 15 | 30) => void;
+  preservesPitch?: boolean;
+  setPreservesPitch?: (val: boolean) => void;
   visualizerEnabled: boolean;
   setVisualizerEnabled: (val: boolean) => void;
   equalizerSettings: EqualizerSettings;
@@ -67,6 +78,8 @@ export function useMusicBackupAndAnalytics({
   setSmartPlaylists,
   customEqPresets,
   setCustomEqPresets,
+  playHistory,
+  setPlayHistory,
   theme,
   setTheme,
   playerTheme,
@@ -75,12 +88,20 @@ export function useMusicBackupAndAnalytics({
   setGaplessPlayback,
   crossfadeSeconds,
   setCrossfadeSeconds,
+  crossfadeCurve,
+  setCrossfadeCurve,
+  fadeOnPlayPause,
+  setFadeOnPlayPause,
+  sleepTimerFadeOut,
+  setSleepTimerFadeOut,
   replayGainEnabled,
   setReplayGainEnabled,
   audioRoutePreference,
   setAudioRoutePreference,
   skipIntervalSeconds,
   setSkipIntervalSeconds,
+  preservesPitch,
+  setPreservesPitch,
   visualizerEnabled,
   setVisualizerEnabled,
   equalizerSettings,
@@ -112,13 +133,18 @@ export function useMusicBackupAndAnalytics({
         playlists: playlistsRef.current,
         smartPlaylists,
         customEqPresets,
+        playHistory,
         theme,
         playerTheme,
         gaplessPlayback,
         crossfadeSeconds,
+        crossfadeCurve,
+        fadeOnPlayPause,
+        sleepTimerFadeOut,
         replayGainEnabled,
         audioRoutePreference,
         skipIntervalSeconds,
+        preservesPitch,
         visualizerEnabled,
         equalizerSettings,
         aiEnabled,
@@ -177,15 +203,20 @@ export function useMusicBackupAndAnalytics({
   }, [
     aiEnabled,
     audioRoutePreference,
+    crossfadeCurve,
     crossfadeSeconds,
     customEqPresets,
     equalizerSettings,
+    fadeOnPlayPause,
     gaplessPlayback,
+    playHistory,
     playerTheme,
     playlistsRef,
+    preservesPitch,
     replayGainEnabled,
     setNotice,
     skipIntervalSeconds,
+    sleepTimerFadeOut,
     smartPlaylists,
     theme,
     tracksRef,
@@ -220,13 +251,18 @@ export function useMusicBackupAndAnalytics({
           updatePlaylists,
           setSmartPlaylists,
           setCustomEqPresets,
+          setPlayHistory,
           setTheme,
           setPlayerTheme,
           setGaplessPlayback,
           setCrossfadeSeconds,
+          setCrossfadeCurve,
+          setFadeOnPlayPause,
+          setSleepTimerFadeOut,
           setReplayGainEnabled,
           setAudioRoutePreference,
           setSkipIntervalSeconds,
+          setPreservesPitch,
           setVisualizerEnabled,
           applyEqualizerSettings,
           setAiEnabled,
@@ -254,14 +290,19 @@ export function useMusicBackupAndAnalytics({
     onIptvRestored,
     setAiEnabled,
     setAudioRoutePreference,
+    setCrossfadeCurve,
     setCrossfadeSeconds,
     setCustomEqPresets,
+    setFadeOnPlayPause,
     setGaplessPlayback,
     setIptvSettings,
     setNotice,
+    setPlayHistory,
     setPlayerTheme,
+    setPreservesPitch,
     setReplayGainEnabled,
     setSkipIntervalSeconds,
+    setSleepTimerFadeOut,
     setSmartPlaylists,
     setTheme,
     setVisualizerEnabled,

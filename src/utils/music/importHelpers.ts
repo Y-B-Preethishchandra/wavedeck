@@ -22,9 +22,10 @@ export function effectiveTrackVolume(
   baseVolume: number,
   track: Track | null | undefined,
   replayGainEnabled: boolean,
+  webGraphConnected = false,
 ): number {
   const clamped = Math.max(0, Math.min(1, baseVolume));
-  if (Platform.OS !== 'web' || !replayGainEnabled) return clamped;
+  if (Platform.OS !== 'web' || !replayGainEnabled || webGraphConnected) return clamped;
   return Math.min(clamped, computeEffectiveTrackVolume(clamped, track, replayGainEnabled));
 }
 

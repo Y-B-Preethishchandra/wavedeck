@@ -1,7 +1,6 @@
 import { BlurView } from 'expo-blur';
 import type { ComponentRef, PropsWithChildren, RefObject } from 'react';
 import { Platform, StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
-import { supportsNativeBlur } from '../../utils/platformCompat';
 
 export default function GlassSurface({
   children,
@@ -17,20 +16,16 @@ export default function GlassSurface({
   light?: boolean;
   blurTarget?: RefObject<ComponentRef<typeof View> | null>;
 }>) {
-  const useNativeBlur = supportsNativeBlur(Platform.OS, Platform.Version);
-
   return (
     <View style={[styles.surface, light ? styles.surfaceLight : styles.surfaceDark, style]}>
-      {useNativeBlur && (
-        <BlurView
-          blurTarget={blurTarget}
-          blurMethod={Platform.OS === 'android' ? 'dimezisBlurViewSdk31Plus' : undefined}
-          intensity={intensity}
-          pointerEvents="none"
-          style={StyleSheet.absoluteFill}
-          tint={light ? 'light' : 'dark'}
-        />
-      )}
+      <BlurView
+        blurTarget={blurTarget}
+        blurMethod={Platform.OS === 'android' ? 'dimezisBlurViewSdk31Plus' : undefined}
+        intensity={intensity}
+        pointerEvents="none"
+        style={StyleSheet.absoluteFill}
+        tint={light ? 'light' : 'dark'}
+      />
       <View
         pointerEvents="none"
         style={[styles.tint, light ? styles.tintLight : styles.tintDark]}

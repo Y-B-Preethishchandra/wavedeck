@@ -18,6 +18,8 @@ interface UseMusicCrossfadeParams {
   getCurrentTrack: () => Track | null;
   getPlayerVolume: () => number;
   getReplayGainEnabled: () => boolean;
+  getWebGraphConnected: () => boolean;
+  getCrossfadeCurve: () => 'linear' | 'equalPower';
   getPlaybackSpeed: () => number;
   getEqualizerSettings: () => EqualizerSettings;
   syncPreampGain: (
@@ -41,6 +43,8 @@ export function useMusicCrossfade({
   getCurrentTrack,
   getPlayerVolume,
   getReplayGainEnabled,
+  getWebGraphConnected,
+  getCrossfadeCurve,
   getPlaybackSpeed,
   getEqualizerSettings,
   syncPreampGain,
@@ -65,6 +69,8 @@ export function useMusicCrossfade({
     getCurrentTrack,
     getPlayerVolume,
     getReplayGainEnabled,
+    getWebGraphConnected,
+    getCrossfadeCurve,
     getPlaybackSpeed,
     getEqualizerSettings,
     syncPreampGain,
@@ -81,6 +87,8 @@ export function useMusicCrossfade({
       getCurrentTrack,
       getPlayerVolume,
       getReplayGainEnabled,
+      getWebGraphConnected,
+      getCrossfadeCurve,
       getPlaybackSpeed,
       getEqualizerSettings,
       syncPreampGain,
@@ -294,10 +302,15 @@ export function useMusicCrossfade({
         }
 
         elapsedMs += 100;
-        const gains = reviewHelpers.crossfadeGains(elapsedMs, durationMs);
+        const gains = reviewHelpers.crossfadeGains(
+          elapsedMs,
+          durationMs,
+          callbacksRef.current.getCrossfadeCurve(),
+        );
         const currentSlot = activeAudioSlotRef.current;
         const liveVolume = callbacksRef.current.getPlayerVolume();
         const replayGainEnabled = callbacksRef.current.getReplayGainEnabled();
+        const webGraph = callbacksRef.current.getWebGraphConnected();
 
         try {
           callbacksRef.current.getActiveHandle()?.setVolume(
@@ -305,6 +318,7 @@ export function useMusicCrossfade({
               liveVolume,
               callbacksRef.current.getCurrentTrack(),
               replayGainEnabled,
+              webGraph,
             ) * gains.outgoing,
           );
           const incomingSlotHandle =
@@ -312,7 +326,8 @@ export function useMusicCrossfade({
               ? callbacksRef.current.getSlotHandle('b')
               : callbacksRef.current.getSlotHandle('a');
           incomingSlotHandle?.setVolume(
-            effectiveTrackVolume(liveVolume, nextTrack, replayGainEnabled) * gains.incoming,
+            effectiveTrackVolume(liveVolume, nextTrack, replayGainEnabled, webGraph) *
+              gains.incoming,
           );
         } catch {
           // Volume fading is best-effort if the platform handle rejects it.

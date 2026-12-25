@@ -19,7 +19,7 @@ import { useIptvPlayerEngine } from "../../hooks/iptv/useIptvPlayerEngine";
 import { useIptvRemindersAndHealth } from "../../hooks/iptv/useIptvRemindersAndHealth";
 import { useIptvSources } from "../../hooks/iptv/useIptvSources";
 import { useIptvUiState } from "../../hooks/iptv/useIptvUiState";
-import { autoLinkHighConfidenceEpgMatches } from "../../services/iptvAi/epgMatcherAi";
+import { autoLinkHighConfidenceEpgMatchesAsync } from "../../services/iptvAi/epgMatcherAi";
 import {
   type DvrRecording,
   type PlayerSettings,
@@ -614,20 +614,39 @@ export default function IPTVScreen({
     [selections.accessibleChannels, streamHealthByChannelId, ui, view.visibleChannels],
   );
 
-  const handleAutoMatchEpg = useCallback(() => {
+  const autoMatchAbortRef = useRef<AbortController | null>(null);
+  useEffect(
+    () => () => {
+      autoMatchAbortRef.current?.abort();
+    },
+    [],
+  );
+
+  const handleAutoMatchEpg = useCallback(async () => {
+    if (settingsRef.current.aiEnabled === false) {
+      ui.setNotice("IPTV AI features are currently turned off.");
+      return;
+    }
     const allGuideChannels = loadedGuides.flatMap((g) => g.channels);
     if (allGuideChannels.length === 0) {
       ui.setNotice("Add an XMLTV guide source first before auto-matching.");
       return;
     }
+    autoMatchAbortRef.current?.abort();
+    const controller = new AbortController();
+    autoMatchAbortRef.current = controller;
+    ui.setNotice("Matching channels to XMLTV guides on-device…");
     const existingOverrides = settingsRef.current.channelEpgOverrides ?? {};
-    const { nextOverrides, linkedCount } = autoLinkHighConfidenceEpgMatches(
-      selections.accessibleChannels,
-      allGuideChannels,
-      existingOverrides,
-      (ch) =>
-        findGuideChannelMatches(ch, allGuideChannels, existingOverrides).matchType !== "none",
-    );
+    const { nextOverrides, linkedCount, aborted } =
+      await autoLinkHighConfidenceEpgMatchesAsync(
+        selections.accessibleChannels,
+        allGuideChannels,
+        existingOverrides,
+        (ch) =>
+          findGuideChannelMatches(ch, allGuideChannels, existingOverrides).matchType !== "none",
+        { signal: controller.signal },
+      );
+    if (aborted || controller.signal.aborted) return;
     if (linkedCount === 0) {
       ui.setNotice("No new high-confidence EPG matches found.");
       return;
@@ -816,7 +835,9 @@ export default function IPTVScreen({
         onDeleteRecording={dvr.deleteRecording}
         onPlayRecording={handlePlayRecording}
         onAnalyzeRecording={(id) => void dvr.analyzeRecordingChapters(id)}
-        onAutoMatchEpg={handleAutoMatchEpg}
+        onAutoMatchEpg={
+          settings.aiEnabled !== false ? () => void handleAutoMatchEpg() : undefined
+        }
         onScheduleDvr={handleScheduleDvr}
         onExportM3u={(excludeDead) => void handleExportM3u(excludeDead, false)}
         onExportLiveOnlyM3u={() => void handleExportM3u(false, true)}

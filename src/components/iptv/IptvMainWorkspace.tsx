@@ -389,12 +389,18 @@ export function IptvMainWorkspace({
                 delete next[key];
                 updateSettings({ vodResumePositions: next });
               }}
-              aiCategoryCounts={view.aiCategoryCounts}
+              aiCategoryCounts={
+                settings.aiEnabled !== false && settings.aiChannelCategorizeEnabled !== false
+                  ? view.aiCategoryCounts
+                  : undefined
+              }
               aiCategoryFilter={view.aiCategoryFilter}
               onSelectAiCategory={view.setAiCategoryFilter}
               mirrorClusteringEnabled={view.mirrorClusteringEnabled}
-              onToggleMirrorClustering={() =>
-                view.setMirrorClusteringEnabled((prev) => !prev)
+              onToggleMirrorClustering={
+                settings.aiEnabled !== false
+                  ? () => view.setMirrorClusteringEnabled((prev) => !prev)
+                  : undefined
               }
             />
           </>

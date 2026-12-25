@@ -158,9 +158,10 @@ export function MusicWorkspace({ c }: MusicWorkspaceProps) {
               analyticsTracks={backupAndAnalytics.analyticsTracks}
               listeningHistorySummary={backupAndAnalytics.listeningHistorySummary}
               analyticsRange={backupAndAnalytics.analyticsRange}
-              duplicateGroupCount={trackCrud.findDuplicateGroups().length}
+              duplicateGroupCount={trackCrud.duplicateGroupCount}
               aiEnabled={aiSync.aiEnabled}
               autoEqEnabled={aiSync.autoEqEnabled}
+              iptvAiEnabled={persistence.iptvSettings.aiEnabled !== false}
               aiSettingsReady={aiSync.aiSettingsReady}
               aiAnalyzedCount={aiSync.aiAnalyzedCount}
               aiFailedCount={aiSync.aiFailedCount}
@@ -210,6 +211,18 @@ export function MusicWorkspace({ c }: MusicWorkspaceProps) {
               onOpenDuplicateReview={trackCrud.openDuplicateReview}
               onToggleAiFeatures={() => void aiSync.toggleAiFeatures()}
               onToggleAutoEq={() => void aiSync.toggleAutoEqEnabled()}
+              onToggleIptvAi={() => {
+                const nextEnabled = persistence.iptvSettings.aiEnabled === false;
+                persistence.updateIptvSettings({
+                  ...persistence.iptvSettings,
+                  aiEnabled: nextEnabled,
+                });
+                setNotice(
+                  nextEnabled
+                    ? 'IPTV on-device AI features enabled.'
+                    : 'IPTV on-device AI features disabled.',
+                );
+              }}
               onRetryFailedAiAnalysis={() => void aiSync.retryFailedAiAnalysis()}
               onReanalyzeAllTracks={() => void aiSync.reanalyzeAllTracks()}
               onImportSongs={() => void musicImport.importSongs()}

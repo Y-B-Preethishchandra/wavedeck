@@ -327,44 +327,48 @@ export function IptvPlayerMenus({
             </Pressable>
           ))}
         </View>
-        <Text style={[styles.playerMenuTitle, { marginTop: 10 }]}>
-          ON-DEVICE AI SUBTITLE TRANSLATE
-        </Text>
-        <View style={styles.playerMenuOptions}>
-          {([
-            ["off", "Off"],
-            ["en", "EN"],
-            ["es", "ES"],
-            ["fr", "FR"],
-            ["de", "DE"],
-            ["pt", "PT"],
-            ["it", "IT"],
-          ] as [SubtitleTranslateTarget, string][]).map(([code, label]) => {
-            const selected = (settings.aiSubtitleTranslateLang ?? "off") === code;
-            return (
-              <Pressable
-                key={code}
-                accessibilityRole="button"
-                accessibilityLabel={`Translate subtitles to ${label}`}
-                accessibilityState={{ selected }}
-                onPress={() => onUpdateSettings({ aiSubtitleTranslateLang: code })}
-                style={[styles.playerMenuOption, selected && styles.playerMenuOptionSelected]}
-              >
-                <Text
-                  style={[
-                    styles.playerMenuOptionText,
-                    selected && styles.playerMenuOptionTextSelected,
-                  ]}
-                >
-                  {label}
-                </Text>
-              </Pressable>
-            );
-          })}
-        </View>
-        <Text style={[styles.subtitleUnavailable, { marginTop: 6 }]}>
-          Translates loaded .SRT/.VTT cues on-device using browser AI when supported or the built-in offline lexicon.
-        </Text>
+        {settings.aiEnabled !== false ? (
+          <>
+            <Text style={[styles.playerMenuTitle, { marginTop: 10 }]}>
+              ON-DEVICE AI SUBTITLE TRANSLATE
+            </Text>
+            <View style={styles.playerMenuOptions}>
+              {([
+                ["off", "Off"],
+                ["en", "EN"],
+                ["es", "ES"],
+                ["fr", "FR"],
+                ["de", "DE"],
+                ["pt", "PT"],
+                ["it", "IT"],
+              ] as [SubtitleTranslateTarget, string][]).map(([code, label]) => {
+                const selected = (settings.aiSubtitleTranslateLang ?? "off") === code;
+                return (
+                  <Pressable
+                    key={code}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Translate subtitles to ${label}`}
+                    accessibilityState={{ selected }}
+                    onPress={() => onUpdateSettings({ aiSubtitleTranslateLang: code })}
+                    style={[styles.playerMenuOption, selected && styles.playerMenuOptionSelected]}
+                  >
+                    <Text
+                      style={[
+                        styles.playerMenuOptionText,
+                        selected && styles.playerMenuOptionTextSelected,
+                      ]}
+                    >
+                      {label}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+            <Text style={[styles.subtitleUnavailable, { marginTop: 6 }]}>
+              Translates loaded .SRT/.VTT cues on-device using browser AI when supported or the built-in offline lexicon.
+            </Text>
+          </>
+        ) : null}
       </View>
     );
   }

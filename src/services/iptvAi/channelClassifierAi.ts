@@ -1,4 +1,5 @@
 import type { Channel } from '../../utils/iptv/playlist';
+import { type ChunkedWorkOptions, runChunkedWork } from './iptvAiBatchRunner';
 
 export type AiChannelCategory =
   | 'Sports'
@@ -19,65 +20,69 @@ export type ChannelAiClassification = {
   inferredLanguage?: string;
 };
 
-const CATEGORY_PATTERNS: { category: AiChannelCategory; pattern: RegExp; weight: number }[] = [
+const CATEGORY_RULES_COMPILED: {
+  category: AiChannelCategory;
+  globalPattern: RegExp;
+  weight: number;
+}[] = [
   {
     category: 'Sports',
-    pattern:
-      /\b(sport|sports|espn|fox\s*sports|bein|sky\s*sports|tsn|dazn|nba|nfl|mlb|nhl|ufc|f1|formula|golf|tennis|cricket|football|soccer|premier\s*league|motorsport|wrestling|boxing|deportes|deporte|fussball|eurosport)\b/i,
+    globalPattern:
+      /\b(sport|sports|espn|fox\s*sports|bein|sky\s*sports|tsn|dazn|nba|nfl|mlb|nhl|ufc|f1|formula|golf|tennis|cricket|football|soccer|premier\s*league|motorsport|wrestling|boxing|deportes|deporte|fussball|eurosport)\b/gi,
     weight: 1.0,
   },
   {
     category: 'News',
-    pattern:
-      /\b(news|cnn|bbc\s*news|bbc\s*world|msnbc|cnbc|bloomberg|aljazeera|al\s*jazeera|euronews|sky\s*news|fox\s*news|france\s*24|dw\s*news|noticias|actualite|nachrichten|breaking|24\/7\s*news|weather)\b/i,
+    globalPattern:
+      /\b(news|cnn|bbc\s*news|bbc\s*world|msnbc|cnbc|bloomberg|aljazeera|al\s*jazeera|euronews|sky\s*news|fox\s*news|france\s*24|dw\s*news|noticias|actualite|nachrichten|breaking|24\/7\s*news|weather)\b/gi,
     weight: 1.0,
   },
   {
     category: 'Movies',
-    pattern:
-      /\b(movie|movies|cinema|cine|film|films|hbo|cinemax|showtime|starz|tcm|hallmark|thriller|action\s*tv|sci-fi|horror|comedy\s*movies|peliculas|pelicula|kino)\b/i,
+    globalPattern:
+      /\b(movie|movies|cinema|cine|film|films|hbo|cinemax|showtime|starz|tcm|hallmark|thriller|action\s*tv|sci-fi|horror|comedy\s*movies|peliculas|pelicula|kino)\b/gi,
     weight: 0.95,
   },
   {
     category: 'Kids',
-    pattern:
-      /\b(kids|cartoon|nick|nickelodeon|disney|junior|boomerang|pbs\s*kids|baby|cbbc|cbeebies|anime|infantil|kinder|jeunesse|toons)\b/i,
+    globalPattern:
+      /\b(kids|cartoon|nick|nickelodeon|disney|junior|boomerang|pbs\s*kids|baby|cbbc|cbeebies|anime|infantil|kinder|jeunesse|toons)\b/gi,
     weight: 1.0,
   },
   {
     category: 'Documentary',
-    pattern:
-      /\b(doc|docs|documentary|discovery|nat\s*geo|national\s*geographic|history|science|animal\s*planet|smithsonian|cosmos|nova|nature|wildlife|crime\s*investigation|doku)\b/i,
+    globalPattern:
+      /\b(doc|docs|documentary|discovery|nat\s*geo|national\s*geographic|history|science|animal\s*planet|smithsonian|cosmos|nova|nature|wildlife|crime\s*investigation|doku)\b/gi,
     weight: 0.95,
   },
   {
     category: 'Music',
-    pattern:
-      /\b(music|mtv|vh1|vevo|hits|radio|fm|jazz|rock|pop|hip\s*hop|classical|opera|concert|chillout|lounge|musica|musik)\b/i,
+    globalPattern:
+      /\b(music|mtv|vh1|vevo|hits|radio|fm|jazz|rock|pop|hip\s*hop|classical|opera|concert|chillout|lounge|musica|musik)\b/gi,
     weight: 0.9,
   },
   {
     category: 'Lifestyle',
-    pattern:
-      /\b(food|cooking|kitchen|chef|hgtv|travel|fashion|tlc|home|garden|diy|health|fitness|auto|car|motor)\b/i,
+    globalPattern:
+      /\b(food|cooking|kitchen|chef|hgtv|travel|fashion|tlc|home|garden|diy|health|fitness|auto|car|motor)\b/gi,
     weight: 0.85,
   },
   {
     category: 'Religious',
-    pattern:
-      /\b(gospel|faith|christian|church|quran|islam|catholic|ewtn|tbn|daystar|hope\s*channel|god\s*tv)\b/i,
+    globalPattern:
+      /\b(gospel|faith|christian|church|quran|islam|catholic|ewtn|tbn|daystar|hope\s*channel|god\s*tv)\b/gi,
     weight: 1.0,
   },
   {
     category: 'Series',
-    pattern:
-      /\b(series|drama|sitcom|comedy\s*central|fx|amc|tnt|tbs|usa\s*network|syfy|novelas|telenovela)\b/i,
+    globalPattern:
+      /\b(series|drama|sitcom|comedy\s*central|fx|amc|tnt|tbs|usa\s*network|syfy|novelas|telenovela)\b/gi,
     weight: 0.85,
   },
   {
     category: 'Entertainment',
-    pattern:
-      /\b(entertainment|abc|nbc|cbs|fox|bbc\s*one|bbc\s*two|itv|channel\s*4|bravo|e!|a&e|trutv|variety|general)\b/i,
+    globalPattern:
+      /\b(entertainment|abc|nbc|cbs|fox|bbc\s*one|bbc\s*two|itv|channel\s*4|bravo|e!|a&e|trutv|variety|general)\b/gi,
     weight: 0.7,
   },
 ];
@@ -95,12 +100,25 @@ const COUNTRY_HINT_RULES: { country: string; language?: string; pattern: RegExp 
   { country: 'AE', language: 'Arabic', pattern: /^(?:ar|ara|ae|sa)\s*[:|\-/]|\[(?:ar|ara)\]|\b(?:arabic|mbc|rotana|al\s*jazeera)\b/i },
 ];
 
+const baseChannelClassificationCache = new WeakMap<
+  Pick<Channel, 'name' | 'group' | 'country' | 'language' | 'mediaType'>,
+  ChannelAiClassification
+>();
+
 export function classifyIptvChannel(
   channel: Pick<Channel, 'name' | 'group' | 'country' | 'language' | 'mediaType'>,
   programmeTitle?: string,
   programmeDescription?: string,
 ): ChannelAiClassification {
-  const combined = `${channel.name} ${channel.group ?? ''} ${programmeTitle ?? ''} ${programmeDescription ?? ''}`;
+  const hasProgrammeContext = Boolean(programmeTitle || programmeDescription);
+  if (!hasProgrammeContext) {
+    const cached = baseChannelClassificationCache.get(channel);
+    if (cached) return cached;
+  }
+
+  const combined = hasProgrammeContext
+    ? `${channel.name} ${channel.group ?? ''} ${programmeTitle ?? ''} ${programmeDescription ?? ''}`
+    : `${channel.name} ${channel.group ?? ''}`;
 
   let bestCategory: AiChannelCategory =
     channel.mediaType === 'vod'
@@ -110,10 +128,16 @@ export function classifyIptvChannel(
         : 'Entertainment';
   let bestScore = channel.mediaType === 'vod' || channel.mediaType === 'series' ? 0.65 : 0.35;
 
-  for (const rule of CATEGORY_PATTERNS) {
-    const matches = combined.match(new RegExp(rule.pattern.source, 'gi'));
-    if (!matches) continue;
-    const score = Math.min(0.99, 0.55 + matches.length * 0.18 * rule.weight);
+  for (let i = 0; i < CATEGORY_RULES_COMPILED.length; i += 1) {
+    const rule = CATEGORY_RULES_COMPILED[i];
+    rule.globalPattern.lastIndex = 0;
+    let matchCount = 0;
+    while (rule.globalPattern.exec(combined) !== null) {
+      matchCount += 1;
+      if (matchCount >= 3) break;
+    }
+    if (matchCount === 0) continue;
+    const score = Math.min(0.99, 0.55 + matchCount * 0.18 * rule.weight);
     if (score > bestScore) {
       bestScore = score;
       bestCategory = rule.category;
@@ -123,7 +147,8 @@ export function classifyIptvChannel(
   let inferredCountry = channel.country;
   let inferredLanguage = channel.language;
   if (!inferredCountry || !inferredLanguage) {
-    for (const hint of COUNTRY_HINT_RULES) {
+    for (let i = 0; i < COUNTRY_HINT_RULES.length; i += 1) {
+      const hint = COUNTRY_HINT_RULES[i];
       if (hint.pattern.test(combined)) {
         inferredCountry ??= hint.country;
         inferredLanguage ??= hint.language;
@@ -132,12 +157,16 @@ export function classifyIptvChannel(
     }
   }
 
-  return {
+  const result: ChannelAiClassification = {
     category: bestCategory,
     confidence: Math.round(bestScore * 100) / 100,
     ...(inferredCountry ? { inferredCountry } : {}),
     ...(inferredLanguage ? { inferredLanguage } : {}),
   };
+  if (!hasProgrammeContext && typeof channel === 'object' && channel !== null) {
+    baseChannelClassificationCache.set(channel, result);
+  }
+  return result;
 }
 
 export function buildAiChannelCategoryMap(
@@ -150,7 +179,8 @@ export function buildAiChannelCategoryMap(
   const byChannelId = new Map<string, ChannelAiClassification>();
   const counts = new Map<AiChannelCategory, number>();
 
-  for (const channel of channels) {
+  for (let i = 0; i < channels.length; i += 1) {
+    const channel = channels[i];
     const prog = liveTitleByChannelId?.get(channel.id);
     const classification = classifyIptvChannel(channel, prog?.title, prog?.description);
     byChannelId.set(channel.id, classification);
@@ -162,4 +192,45 @@ export function buildAiChannelCategoryMap(
     .sort((a, b) => b.count - a.count);
 
   return { byChannelId, categoryCounts };
+}
+
+/**
+ * Chunked non-blocking channel classifier for 15,000+ channel playlists.
+ * Yields between frame-budgeted slices and stops immediately if aborted.
+ */
+export async function buildAiChannelCategoryMapAsync(
+  channels: readonly Channel[],
+  liveTitleByChannelId?: ReadonlyMap<string, { title?: string; description?: string }>,
+  options: ChunkedWorkOptions = {},
+): Promise<{
+  byChannelId: Map<string, ChannelAiClassification>;
+  categoryCounts: { category: AiChannelCategory; count: number }[];
+  aborted: boolean;
+}> {
+  if (channels.length <= 1_500 && !options.signal?.aborted) {
+    return { ...buildAiChannelCategoryMap(channels, liveTitleByChannelId), aborted: false };
+  }
+
+  const byChannelId = new Map<string, ChannelAiClassification>();
+  const counts = new Map<AiChannelCategory, number>();
+  const { aborted } = await runChunkedWork(
+    channels,
+    (channel) => {
+      const prog = liveTitleByChannelId?.get(channel.id);
+      const classification = classifyIptvChannel(channel, prog?.title, prog?.description);
+      byChannelId.set(channel.id, classification);
+      counts.set(classification.category, (counts.get(classification.category) ?? 0) + 1);
+    },
+    { batchSize: 1_500, frameBudgetMs: 8, preferIdle: true, ...options },
+  );
+
+  if (aborted) {
+    return { byChannelId: new Map(), categoryCounts: [], aborted: true };
+  }
+
+  const categoryCounts = [...counts.entries()]
+    .map(([category, count]) => ({ category, count }))
+    .sort((a, b) => b.count - a.count);
+
+  return { byChannelId, categoryCounts, aborted: false };
 }

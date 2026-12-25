@@ -1,5 +1,5 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AppState, Platform } from 'react-native';
 import {
   MUSIC_AI_AUTO_EQ_KEY,
@@ -7,6 +7,7 @@ import {
   MUSIC_LIBRARY_KEY,
   MUSIC_PLAYLISTS_KEY,
   processPendingMusicAiTracks,
+  rebuildGeneratedMusicPlaylists,
   withMusicStorageLock,
 } from '../../services/musicAi/musicAi';
 import {
@@ -55,7 +56,11 @@ export function useMusicAiSync({
   const [aiSettingsReady, setAiSettingsReady] = useState(false);
   const [isAiAnalyzing, setIsAiAnalyzing] = useState(false);
   const [isAiReanalyzingAll, setIsAiReanalyzingAll] = useState(false);
+  const [isAppActive, setIsAppActive] = useState(() =>
+    Platform.OS === 'web' ? true : AppState.currentState === 'active',
+  );
   const aiAnalysisEffectRunRef = useRef(0);
+  const reanalyzeAbortRef = useRef<AbortController | null>(null);
   const playlistsReadyRef = useRef(playlistsReady);
 
   useEffect(() => {
@@ -76,24 +81,25 @@ export function useMusicAiSync({
     };
   });
 
-  const aiAnalyzedCount = tracks.filter(
-    (track) =>
-      track.unavailable !== true &&
-      track.aiAnalyzedAt !== undefined &&
-      !track.aiError,
-  ).length;
-  const aiFailedCount = tracks.filter(
-    (track) => track.unavailable !== true && track.aiError !== undefined,
-  ).length;
-  const pendingAiTrackIds = tracks
-    .filter(
-      (track) =>
-        track.unavailable !== true &&
-        track.aiAnalysisVersion !== MUSIC_AI_ANALYSIS_VERSION &&
-        !track.aiError,
-    )
-    .map((track) => track.id)
-    .join('|');
+  const { aiAnalyzedCount, aiFailedCount, hasPendingAiTracks } = useMemo(() => {
+    let analyzed = 0;
+    let failed = 0;
+    let pending = false;
+    for (const track of tracks) {
+      if (track.unavailable === true) continue;
+      if (track.aiError !== undefined) {
+        failed += 1;
+      } else {
+        if (track.aiAnalyzedAt !== undefined) analyzed += 1;
+        if (track.aiAnalysisVersion !== MUSIC_AI_ANALYSIS_VERSION) pending = true;
+      }
+    }
+    return {
+      aiAnalyzedCount: analyzed,
+      aiFailedCount: failed,
+      hasPendingAiTracks: pending,
+    };
+  }, [tracks]);
 
   useEffect(() => {
     let active = true;
@@ -166,74 +172,109 @@ export function useMusicAiSync({
   useEffect(() => {
     if (!aiSettingsReady || Platform.OS === 'web') return;
     const updateBackgroundSchedule =
-      aiEnabled && pendingAiTrackIds
+      aiEnabled && hasPendingAiTracks
         ? registerMusicAiBackgroundTask
         : unregisterMusicAiBackgroundTask;
     void updateBackgroundSchedule().catch((error: unknown) => {
       setNotice(`Could not update AI background scheduling: ${errorMessage(error)}`);
     });
-  }, [aiEnabled, aiSettingsReady, pendingAiTrackIds, setNotice]);
+  }, [aiEnabled, aiSettingsReady, hasPendingAiTracks, setNotice]);
 
   useEffect(() => {
     if (
       !aiEnabled ||
       !aiSettingsReady ||
       isLoading ||
-      !playlistsReady
+      !playlistsReady ||
+      !isAppActive
     ) {
       return;
     }
-    if (!pendingAiTrackIds || isAiReanalyzingAll) return;
+    if (!hasPendingAiTracks || isAiReanalyzingAll) return;
 
+    const controller = new AbortController();
     let active = true;
-    let cancelIdle: (() => void) | undefined;
+    let cancelPendingTimer: (() => void) | undefined;
     const runVersion = ++aiAnalysisEffectRunRef.current;
 
-    const startNextTrack = () => {
-      if (!active) return;
-      setIsAiAnalyzing(true);
-      void processPendingMusicAiTracks(1)
-        .then(async (result) => {
-          if (!active || !result) return;
-          await applyMusicAiResult(result);
-        })
-        .catch((error: unknown) => {
-          if (active) setNotice(`Could not analyze music: ${errorMessage(error)}`);
-        })
-        .finally(() => {
-          if (aiAnalysisEffectRunRef.current === runVersion) {
-            setIsAiAnalyzing(false);
-          }
-        });
-    };
+    const scheduleWait = (delayMs: number, preferIdle: boolean): Promise<boolean> =>
+      new Promise((resolve) => {
+        if (!active || controller.signal.aborted) {
+          resolve(false);
+          return;
+        }
+        const onAbort = () => {
+          cancelPendingTimer?.();
+          resolve(false);
+        };
+        controller.signal.addEventListener('abort', onAbort, { once: true });
 
-    if (Platform.OS === 'web') {
-      const globalWin = globalThis as typeof globalThis & {
-        requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
-        cancelIdleCallback?: (id: number) => void;
-      };
-      if (typeof globalWin.requestIdleCallback === 'function') {
-        const idleId = globalWin.requestIdleCallback(startNextTrack, { timeout: 600 });
-        cancelIdle = () => globalWin.cancelIdleCallback?.(idleId);
-      } else {
-        const timerId = setTimeout(startNextTrack, 120);
-        cancelIdle = () => clearTimeout(timerId);
+        if (preferIdle && Platform.OS === 'web') {
+          const globalWin = globalThis as typeof globalThis & {
+            requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+            cancelIdleCallback?: (id: number) => void;
+          };
+          if (typeof globalWin.requestIdleCallback === 'function') {
+            const idleId = globalWin.requestIdleCallback(
+              () => {
+                controller.signal.removeEventListener('abort', onAbort);
+                resolve(active && !controller.signal.aborted);
+              },
+              { timeout: 600 },
+            );
+            cancelPendingTimer = () => globalWin.cancelIdleCallback?.(idleId);
+            return;
+          }
+        }
+
+        const timerId = setTimeout(() => {
+          controller.signal.removeEventListener('abort', onAbort);
+          resolve(active && !controller.signal.aborted);
+        }, delayMs);
+        cancelPendingTimer = () => clearTimeout(timerId);
+      });
+
+    void (async () => {
+      const canStart = await scheduleWait(Platform.OS === 'web' ? 120 : 0, true);
+      if (!canStart) return;
+      setIsAiAnalyzing(true);
+      try {
+        while (active && !controller.signal.aborted) {
+          const result = await processPendingMusicAiTracks(5, {
+            signal: controller.signal,
+            cooldownMs: 40,
+          });
+          if (!active || controller.signal.aborted || !result || result.processedCount === 0) {
+            break;
+          }
+          await applyMusicAiResult(result);
+          const continueNextBatch = await scheduleWait(250, true);
+          if (!continueNextBatch) break;
+        }
+      } catch (error: unknown) {
+        if (active && !controller.signal.aborted) {
+          setNotice(`Could not analyze music: ${errorMessage(error)}`);
+        }
+      } finally {
+        if (aiAnalysisEffectRunRef.current === runVersion) {
+          setIsAiAnalyzing(false);
+        }
       }
-    } else {
-      void Promise.resolve().then(startNextTrack);
-    }
+    })();
 
     return () => {
       active = false;
-      cancelIdle?.();
+      controller.abort();
+      cancelPendingTimer?.();
     };
   }, [
     aiEnabled,
     aiSettingsReady,
     applyMusicAiResult,
+    hasPendingAiTracks,
     isAiReanalyzingAll,
+    isAppActive,
     isLoading,
-    pendingAiTrackIds,
     playlistsReady,
     setNotice,
   ]);
@@ -243,10 +284,12 @@ export function useMusicAiSync({
     let active = true;
     const subscription = AppState.addEventListener('change', (state) => {
       if (state === 'background' || state === 'inactive') {
+        setIsAppActive(false);
         callbacksRef.current.onBackgroundTransition();
         return;
       }
       if (state !== 'active') return;
+      setIsAppActive(true);
       callbacksRef.current.onForegroundTransition();
       void withMusicStorageLock(async () => {
         const [savedLibrary, savedPlaylists] = await Promise.all([
@@ -351,13 +394,20 @@ export function useMusicAiSync({
     tracksRef,
   ]);
 
+  useEffect(() => () => {
+    reanalyzeAbortRef.current?.abort();
+  }, []);
+
   const toggleAiFeatures = useCallback(async () => {
     if (!aiSettingsReady) return;
     const enabled = !aiEnabled;
     try {
       await AsyncStorage.setItem(MUSIC_AI_ENABLED_KEY, enabled ? 'true' : 'false');
       setAiEnabled(enabled);
-      if (!enabled) setIsAiAnalyzing(false);
+      if (!enabled) {
+        reanalyzeAbortRef.current?.abort();
+        setIsAiAnalyzing(false);
+      }
       setNotice(enabled ? 'On-device music analysis enabled.' : 'AI music analysis disabled.');
     } catch (error) {
       setNotice(`Could not save AI feature setting: ${errorMessage(error)}`);
@@ -401,6 +451,9 @@ export function useMusicAiSync({
 
   const reanalyzeAllTracks = useCallback(async () => {
     if (!aiEnabled || isAiAnalyzing || isAiReanalyzingAll || tracks.length === 0) return;
+    reanalyzeAbortRef.current?.abort();
+    const controller = new AbortController();
+    reanalyzeAbortRef.current = controller;
     setIsAiReanalyzingAll(true);
     setIsAiAnalyzing(true);
     try {
@@ -415,20 +468,59 @@ export function useMusicAiSync({
           return updatedTrack;
         }),
       );
-      const result = await processPendingMusicAiTracks(tracksToReanalyze.length, {
-        waitForCurrent: true,
-      });
-      await applyMusicAiResult(result);
-      const { processedCount, failedCount } = result;
-      const firstFailure = result.tracks.find((track) => track.aiError)?.aiError;
-      setNotice(
-        `AI analysis retriggered for ${processedCount} ${
-          processedCount === 1 ? 'song' : 'songs'
-        }${failedCount > 0 ? `; ${failedCount} could not be read${firstFailure ? `: ${firstFailure}` : ''}` : ''}.`,
-      );
+      const batchSize = 10;
+      let totalProcessed = 0;
+      let totalFailed = 0;
+      let firstFailure: string | undefined;
+      let rebuiltPlaylists = false;
+      const analyzableCount = tracksToReanalyze.filter(
+        (track) => track.unavailable !== true,
+      ).length;
+      let pendingBatches = Math.max(1, Math.ceil(analyzableCount / batchSize));
+      while (!controller.signal.aborted && pendingBatches > 0) {
+        pendingBatches -= 1;
+        const isLastBatch = pendingBatches === 0;
+        const result = await processPendingMusicAiTracks(batchSize, {
+          waitForCurrent: totalProcessed === 0,
+          signal: controller.signal,
+          cooldownMs: 30,
+          skipPlaylistRebuild: !isLastBatch,
+        });
+        if (controller.signal.aborted || result.processedCount === 0) break;
+        if (isLastBatch) rebuiltPlaylists = true;
+        totalProcessed += result.processedCount;
+        totalFailed += result.failedCount;
+        if (!firstFailure) {
+          firstFailure = result.tracks.find((track) => track.aiError)?.aiError;
+        }
+        await applyMusicAiResult(result);
+        if (result.processedCount < batchSize) break;
+        await new Promise<void>((resolve) => setTimeout(resolve, 80));
+      }
+      if (totalProcessed > 0 && !rebuiltPlaylists && !controller.signal.aborted) {
+        const nextPlaylists = await rebuildGeneratedMusicPlaylists(controller.signal);
+        if (!controller.signal.aborted) {
+          await updatePlaylists((currentPlaylists) => [
+            ...currentPlaylists.filter((playlist) => !playlist.generatedByAi),
+            ...nextPlaylists.filter((playlist) => playlist.generatedByAi),
+          ]);
+        }
+      }
+      if (!controller.signal.aborted) {
+        setNotice(
+          `AI analysis retriggered for ${totalProcessed} ${
+            totalProcessed === 1 ? 'song' : 'songs'
+          }${totalFailed > 0 ? `; ${totalFailed} could not be read${firstFailure ? `: ${firstFailure}` : ''}` : ''}.`,
+        );
+      }
     } catch (error) {
-      setNotice(`Could not reanalyze songs: ${errorMessage(error)}`);
+      if (!controller.signal.aborted) {
+        setNotice(`Could not reanalyze songs: ${errorMessage(error)}`);
+      }
     } finally {
+      if (reanalyzeAbortRef.current === controller) {
+        reanalyzeAbortRef.current = null;
+      }
       setIsAiAnalyzing(false);
       setIsAiReanalyzingAll(false);
     }
@@ -440,6 +532,7 @@ export function useMusicAiSync({
     setNotice,
     tracks.length,
     updateLibrary,
+    updatePlaylists,
   ]);
 
   return {

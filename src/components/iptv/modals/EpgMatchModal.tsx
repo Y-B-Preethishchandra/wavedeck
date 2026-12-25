@@ -15,6 +15,7 @@ export function EpgMatchModal({
   styles,
   isTvDevice,
   isAndroidTv,
+  aiEnabled = true,
   onSelectGuideChannel,
   onClearOverride,
   onClose,
@@ -26,6 +27,7 @@ export function EpgMatchModal({
   styles: IPTVStyles;
   isTvDevice: boolean;
   isAndroidTv: boolean;
+  aiEnabled?: boolean;
   onSelectGuideChannel: (channelId: string, guideKey: string) => void;
   onClearOverride: (channelId: string) => void;
   onClose: () => void;
@@ -33,10 +35,10 @@ export function EpgMatchModal({
   const [query, setQuery] = useState("");
 
   const aiSuggestions = useMemo(() => {
-    if (!channel || loadedGuides.length === 0) return [];
+    if (!aiEnabled || !channel || loadedGuides.length === 0) return [];
     const allGuideChannels = loadedGuides.flatMap((g) => g.channels);
     return suggestGuideChannelMatches(channel, allGuideChannels, 4);
-  }, [channel, loadedGuides]);
+  }, [aiEnabled, channel, loadedGuides]);
 
   const options = useMemo(() => {
     const q = query.trim().toLocaleLowerCase();

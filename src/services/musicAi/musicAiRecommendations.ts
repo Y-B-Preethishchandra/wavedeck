@@ -1,8 +1,8 @@
 import type { MusicAiProfile, MusicAiTag } from '../../types/musicAi';
 import type { Track } from '../../types/music';
+import { type ChunkedWorkOptions, runChunkedWork } from '../iptvAi/iptvAiBatchRunner';
 import {
   cosineSimilarity,
-  fingerprintSimilarity,
   harmonicKeyCompatibility,
 } from './audioDspAnalysis';
 
@@ -46,7 +46,8 @@ export function buildUserTasteProfile(
   let energyWeight = 0;
   let hasSignals = false;
 
-  for (const track of tracks) {
+  for (let i = 0; i < tracks.length; i += 1) {
+    const track = tracks[i];
     if (track.unavailable === true || track.aiError) continue;
     const completed = track.completedCount ?? 0;
     const skipped = track.skippedCount ?? 0;
@@ -56,17 +57,21 @@ export function buildUserTasteProfile(
     if (Math.abs(affinity) < 0.05) continue;
     hasSignals = true;
 
-    for (const tag of track.aiTags ?? []) {
-      const key = tagKey(tag);
-      tagWeights.set(key, (tagWeights.get(key) ?? 0) + affinity * tag.score);
+    const tags = track.aiTags;
+    if (tags) {
+      for (let t = 0; t < tags.length; t += 1) {
+        const tag = tags[t];
+        const key = tagKey(tag);
+        tagWeights.set(key, (tagWeights.get(key) ?? 0) + affinity * tag.score);
+      }
     }
 
     const emb = track.aiProfile?.embedding;
     if (emb && emb.length > 0 && affinity > 0) {
       if (!embeddingSum) embeddingSum = new Array<number>(emb.length).fill(0);
       const len = Math.min(embeddingSum.length, emb.length);
-      for (let i = 0; i < len; i += 1) {
-        embeddingSum[i] += emb[i] * affinity;
+      for (let k = 0; k < len; k += 1) {
+        embeddingSum[k] += emb[k] * affinity;
       }
       embeddingWeightTotal += affinity;
     }
@@ -104,9 +109,11 @@ export function scoreTrackForUser(
   taste: UserTasteProfile,
   hourOfDay = new Date().getHours(),
 ): number {
-  const tagConfidence = (track.aiTags ?? [])
-    .slice(0, 3)
-    .reduce((sum, tag) => sum + tag.score, 0);
+  const tags = track.aiTags ?? [];
+  let tagConfidence = 0;
+  for (let i = 0; i < Math.min(3, tags.length); i += 1) {
+    tagConfidence += tags[i].score;
+  }
   const completed = track.completedCount ?? 0;
   const skipped = track.skippedCount ?? 0;
   const completionSignal =
@@ -120,13 +127,13 @@ export function scoreTrackForUser(
     if (taste.embedding && track.aiProfile?.embedding?.length) {
       tasteSignal += cosineSimilarity(taste.embedding, track.aiProfile.embedding) * 0.9;
     }
-    for (const tag of track.aiTags ?? []) {
+    for (let i = 0; i < tags.length; i += 1) {
+      const tag = tags[i];
       const w = taste.tagWeights.get(tagKey(tag)) ?? 0;
       tasteSignal += Math.max(-0.5, Math.min(0.8, w * 0.12)) * tag.score;
     }
   }
 
-  // Gentle time-of-day energy alignment (late night prefers calmer, daytime prefers brighter/energetic).
   let timeBonus = 0;
   if (typeof track.aiProfile?.energy === 'number') {
     const isNight = hourOfDay >= 22 || hourOfDay < 6;
@@ -135,10 +142,61 @@ export function scoreTrackForUser(
     timeBonus = (1 - Math.abs(track.aiProfile.energy - targetEnergy)) * 0.18;
   }
 
-  // Slight freshness nudge for unplayed or less recently played tracks so recommendations stay varied.
   const discoveryNudge = (track.playCount ?? 0) === 0 ? 0.12 : 0;
 
-  return tagConfidence * 0.45 + completionSignal * 0.4 + favSignal + tasteSignal + timeBonus + discoveryNudge;
+  return (
+    tagConfidence * 0.45 +
+    completionSignal * 0.4 +
+    favSignal +
+    tasteSignal +
+    timeBonus +
+    discoveryNudge
+  );
+}
+
+function scoreSimilarityCandidate(
+  seed: RecommendationCandidate,
+  seedTags: ReadonlySet<string>,
+  seedBpm: number | undefined,
+  seedGenre: string | undefined,
+  seedArtist: string | undefined,
+  candidate: RecommendationCandidate,
+): number {
+  let score = 0;
+  if (seed.aiProfile?.embedding?.length && candidate.aiProfile?.embedding?.length) {
+    score += cosineSimilarity(seed.aiProfile.embedding, candidate.aiProfile.embedding) * 0.55;
+  }
+
+  if (seedTags.size > 0 && candidate.aiTags?.length) {
+    let overlap = 0;
+    for (let i = 0; i < candidate.aiTags.length; i += 1) {
+      const tag = candidate.aiTags[i];
+      if (seedTags.has(tagKey(tag))) overlap += tag.score;
+    }
+    score += Math.min(0.35, overlap * 0.45);
+  }
+
+  const candBpm = candidate.bpm ?? candidate.aiProfile?.detectedBpm;
+  if (seedBpm && candBpm) {
+    const bpmRatio = Math.min(seedBpm, candBpm) / Math.max(seedBpm, candBpm);
+    score += bpmRatio * 0.15;
+  }
+
+  if (seed.aiProfile?.keyIndex !== undefined && candidate.aiProfile?.keyIndex !== undefined) {
+    score += harmonicKeyCompatibility(seed.aiProfile.keyIndex, candidate.aiProfile.keyIndex) * 0.1;
+  }
+
+  if (seedGenre && candidate.genre?.trim().toLocaleLowerCase() === seedGenre) {
+    score += 0.12;
+  }
+  if (seedArtist && candidate.artist?.trim().toLocaleLowerCase() === seedArtist) {
+    score += 0.08;
+  }
+
+  if ((candidate.skippedCount ?? 0) > (candidate.completedCount ?? 0) + 2) {
+    score -= 0.1;
+  }
+  return score;
 }
 
 /** Finds acoustically and stylistically similar tracks ("More Like This" / Song Radio). */
@@ -153,44 +211,17 @@ export function findSimilarTracks<T extends RecommendationCandidate>(
   const seedArtist = seed.artist?.trim().toLocaleLowerCase();
 
   const scored: { track: T; score: number }[] = [];
-  for (const candidate of candidates) {
+  for (let i = 0; i < candidates.length; i += 1) {
+    const candidate = candidates[i];
     if (candidate.id === seed.id || candidate.unavailable === true) continue;
-
-    let score = 0;
-    if (seed.aiProfile?.embedding?.length && candidate.aiProfile?.embedding?.length) {
-      score += cosineSimilarity(seed.aiProfile.embedding, candidate.aiProfile.embedding) * 0.55;
-    }
-
-    if (seedTags.size > 0 && candidate.aiTags?.length) {
-      let overlap = 0;
-      for (const tag of candidate.aiTags) {
-        if (seedTags.has(tagKey(tag))) overlap += tag.score;
-      }
-      score += Math.min(0.35, overlap * 0.45);
-    }
-
-    const candBpm = candidate.bpm ?? candidate.aiProfile?.detectedBpm;
-    if (seedBpm && candBpm) {
-      const bpmRatio = Math.min(seedBpm, candBpm) / Math.max(seedBpm, candBpm);
-      score += bpmRatio * 0.15;
-    }
-
-    if (seed.aiProfile?.keyIndex !== undefined && candidate.aiProfile?.keyIndex !== undefined) {
-      score += harmonicKeyCompatibility(seed.aiProfile.keyIndex, candidate.aiProfile.keyIndex) * 0.1;
-    }
-
-    if (seedGenre && candidate.genre?.trim().toLocaleLowerCase() === seedGenre) {
-      score += 0.12;
-    }
-    if (seedArtist && candidate.artist?.trim().toLocaleLowerCase() === seedArtist) {
-      score += 0.08;
-    }
-
-    // Penalize heavily skipped tracks slightly in radio generation.
-    if ((candidate.skippedCount ?? 0) > (candidate.completedCount ?? 0) + 2) {
-      score -= 0.1;
-    }
-
+    const score = scoreSimilarityCandidate(
+      seed,
+      seedTags,
+      seedBpm,
+      seedGenre,
+      seedArtist,
+      candidate,
+    );
     if (score > 0.05) {
       scored.push({ track: candidate, score });
     }
@@ -202,107 +233,400 @@ export function findSimilarTracks<T extends RecommendationCandidate>(
     .map((item) => item.track);
 }
 
-/** Orders a queue smoothly by harmonic key, energy continuity, and BPM proximity. */
+/** Non-blocking chunked similarity search for 10,000+ track libraries. */
+export async function findSimilarTracksAsync<T extends RecommendationCandidate>(
+  seed: T,
+  candidates: readonly T[],
+  options: ChunkedWorkOptions & { limit?: number } = {},
+): Promise<{ tracks: T[]; aborted: boolean }> {
+  const limit = options.limit ?? 25;
+  if (candidates.length <= 2_000 && !options.signal?.aborted) {
+    return { tracks: findSimilarTracks(seed, candidates, limit), aborted: false };
+  }
+
+  const seedTags = new Set((seed.aiTags ?? []).map(tagKey));
+  const seedBpm = seed.bpm ?? seed.aiProfile?.detectedBpm;
+  const seedGenre = seed.genre?.trim().toLocaleLowerCase();
+  const seedArtist = seed.artist?.trim().toLocaleLowerCase();
+  const scored: { track: T; score: number }[] = [];
+
+  const { aborted } = await runChunkedWork(
+    candidates,
+    (candidate) => {
+      if (candidate.id === seed.id || candidate.unavailable === true) return;
+      const score = scoreSimilarityCandidate(
+        seed,
+        seedTags,
+        seedBpm,
+        seedGenre,
+        seedArtist,
+        candidate,
+      );
+      if (score > 0.05) {
+        scored.push({ track: candidate, score });
+      }
+    },
+    { batchSize: 1_500, frameBudgetMs: 8, ...options },
+  );
+
+  if (aborted) return { tracks: [], aborted: true };
+  return {
+    tracks: scored
+      .sort((a, b) => b.score - a.score)
+      .slice(0, limit)
+      .map((item) => item.track),
+    aborted: false,
+  };
+}
+
+function transitionScore(prev: RecommendationCandidate, cand: RecommendationCandidate): number {
+  const prevBpm = prev.bpm ?? prev.aiProfile?.detectedBpm;
+  const prevEnergy = prev.aiProfile?.energy;
+  const prevKey = prev.aiProfile?.keyIndex;
+  let score = 0;
+  if (prev.aiProfile?.embedding?.length && cand.aiProfile?.embedding?.length) {
+    score += cosineSimilarity(prev.aiProfile.embedding, cand.aiProfile.embedding) * 0.4;
+  }
+  score += harmonicKeyCompatibility(prevKey, cand.aiProfile?.keyIndex) * 0.25;
+  const candBpm = cand.bpm ?? cand.aiProfile?.detectedBpm;
+  if (prevBpm && candBpm) {
+    score += (1 - Math.min(1, Math.abs(prevBpm - candBpm) / 60)) * 0.2;
+  }
+  if (prevEnergy !== undefined && cand.aiProfile?.energy !== undefined) {
+    score += (1 - Math.abs(prevEnergy - cand.aiProfile.energy)) * 0.15;
+  }
+  return score;
+}
+
+const SMOOTH_ORDER_WINDOW = 96;
+
+/**
+ * Orders a queue smoothly by harmonic key, energy continuity, and BPM proximity.
+ * Uses a bounded lookahead window (O(N * W)) so even 10,000+ track queues finish in milliseconds.
+ */
 export function orderTracksSmoothly<T extends RecommendationCandidate>(
   tracks: readonly T[],
 ): T[] {
   if (tracks.length <= 2) return [...tracks];
   const remaining = [...tracks];
-  const ordered: T[] = [remaining.shift()!];
+  const ordered: T[] = [remaining[0]];
+  let head = 1;
+  // Swap-pop removal keeps O(1) removal per step while scanning a bounded window.
+  const active = remaining.slice(head);
 
-  while (remaining.length > 0) {
+  while (active.length > 0) {
     const prev = ordered[ordered.length - 1];
-    const prevBpm = prev.bpm ?? prev.aiProfile?.detectedBpm;
-    const prevEnergy = prev.aiProfile?.energy;
-    const prevKey = prev.aiProfile?.keyIndex;
+    const scanCount = Math.min(active.length, SMOOTH_ORDER_WINDOW);
+    const stride = active.length > SMOOTH_ORDER_WINDOW
+      ? Math.max(1, Math.floor(active.length / SMOOTH_ORDER_WINDOW))
+      : 1;
 
     let bestIndex = 0;
     let bestScore = -Infinity;
-    for (let i = 0; i < remaining.length; i += 1) {
-      const cand = remaining[i];
-      let score = 0;
-      if (prev.aiProfile?.embedding?.length && cand.aiProfile?.embedding?.length) {
-        score += cosineSimilarity(prev.aiProfile.embedding, cand.aiProfile.embedding) * 0.4;
-      }
-      score += harmonicKeyCompatibility(prevKey, cand.aiProfile?.keyIndex) * 0.25;
-      const candBpm = cand.bpm ?? cand.aiProfile?.detectedBpm;
-      if (prevBpm && candBpm) {
-        score += (1 - Math.min(1, Math.abs(prevBpm - candBpm) / 60)) * 0.2;
-      }
-      if (prevEnergy !== undefined && cand.aiProfile?.energy !== undefined) {
-        score += (1 - Math.abs(prevEnergy - cand.aiProfile.energy)) * 0.15;
-      }
+    for (let step = 0, idx = 0; step < scanCount && idx < active.length; step += 1, idx += stride) {
+      const score = transitionScore(prev, active[idx]);
       if (score > bestScore) {
         bestScore = score;
-        bestIndex = i;
+        bestIndex = idx;
       }
     }
-    ordered.push(remaining.splice(bestIndex, 1)[0]);
+    ordered.push(active[bestIndex]);
+    const last = active.pop()!;
+    if (bestIndex < active.length) {
+      active[bestIndex] = last;
+    }
   }
+  void head;
   return ordered;
 }
 
-/** Finds groups of acoustically near-duplicate tracks via 64-bit audio fingerprints. */
+/** Non-blocking chunked queue smooth ordering for very large (10,000+) queues. */
+export async function orderTracksSmoothlyAsync<T extends RecommendationCandidate>(
+  tracks: readonly T[],
+  options: ChunkedWorkOptions = {},
+): Promise<{ ordered: T[]; aborted: boolean }> {
+  if (tracks.length <= 1_500 && !options.signal?.aborted) {
+    return { ordered: orderTracksSmoothly(tracks), aborted: false };
+  }
+  if (tracks.length <= 2) return { ordered: [...tracks], aborted: false };
+
+  const active = tracks.slice(1);
+  const ordered: T[] = [tracks[0]];
+  const stepIndices = Array.from({ length: active.length }, (_, i) => i);
+
+  const { aborted } = await runChunkedWork(
+    stepIndices,
+    () => {
+      if (active.length === 0) return;
+      const prev = ordered[ordered.length - 1];
+      const scanCount = Math.min(active.length, SMOOTH_ORDER_WINDOW);
+      const stride = active.length > SMOOTH_ORDER_WINDOW
+        ? Math.max(1, Math.floor(active.length / SMOOTH_ORDER_WINDOW))
+        : 1;
+      let bestIndex = 0;
+      let bestScore = -Infinity;
+      for (let step = 0, idx = 0; step < scanCount && idx < active.length; step += 1, idx += stride) {
+        const score = transitionScore(prev, active[idx]);
+        if (score > bestScore) {
+          bestScore = score;
+          bestIndex = idx;
+        }
+      }
+      ordered.push(active[bestIndex]);
+      const last = active.pop()!;
+      if (bestIndex < active.length) {
+        active[bestIndex] = last;
+      }
+    },
+    { batchSize: 600, frameBudgetMs: 8, ...options },
+  );
+
+  return aborted ? { ordered: [], aborted: true } : { ordered, aborted: false };
+}
+
+export type SmartCrossfadeParams = {
+  effectiveDurationSec: number;
+  incomingStartSec: number;
+};
+
+/** Computes AI-aware crossfade duration & incoming intro-silence trim. */
+export function computeSmartCrossfadeParams(
+  outgoingTrack: Pick<Track, 'bpm' | 'aiProfile'> | null | undefined,
+  incomingTrack: Pick<Track, 'bpm' | 'duration' | 'aiProfile'> | null | undefined,
+  baseCrossfadeSeconds: number,
+): SmartCrossfadeParams {
+  const safeBase = Math.max(0.5, baseCrossfadeSeconds);
+  if (!incomingTrack) {
+    return { effectiveDurationSec: safeBase, incomingStartSec: 0 };
+  }
+
+  const rawIntroSilence = incomingTrack.aiProfile?.introSilenceSec ?? 0;
+  const maxIntroTrim =
+    typeof incomingTrack.duration === 'number' && incomingTrack.duration > 0
+      ? incomingTrack.duration * 0.15
+      : 8;
+  const incomingStartSec = Math.max(0, Math.min(rawIntroSilence, maxIntroTrim, 8));
+
+  const bpmOut = outgoingTrack?.bpm ?? outgoingTrack?.aiProfile?.detectedBpm;
+  const bpmIn = incomingTrack.bpm ?? incomingTrack.aiProfile?.detectedBpm;
+  let effectiveDurationSec = safeBase;
+  if (
+    typeof bpmOut === 'number' &&
+    typeof bpmIn === 'number' &&
+    bpmOut > 0 &&
+    bpmIn > 0
+  ) {
+    const tempoRatioDiff = Math.abs(bpmOut - bpmIn) / Math.max(bpmOut, bpmIn);
+    if (tempoRatioDiff <= 0.08) {
+      effectiveDurationSec = Math.min(12, safeBase * 1.25);
+    } else if (tempoRatioDiff >= 0.35) {
+      effectiveDurationSec = Math.max(1.5, safeBase * 0.85);
+    }
+  }
+
+  if (typeof incomingTrack.duration === 'number' && incomingTrack.duration > 0) {
+    effectiveDurationSec = Math.min(effectiveDurationSec, incomingTrack.duration * 0.5);
+  }
+  return {
+    effectiveDurationSec: Math.round(effectiveDurationSec * 100) / 100,
+    incomingStartSec: Math.round(incomingStartSec * 100) / 100,
+  };
+}
+
+function popcount32(x: number): number {
+  let v = x | 0;
+  v = v - ((v >>> 1) & 0x55555555);
+  v = (v & 0x33333333) + ((v >>> 2) & 0x33333333);
+  return (((v + (v >>> 4)) & 0x0f0f0f0f) * 0x01010101) >>> 24;
+}
+
+function parseHex64(hex: string): { hi: number; lo: number; bands: number[] } | null {
+  if (hex.length !== 16) return null;
+  const hi = Number.parseInt(hex.slice(0, 8), 16);
+  const lo = Number.parseInt(hex.slice(8, 16), 16);
+  if (Number.isNaN(hi) || Number.isNaN(lo)) return null;
+  const bands = [
+    (hi >>> 24) & 0xff,
+    (hi >>> 16) & 0xff,
+    (hi >>> 8) & 0xff,
+    hi & 0xff,
+    (lo >>> 24) & 0xff,
+    (lo >>> 16) & 0xff,
+    (lo >>> 8) & 0xff,
+    lo & 0xff,
+  ];
+  return { hi: hi | 0, lo: lo | 0, bands };
+}
+
+type FingerprintEntry = {
+  id: string;
+  duration?: number;
+  hi: number;
+  lo: number;
+  bands: number[];
+};
+
+function buildNearDuplicateUnionFind(
+  entries: readonly FingerprintEntry[],
+  minSimilarity: number,
+): string[][] {
+  if (entries.length < 2) return [];
+  const maxDiffBits = Math.floor((1 - minSimilarity) * 64 + 1e-6);
+
+  // With 8 disjoint 8-bit bands, any pair with <= 7 differing bits MUST match in >= 1 band
+  // (Pigeonhole Principle). Fall back to full scan only if minSimilarity allows >= 8 bit flips.
+  if (maxDiffBits > 7) {
+    const parent = Array.from({ length: entries.length }, (_, i) => i);
+    const find = (x: number): number => {
+      while (parent[x] !== x) {
+        parent[x] = parent[parent[x]];
+        x = parent[x];
+      }
+      return x;
+    };
+    for (let i = 0; i < entries.length; i += 1) {
+      const a = entries[i];
+      for (let j = i + 1; j < entries.length; j += 1) {
+        const b = entries[j];
+        if (
+          typeof a.duration === 'number' &&
+          typeof b.duration === 'number' &&
+          a.duration > 0 &&
+          b.duration > 0 &&
+          Math.abs(a.duration - b.duration) > 5
+        ) {
+          continue;
+        }
+        const diff = popcount32(a.hi ^ b.hi) + popcount32(a.lo ^ b.lo);
+        if (diff <= maxDiffBits) {
+          const ra = find(i);
+          const rb = find(j);
+          if (ra !== rb) parent[rb] = ra;
+        }
+      }
+    }
+    const groups = new Map<number, string[]>();
+    for (let i = 0; i < entries.length; i += 1) {
+      const r = find(i);
+      const g = groups.get(r);
+      if (g) g.push(entries[i].id);
+      else groups.set(r, [entries[i].id]);
+    }
+    return [...groups.values()].filter((g) => g.length > 1);
+  }
+
+  // O(N) multi-band LSH index.
+  const bandTables: Map<number, number[]>[] = Array.from({ length: 8 }, () => new Map());
+  const parent = Array.from({ length: entries.length }, (_, i) => i);
+  const find = (x: number): number => {
+    while (parent[x] !== x) {
+      parent[x] = parent[parent[x]];
+      x = parent[x];
+    }
+    return x;
+  };
+  const unite = (a: number, b: number) => {
+    const ra = find(a);
+    const rb = find(b);
+    if (ra !== rb) parent[rb] = ra;
+  };
+
+  for (let i = 0; i < entries.length; i += 1) {
+    const a = entries[i];
+    const seenCandidates = new Set<number>();
+    for (let bandIdx = 0; bandIdx < 8; bandIdx += 1) {
+      const key = a.bands[bandIdx];
+      const bucket = bandTables[bandIdx].get(key);
+      if (bucket) {
+        for (let k = 0; k < bucket.length; k += 1) {
+          const j = bucket[k];
+          if (seenCandidates.has(j)) continue;
+          seenCandidates.add(j);
+          const b = entries[j];
+          if (
+            typeof a.duration === 'number' &&
+            typeof b.duration === 'number' &&
+            a.duration > 0 &&
+            b.duration > 0 &&
+            Math.abs(a.duration - b.duration) > 5
+          ) {
+            continue;
+          }
+          const diff = popcount32(a.hi ^ b.hi) + popcount32(a.lo ^ b.lo);
+          if (diff <= maxDiffBits) {
+            unite(i, j);
+          }
+        }
+        bucket.push(i);
+      } else {
+        bandTables[bandIdx].set(key, [i]);
+      }
+    }
+  }
+
+  const groups = new Map<number, string[]>();
+  for (let i = 0; i < entries.length; i += 1) {
+    const r = find(i);
+    const g = groups.get(r);
+    if (g) g.push(entries[i].id);
+    else groups.set(r, [entries[i].id]);
+  }
+  return [...groups.values()].filter((g) => g.length > 1);
+}
+
+/** Finds groups of acoustically near-duplicate tracks in O(N) via 8-band LSH over 64-bit fingerprints. */
 export function findAudioNearDuplicateGroups(
   tracks: readonly Pick<Track, 'id' | 'duration' | 'aiProfile'>[],
   minSimilarity = 0.88,
 ): string[][] {
-  const fingerprinted = tracks.filter(
-    (t) => typeof t.aiProfile?.audioFingerprint === 'string' && t.aiProfile.audioFingerprint.length === 16,
+  const entries: FingerprintEntry[] = [];
+  for (let i = 0; i < tracks.length; i += 1) {
+    const t = tracks[i];
+    const fp = t.aiProfile?.audioFingerprint;
+    if (typeof fp !== 'string') continue;
+    const parsed = parseHex64(fp);
+    if (!parsed) continue;
+    entries.push({
+      id: t.id,
+      duration: t.duration,
+      hi: parsed.hi,
+      lo: parsed.lo,
+      bands: parsed.bands,
+    });
+  }
+  return buildNearDuplicateUnionFind(entries, minSimilarity);
+}
+
+/** Non-blocking chunked near-duplicate detection for 10,000+ track libraries. */
+export async function findAudioNearDuplicateGroupsAsync(
+  tracks: readonly Pick<Track, 'id' | 'duration' | 'aiProfile'>[],
+  options: ChunkedWorkOptions & { minSimilarity?: number } = {},
+): Promise<{ groups: string[][]; aborted: boolean }> {
+  const minSimilarity = options.minSimilarity ?? 0.88;
+  if (tracks.length <= 2_000 && !options.signal?.aborted) {
+    return { groups: findAudioNearDuplicateGroups(tracks, minSimilarity), aborted: false };
+  }
+
+  const entries: FingerprintEntry[] = [];
+  const { aborted } = await runChunkedWork(
+    tracks,
+    (t) => {
+      const fp = t.aiProfile?.audioFingerprint;
+      if (typeof fp !== 'string') return;
+      const parsed = parseHex64(fp);
+      if (!parsed) return;
+      entries.push({
+        id: t.id,
+        duration: t.duration,
+        hi: parsed.hi,
+        lo: parsed.lo,
+        bands: parsed.bands,
+      });
+    },
+    { batchSize: 2_000, frameBudgetMs: 8, preferIdle: true, ...options },
   );
-  if (fingerprinted.length < 2) return [];
-
-  const parent = new Map<string, string>(fingerprinted.map((t) => [t.id, t.id]));
-  const find = (id: string): string => {
-    let cur = id;
-    while (parent.get(cur) !== cur) {
-      cur = parent.get(cur)!;
-    }
-    let walk = id;
-    while (walk !== cur) {
-      const next = parent.get(walk)!;
-      parent.set(walk, cur);
-      walk = next;
-    }
-    return cur;
-  };
-  const unite = (a: string, b: string) => {
-    const ra = find(a);
-    const rb = find(b);
-    if (ra !== rb) parent.set(rb, ra);
-  };
-
-  for (let i = 0; i < fingerprinted.length; i += 1) {
-    const a = fingerprinted[i];
-    for (let j = i + 1; j < fingerprinted.length; j += 1) {
-      const b = fingerprinted[j];
-      if (
-        typeof a.duration === 'number' &&
-        typeof b.duration === 'number' &&
-        a.duration > 0 &&
-        b.duration > 0 &&
-        Math.abs(a.duration - b.duration) > 5
-      ) {
-        continue;
-      }
-      const sim = fingerprintSimilarity(
-        a.aiProfile?.audioFingerprint,
-        b.aiProfile?.audioFingerprint,
-      );
-      if (sim >= minSimilarity) {
-        unite(a.id, b.id);
-      }
-    }
-  }
-
-  const groups = new Map<string, string[]>();
-  for (const t of fingerprinted) {
-    const root = find(t.id);
-    const list = groups.get(root) ?? [];
-    list.push(t.id);
-    groups.set(root, list);
-  }
-  return [...groups.values()].filter((g) => g.length > 1);
+  if (aborted) return { groups: [], aborted: true };
+  return { groups: buildNearDuplicateUnionFind(entries, minSimilarity), aborted: false };
 }
 
 export type GeneratedPlaylistTrack = RecommendationCandidate & {
@@ -318,35 +642,25 @@ export type GeneratedPlaylistRecord = {
   generatedByAi?: boolean;
 };
 
-export function createGeneratedPlaylists<P extends GeneratedPlaylistRecord>(
-  tracks: readonly GeneratedPlaylistTrack[],
+function finalizeGeneratedPlaylists<P extends GeneratedPlaylistRecord>(
+  eligibleTracks: readonly GeneratedPlaylistTrack[],
+  recommendedIds: string[],
+  spokenIds: string[],
+  instrumentalIds: string[],
+  highEnergyIds: string[],
+  chillIds: string[],
+  tracksByTag: ReadonlyMap<string, { label: string; trackIds: string[] }>,
   existingPlaylists: readonly P[],
-  now = Date.now(),
+  now: number,
 ): (P | GeneratedPlaylistRecord)[] {
   const existingById = new Map(
     existingPlaylists
       .filter((playlist) => playlist.generatedByAi)
       .map((playlist) => [playlist.id, playlist]),
   );
-  const hourOfDay = new Date(now).getHours();
-  const eligibleTracks = tracks.filter(
-    (track) =>
-      track.unavailable !== true &&
-      !track.aiError &&
-      ((track.aiTags?.length ?? 0) > 0 || track.aiProfile !== undefined),
-  );
   const generated: GeneratedPlaylistRecord[] = [];
 
   if (eligibleTracks.length >= 2) {
-    const taste = buildUserTasteProfile(tracks);
-    const recommendedTracks = [...eligibleTracks]
-      .sort(
-        (first, second) =>
-          scoreTrackForUser(second, taste, hourOfDay) -
-          scoreTrackForUser(first, taste, hourOfDay),
-      )
-      .slice(0, 30);
-    const recommendedIds = [...new Set(recommendedTracks.map((track) => track.id))];
     generated.push({
       id: 'soundroom-ai:recommendations',
       name: 'AI Recommendations',
@@ -358,44 +672,10 @@ export function createGeneratedPlaylists<P extends GeneratedPlaylistRecord>(
   }
 
   const specialMixes: { id: string; name: string; trackIds: string[] }[] = [
-    {
-      id: 'soundroom-ai:format:spoken',
-      name: 'AI: Spoken Word & Podcasts',
-      trackIds: eligibleTracks
-        .filter((t) => t.aiProfile?.isSpokenWord === true)
-        .map((t) => t.id),
-    },
-    {
-      id: 'soundroom-ai:format:instrumental',
-      name: 'AI: Instrumental & Focus',
-      trackIds: eligibleTracks
-        .filter((t) => t.aiProfile?.isInstrumental === true)
-        .map((t) => t.id),
-    },
-    {
-      id: 'soundroom-ai:vibe:high-energy',
-      name: 'AI: High Energy',
-      trackIds: eligibleTracks
-        .filter(
-          (t) =>
-            t.aiProfile?.isSpokenWord !== true &&
-            ((t.aiProfile?.energy ?? 0) >= 0.52 ||
-              (t.bpm ?? t.aiProfile?.detectedBpm ?? 0) >= 118),
-        )
-        .map((t) => t.id),
-    },
-    {
-      id: 'soundroom-ai:vibe:chill',
-      name: 'AI: Chill & Late Night',
-      trackIds: eligibleTracks
-        .filter(
-          (t) =>
-            t.aiProfile?.isSpokenWord !== true &&
-            typeof t.aiProfile?.energy === 'number' &&
-            t.aiProfile.energy <= 0.38,
-        )
-        .map((t) => t.id),
-    },
+    { id: 'soundroom-ai:format:spoken', name: 'AI: Spoken Word & Podcasts', trackIds: spokenIds },
+    { id: 'soundroom-ai:format:instrumental', name: 'AI: Instrumental & Focus', trackIds: instrumentalIds },
+    { id: 'soundroom-ai:vibe:high-energy', name: 'AI: High Energy', trackIds: highEnergyIds },
+    { id: 'soundroom-ai:vibe:chill', name: 'AI: Chill & Late Night', trackIds: chillIds },
   ];
   for (const mix of specialMixes) {
     if (mix.trackIds.length >= 2) {
@@ -407,19 +687,6 @@ export function createGeneratedPlaylists<P extends GeneratedPlaylistRecord>(
         updatedAt: now,
         generatedByAi: true,
       });
-    }
-  }
-
-  const tracksByTag = new Map<string, { label: string; trackIds: string[] }>();
-  for (const track of eligibleTracks) {
-    for (const tag of track.aiTags ?? []) {
-      const normalizedLabel = tag.label.trim().toLocaleLowerCase();
-      const normalizedCategory = tag.category.trim().toLocaleLowerCase();
-      if (!normalizedLabel) continue;
-      const id = `soundroom-ai:${normalizedCategory}:${normalizedLabel}`;
-      const group = tracksByTag.get(id) ?? { label: tag.label.trim(), trackIds: [] };
-      if (!group.trackIds.includes(track.id)) group.trackIds.push(track.id);
-      tracksByTag.set(id, group);
     }
   }
 
@@ -442,39 +709,182 @@ export function createGeneratedPlaylists<P extends GeneratedPlaylistRecord>(
   ];
 }
 
-/**
- * Computes BPM-aware crossfade duration and incoming intro-silence trim for smooth transitions.
- */
-export function computeSmartCrossfadeParams(
-  outgoing: Pick<Track, 'bpm' | 'aiProfile'> | null | undefined,
-  incoming: Pick<Track, 'bpm' | 'duration' | 'aiProfile'> | null | undefined,
-  baseCrossfadeSeconds: number,
-): { effectiveDurationSec: number; incomingStartSec: number } {
-  if (!Number.isFinite(baseCrossfadeSeconds) || baseCrossfadeSeconds <= 0) {
-    return { effectiveDurationSec: 0, incomingStartSec: 0 };
-  }
+export function createGeneratedPlaylists<P extends GeneratedPlaylistRecord>(
+  tracks: readonly GeneratedPlaylistTrack[],
+  existingPlaylists: readonly P[],
+  now = Date.now(),
+): (P | GeneratedPlaylistRecord)[] {
+  const hourOfDay = new Date(now).getHours();
+  const eligibleTracks: GeneratedPlaylistTrack[] = [];
+  const spokenIds: string[] = [];
+  const instrumentalIds: string[] = [];
+  const highEnergyIds: string[] = [];
+  const chillIds: string[] = [];
+  const tracksByTag = new Map<string, { label: string; trackIds: string[]; seen: Set<string> }>();
 
-  const rawIntro = incoming?.aiProfile?.introSilenceSec ?? 0;
-  const maxSafeIntro =
-    typeof incoming?.duration === 'number' && incoming.duration > 0
-      ? Math.max(0, Math.min(4, incoming.duration * 0.15))
-      : 4;
-  const incomingStartSec =
-    Number.isFinite(rawIntro) && rawIntro > 0.2
-      ? Math.round(Math.min(maxSafeIntro, rawIntro) * 10) / 10
-      : 0;
-
-  let effectiveDurationSec = baseCrossfadeSeconds;
-  const outBpm = outgoing?.bpm ?? outgoing?.aiProfile?.detectedBpm;
-  const inBpm = incoming?.bpm ?? incoming?.aiProfile?.detectedBpm;
-  if (outBpm && inBpm && outBpm > 0 && inBpm > 0) {
-    const diffRatio = Math.abs(outBpm - inBpm) / Math.max(outBpm, inBpm);
-    if (diffRatio <= 0.08) {
-      effectiveDurationSec = Math.min(12, baseCrossfadeSeconds + 1.5);
-    } else if (diffRatio >= 0.25) {
-      effectiveDurationSec = Math.max(2, baseCrossfadeSeconds - 1);
+  for (let i = 0; i < tracks.length; i += 1) {
+    const track = tracks[i];
+    if (
+      track.unavailable === true ||
+      track.aiError ||
+      ((track.aiTags?.length ?? 0) === 0 && track.aiProfile === undefined)
+    ) {
+      continue;
+    }
+    eligibleTracks.push(track);
+    if (track.aiProfile?.isSpokenWord === true) spokenIds.push(track.id);
+    if (track.aiProfile?.isInstrumental === true) instrumentalIds.push(track.id);
+    if (
+      track.aiProfile?.isSpokenWord !== true &&
+      ((track.aiProfile?.energy ?? 0) >= 0.52 ||
+        (track.bpm ?? track.aiProfile?.detectedBpm ?? 0) >= 118)
+    ) {
+      highEnergyIds.push(track.id);
+    }
+    if (
+      track.aiProfile?.isSpokenWord !== true &&
+      typeof track.aiProfile?.energy === 'number' &&
+      track.aiProfile.energy <= 0.38
+    ) {
+      chillIds.push(track.id);
+    }
+    for (const tag of track.aiTags ?? []) {
+      const normalizedLabel = tag.label.trim().toLocaleLowerCase();
+      const normalizedCategory = tag.category.trim().toLocaleLowerCase();
+      if (!normalizedLabel) continue;
+      const id = `soundroom-ai:${normalizedCategory}:${normalizedLabel}`;
+      let group = tracksByTag.get(id);
+      if (!group) {
+        group = { label: tag.label.trim(), trackIds: [], seen: new Set() };
+        tracksByTag.set(id, group);
+      }
+      if (!group.seen.has(track.id)) {
+        group.seen.add(track.id);
+        group.trackIds.push(track.id);
+      }
     }
   }
 
-  return { effectiveDurationSec, incomingStartSec };
+  let recommendedIds: string[] = [];
+  if (eligibleTracks.length >= 2) {
+    const taste = buildUserTasteProfile(tracks);
+    const recommendedTracks = eligibleTracks
+      .map((t) => ({ id: t.id, score: scoreTrackForUser(t, taste, hourOfDay) }))
+      .sort((a, b) => b.score - a.score)
+      .slice(0, 30);
+    recommendedIds = [...new Set(recommendedTracks.map((t) => t.id))];
+  }
+
+  return finalizeGeneratedPlaylists(
+    eligibleTracks,
+    recommendedIds,
+    spokenIds,
+    instrumentalIds,
+    highEnergyIds,
+    chillIds,
+    tracksByTag,
+    existingPlaylists,
+    now,
+  );
+}
+
+/** Non-blocking chunked AI playlist builder for 10,000+ song libraries. */
+export async function createGeneratedPlaylistsAsync<P extends GeneratedPlaylistRecord>(
+  tracks: readonly GeneratedPlaylistTrack[],
+  existingPlaylists: readonly P[],
+  options: ChunkedWorkOptions & { now?: number } = {},
+): Promise<{ playlists: (P | GeneratedPlaylistRecord)[]; aborted: boolean }> {
+  const now = options.now ?? Date.now();
+  if (tracks.length <= 1_500 && !options.signal?.aborted) {
+    return {
+      playlists: createGeneratedPlaylists(tracks, existingPlaylists, now),
+      aborted: false,
+    };
+  }
+
+  const hourOfDay = new Date(now).getHours();
+  const eligibleTracks: GeneratedPlaylistTrack[] = [];
+  const spokenIds: string[] = [];
+  const instrumentalIds: string[] = [];
+  const highEnergyIds: string[] = [];
+  const chillIds: string[] = [];
+  const tracksByTag = new Map<string, { label: string; trackIds: string[]; seen: Set<string> }>();
+  const taste = buildUserTasteProfile(tracks);
+  const scoredRecs: { id: string; score: number }[] = [];
+
+  const { aborted } = await runChunkedWork(
+    tracks,
+    (track) => {
+      if (
+        track.unavailable === true ||
+        track.aiError ||
+        ((track.aiTags?.length ?? 0) === 0 && track.aiProfile === undefined)
+      ) {
+        return;
+      }
+      eligibleTracks.push(track);
+      scoredRecs.push({ id: track.id, score: scoreTrackForUser(track, taste, hourOfDay) });
+      if (track.aiProfile?.isSpokenWord === true) spokenIds.push(track.id);
+      if (track.aiProfile?.isInstrumental === true) instrumentalIds.push(track.id);
+      if (
+        track.aiProfile?.isSpokenWord !== true &&
+        ((track.aiProfile?.energy ?? 0) >= 0.52 ||
+          (track.bpm ?? track.aiProfile?.detectedBpm ?? 0) >= 118)
+      ) {
+        highEnergyIds.push(track.id);
+      }
+      if (
+        track.aiProfile?.isSpokenWord !== true &&
+        typeof track.aiProfile?.energy === 'number' &&
+        track.aiProfile.energy <= 0.38
+      ) {
+        chillIds.push(track.id);
+      }
+      for (const tag of track.aiTags ?? []) {
+        const normalizedLabel = tag.label.trim().toLocaleLowerCase();
+        const normalizedCategory = tag.category.trim().toLocaleLowerCase();
+        if (!normalizedLabel) continue;
+        const id = `soundroom-ai:${normalizedCategory}:${normalizedLabel}`;
+        let group = tracksByTag.get(id);
+        if (!group) {
+          group = { label: tag.label.trim(), trackIds: [], seen: new Set() };
+          tracksByTag.set(id, group);
+        }
+        if (!group.seen.has(track.id)) {
+          group.seen.add(track.id);
+          group.trackIds.push(track.id);
+        }
+      }
+    },
+    { batchSize: 1_500, frameBudgetMs: 8, preferIdle: true, ...options },
+  );
+
+  if (aborted) return { playlists: [...existingPlaylists], aborted: true };
+
+  const recommendedIds =
+    eligibleTracks.length >= 2
+      ? [
+          ...new Set(
+            scoredRecs
+              .sort((a, b) => b.score - a.score)
+              .slice(0, 30)
+              .map((t) => t.id),
+          ),
+        ]
+      : [];
+
+  return {
+    playlists: finalizeGeneratedPlaylists(
+      eligibleTracks,
+      recommendedIds,
+      spokenIds,
+      instrumentalIds,
+      highEnergyIds,
+      chillIds,
+      tracksByTag,
+      existingPlaylists,
+      now,
+    ),
+    aborted: false,
+  };
 }

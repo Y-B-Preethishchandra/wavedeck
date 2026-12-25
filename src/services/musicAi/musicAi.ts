@@ -4,7 +4,11 @@ import { Platform } from 'react-native';
 import { loadWebAudio } from '../storage/webAudioLibrary';
 import { readBlobAsArrayBuffer } from '../../utils/platformCompat';
 import { analyzeAudio } from './musicAiInference';
-import { createGeneratedPlaylists } from './musicAiRecommendations';
+import {
+  createGeneratedPlaylists,
+  createGeneratedPlaylistsAsync,
+} from './musicAiRecommendations';
+import { yieldToUiTurn } from '../iptvAi/iptvAiBatchRunner';
 import {
   MUSIC_AI_ANALYSIS_VERSION,
   type MusicAiProfile,
@@ -88,17 +92,62 @@ function isMusicAiPlaylist(value: unknown): value is MusicAiPlaylist {
 
 export { createGeneratedPlaylists };
 
+export async function rebuildGeneratedMusicPlaylists(
+  signal?: AbortSignal,
+): Promise<MusicAiPlaylist[]> {
+  if (signal?.aborted) return [];
+  return withMusicStorageLock(async () => {
+    const [latestLibrary, latestSavedPlaylists] = await Promise.all([
+      AsyncStorage.getItem(MUSIC_LIBRARY_KEY),
+      AsyncStorage.getItem(MUSIC_PLAYLISTS_KEY),
+    ]);
+    const parsedLibrary: unknown = latestLibrary ? JSON.parse(latestLibrary) : [];
+    const parsedPlaylists: unknown = latestSavedPlaylists
+      ? JSON.parse(latestSavedPlaylists)
+      : [];
+    if (!Array.isArray(parsedLibrary) || !parsedLibrary.every(isMusicAiTrack)) {
+      throw new Error('The saved music library changed to an unreadable format.');
+    }
+    if (!Array.isArray(parsedPlaylists) || !parsedPlaylists.every(isMusicAiPlaylist)) {
+      throw new Error('The saved playlists changed to an unreadable format.');
+    }
+    const generated = await createGeneratedPlaylistsAsync(parsedLibrary, parsedPlaylists, {
+      signal,
+    });
+    if (generated.aborted) return parsedPlaylists;
+    const playlists = generated.playlists as MusicAiPlaylist[];
+    await AsyncStorage.setItem(MUSIC_PLAYLISTS_KEY, JSON.stringify(playlists));
+    return playlists;
+  });
+}
+
+export type ProcessPendingMusicAiOptions = {
+  waitForCurrent?: boolean;
+  signal?: AbortSignal;
+  cooldownMs?: number;
+  skipPlaylistRebuild?: boolean;
+};
+
 export async function processPendingMusicAiTracks(
   maximumTracks = 1,
-  options?: { waitForCurrent?: boolean },
+  options?: ProcessPendingMusicAiOptions,
 ): Promise<MusicAiProcessingResult> {
+  if (options?.signal?.aborted) {
+    return { tracks: [], playlists: [], processedCount: 0, failedCount: 0 };
+  }
   if (processingPromise) {
     if (!options?.waitForCurrent) return processingPromise;
     while (processingPromise) {
       await processingPromise.catch(() => undefined);
+      if (options?.signal?.aborted) {
+        return { tracks: [], playlists: [], processedCount: 0, failedCount: 0 };
+      }
     }
   }
-  const currentRun = processPendingMusicAiTracksInternal(maximumTracks).finally(() => {
+  const currentRun = processPendingMusicAiTracksInternal(
+    maximumTracks,
+    options,
+  ).finally(() => {
     if (processingPromise === currentRun) {
       processingPromise = null;
     }
@@ -107,10 +156,39 @@ export async function processPendingMusicAiTracks(
   return currentRun;
 }
 
+async function waitAnalysisCooldown(ms: number, signal?: AbortSignal): Promise<void> {
+  if (ms <= 0) {
+    await yieldToUiTurn(true);
+    return;
+  }
+  await new Promise<void>((resolve) => {
+    let settled = false;
+    let timerId: ReturnType<typeof setTimeout> | undefined;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      if (timerId !== undefined) clearTimeout(timerId);
+      signal?.removeEventListener('abort', finish);
+      resolve();
+    };
+    timerId = setTimeout(finish, ms);
+    if (signal) {
+      if (signal.aborted) {
+        finish();
+        return;
+      }
+      signal.addEventListener('abort', finish, { once: true });
+    }
+  });
+}
+
 async function processPendingMusicAiTracksInternal(
   maximumTracks: number,
+  options?: ProcessPendingMusicAiOptions,
 ): Promise<MusicAiProcessingResult> {
-  if (await AsyncStorage.getItem(MUSIC_AI_ENABLED_KEY) !== 'true') {
+  const signal = options?.signal;
+  const cooldownMs = Math.max(0, options?.cooldownMs ?? (maximumTracks > 1 ? 35 : 0));
+  if (signal?.aborted || (await AsyncStorage.getItem(MUSIC_AI_ENABLED_KEY)) !== 'true') {
     return { tracks: [], playlists: [], processedCount: 0, failedCount: 0 };
   }
 
@@ -130,6 +208,7 @@ async function processPendingMusicAiTracksInternal(
   let processedCount = 0;
   let failedCount = 0;
   for (let index = 0; index < tracks.length && processedCount < maximumTracks; index += 1) {
+    if (signal?.aborted) break;
     const track = tracks[index];
     if (
       !track ||
@@ -140,6 +219,10 @@ async function processPendingMusicAiTracksInternal(
     ) {
       continue;
     }
+    if (processedCount > 0 && maximumTracks > 1) {
+      await waitAnalysisCooldown(cooldownMs, signal);
+      if (signal?.aborted) break;
+    }
     if (await AsyncStorage.getItem(MUSIC_AI_ENABLED_KEY) !== 'true') break;
 
     try {
@@ -149,7 +232,9 @@ async function processPendingMusicAiTracksInternal(
         if (!audio) throw new Error('The saved browser audio file is unavailable.');
         input = await readBlobAsArrayBuffer(audio);
       }
+      if (signal?.aborted) break;
       const analysis = await analyzeAudio(input);
+      if (signal?.aborted) break;
       track.aiTags = analysis.tags;
       track.aiProfile = analysis.profile;
       if (track.bpm === undefined && analysis.profile.detectedBpm !== undefined) {
@@ -165,7 +250,7 @@ async function processPendingMusicAiTracksInternal(
       track.aiError = error instanceof Error ? error.message : String(error);
       failedCount += 1;
     }
-    if (await AsyncStorage.getItem(MUSIC_AI_ENABLED_KEY) !== 'true') break;
+    if (signal?.aborted || (await AsyncStorage.getItem(MUSIC_AI_ENABLED_KEY)) !== 'true') break;
     track.aiAnalysisVersion = MUSIC_AI_ANALYSIS_VERSION;
     track.aiAnalyzedAt = Date.now();
     processedCount += 1;
@@ -221,9 +306,19 @@ async function processPendingMusicAiTracksInternal(
     ) {
       throw new Error('The saved playlists changed to an unreadable format.');
     }
-    const playlists = createGeneratedPlaylists(mergedTracks, latestParsedPlaylists);
+    let playlists: MusicAiPlaylist[] = latestParsedPlaylists;
+    if (!options?.skipPlaylistRebuild) {
+      const generated = await createGeneratedPlaylistsAsync(
+        mergedTracks,
+        latestParsedPlaylists,
+        { signal },
+      );
+      if (!generated.aborted) {
+        playlists = generated.playlists as MusicAiPlaylist[];
+        await AsyncStorage.setItem(MUSIC_PLAYLISTS_KEY, JSON.stringify(playlists));
+      }
+    }
     await AsyncStorage.setItem(MUSIC_LIBRARY_KEY, JSON.stringify(mergedTracks));
-    await AsyncStorage.setItem(MUSIC_PLAYLISTS_KEY, JSON.stringify(playlists));
     return { tracks: mergedTracks, playlists, processedCount, failedCount };
   });
 }

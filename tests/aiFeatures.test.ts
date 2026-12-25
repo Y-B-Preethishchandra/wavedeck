@@ -12,9 +12,13 @@ import {
   buildUserTasteProfile,
   computeSmartCrossfadeParams,
   createGeneratedPlaylists,
+  createGeneratedPlaylistsAsync,
   findAudioNearDuplicateGroups,
+  findAudioNearDuplicateGroupsAsync,
   findSimilarTracks,
+  findSimilarTracksAsync,
   orderTracksSmoothly,
+  orderTracksSmoothlyAsync,
   scoreTrackForUser,
 } from '../src/services/musicAi/musicAiRecommendations';
 import {
@@ -25,21 +29,25 @@ import {
 import { parseHlsMediaPlaylist } from '../src/utils/iptv/hlsParser';
 import {
   buildAiChannelCategoryMap,
+  buildAiChannelCategoryMapAsync,
   classifyIptvChannel,
 } from '../src/services/iptvAi/channelClassifierAi';
 import { segmentDvrAudioChapters } from '../src/services/iptvAi/dvrAudioAi';
 import {
   autoLinkHighConfidenceEpgMatches,
+  autoLinkHighConfidenceEpgMatchesAsync,
   stripChannelNoiseTags,
   suggestGuideChannelMatches,
 } from '../src/services/iptvAi/epgMatcherAi';
 import {
   parseNaturalChannelQuery,
   semanticSearchProgrammes,
+  semanticSearchProgrammesAsync,
 } from '../src/services/iptvAi/epgSearchAi';
 import { recommendProgrammesForUser } from '../src/services/iptvAi/iptvHabitAi';
 import {
   clusterMirrorChannels,
+  clusterMirrorChannelsAsync,
   rankStreamUrlsByReliability,
 } from '../src/services/iptvAi/streamReliabilityAi';
 import { translateSubtitleCueOnDevice } from '../src/services/iptvAi/subtitleTranslateAi';
@@ -440,4 +448,167 @@ high/index.m3u8`,
   assert.equal(parsedHls.isMaster, true);
   assert.equal(parsedHls.subtitleTracks.length, 1);
   assert.equal(parsedHls.subtitleTracks[0].uri, 'https://cdn.example.com/live/subs/en.m3u8');
+});
+
+test('IPTV AI handles 18,000+ channels asynchronously with AbortSignal cancellation and separate toggle', async () => {
+  const defaultIptvSettings = parsePlayerSettings(null);
+  assert.equal(defaultIptvSettings.aiEnabled, true);
+  const disabledIptvSettings = parsePlayerSettings(JSON.stringify({ aiEnabled: false }));
+  assert.equal(disabledIptvSettings.aiEnabled, false);
+
+  const largeChannels = Array.from({ length: 18_000 }, (_, i) => ({
+    id: `ch-${i}`,
+    sourceId: 'src-big',
+    name:
+      i % 4 === 0
+        ? `US | ESPN ${Math.floor(i / 4)} HD`
+        : i % 4 === 1
+          ? `US | ESPN ${Math.floor(i / 4)} FHD`
+          : i % 4 === 2
+            ? `BBC News ${i} HD`
+            : `Kids Cartoon ${i}`,
+    url: `https://cdn.example.com/${i}.m3u8`,
+  }));
+
+  const clusteredRes = await clusterMirrorChannelsAsync(largeChannels);
+  assert.equal(clusteredRes.aborted, false);
+  assert.ok(clusteredRes.clustered.length < largeChannels.length);
+
+  const catRes = await buildAiChannelCategoryMapAsync(clusteredRes.clustered);
+  assert.equal(catRes.aborted, false);
+  assert.equal(catRes.byChannelId.size, clusteredRes.clustered.length);
+  assert.ok(catRes.categoryCounts.some((c) => c.category === 'Sports'));
+
+  const abortCtrl = new AbortController();
+  abortCtrl.abort();
+  const abortedRes = await buildAiChannelCategoryMapAsync(largeChannels, undefined, {
+    signal: abortCtrl.signal,
+  });
+  assert.equal(abortedRes.aborted, true);
+
+  const guideChannels = Array.from({ length: 2_000 }, (_, i) => ({
+    id: `espn${i}.us`,
+    sourceId: 'g1',
+    name: `ESPN ${i}`,
+  }));
+  const autoMatchRes = await autoLinkHighConfidenceEpgMatchesAsync(
+    largeChannels,
+    guideChannels,
+    {},
+    () => false,
+  );
+  assert.equal(autoMatchRes.aborted, false);
+  assert.ok(autoMatchRes.linkedCount >= 1_500);
+
+  const epgEntries = Array.from({ length: 16_000 }, (_, i) => ({
+    channel: { id: `ch-${i}`, sourceId: 'src-big', name: `Channel ${i}` },
+    programme: {
+      id: `prog-${i}`,
+      sourceId: 'g1',
+      channelId: `ch-${i}`,
+      start: 1000,
+      stop: 2000,
+      title: i === 12345 ? 'Deep Cosmos NASA Exploration' : `Daily Show ${i}`,
+    },
+  }));
+  const searchRes = await semanticSearchProgrammesAsync('space documentary', epgEntries, {
+    limit: 10,
+  });
+  assert.equal(searchRes.aborted, false);
+  assert.equal(searchRes.results[0]?.programme.id, 'prog-12345');
+});
+
+test('Music AI handles 12,000+ songs asynchronously with LSH dedupe, windowed ordering, and AbortSignal cancellation', async () => {
+  const mkFingerprint = (seed: number): string => {
+    // Deterministic 16-hex (64-bit) LSH fingerprint per song, with deliberate duplicates at 0 & 6000.
+    const a = ((seed * 2654435761) >>> 0).toString(16).padStart(8, '0');
+    const b = (((seed + 17) * 2246822519) >>> 0).toString(16).padStart(8, '0');
+    return `${a}${b}`;
+  };
+
+  const largeLibrary: Track[] = Array.from({ length: 12_000 }, (_, i) =>
+    makeTrack({
+      id: `m-${i}`,
+      title: `Track ${i}`,
+      artist: `Artist ${i % 200}`,
+      duration: i === 6000 || i === 6001 ? 180 + (42 % 60) : 180 + (i % 60),
+      bpm: 85 + (i % 75),
+      favorite: i % 50 === 0,
+      playCount: i % 15,
+      completedCount: i % 12,
+      aiAnalyzedAt: 1_700_000_000_000 + i,
+      aiTags: [
+        {
+          category: 'genre',
+          label: i % 3 === 0 ? 'Electronic' : i % 3 === 1 ? 'Ambient' : 'Rock',
+          score: 0.88,
+        },
+        {
+          category: 'mood',
+          label: i % 2 === 0 ? 'Energy' : 'Chill',
+          score: 0.72,
+        },
+      ],
+      aiProfile: {
+        detectedBpm: 85 + (i % 75),
+        energy: (i % 100) / 100,
+        brightness: ((i * 7) % 100) / 100,
+        speechScore: i % 20 === 0 ? 0.55 : 0.08,
+        keyIndex: i % 24,
+        recommendedEqPreset: i % 2 === 0 ? 'Electronic' : 'Warm',
+        embedding: [
+          Math.round(Math.sin(i * 0.13) * 1000) / 1000,
+          Math.round(Math.cos(i * 0.29) * 1000) / 1000,
+          Math.round(Math.sin(i * 0.07) * 1000) / 1000,
+        ],
+        audioFingerprint: i === 6000 || i === 6001 ? mkFingerprint(42) : mkFingerprint(i),
+      },
+    }),
+  );
+
+  // Near-duplicate detection across 12,000 tracks should find the planted pair (42, 6000, 6001) quickly via LSH.
+  const dupRes = await findAudioNearDuplicateGroupsAsync(largeLibrary);
+  assert.equal(dupRes.aborted, false);
+  const matchingGroup = dupRes.groups.find((group) => group.includes('m-42'));
+  assert.ok(matchingGroup, 'Expected planted LSH fingerprint group to be discovered');
+  assert.ok(matchingGroup.includes('m-6000'));
+  assert.ok(matchingGroup.includes('m-6001'));
+
+  // Aborted duplicate scan exits cleanly.
+  const dupAbort = new AbortController();
+  dupAbort.abort();
+  const abortedDupRes = await findAudioNearDuplicateGroupsAsync(largeLibrary, {
+    signal: dupAbort.signal,
+  });
+  assert.equal(abortedDupRes.aborted, true);
+
+  // Async playlist generation handles 12,000 tracks & respects cancellation.
+  const plAbort = new AbortController();
+  plAbort.abort();
+  const abortedPl = await createGeneratedPlaylistsAsync(largeLibrary, [], {
+    signal: plAbort.signal,
+  });
+  assert.equal(abortedPl.aborted, true);
+
+  const plRes = await createGeneratedPlaylistsAsync(largeLibrary, []);
+  assert.equal(plRes.aborted, false);
+  const aiPlaylists = plRes.playlists.filter((p) => p.generatedByAi);
+  assert.ok(aiPlaylists.length >= 3);
+  const aiRecs = aiPlaylists.find((p) => p.id === 'soundroom-ai:recommendations');
+  assert.ok(aiRecs && aiRecs.trackIds.length > 0 && aiRecs.trackIds.length <= 30);
+  for (const playlist of aiPlaylists) {
+    assert.ok(playlist.trackIds.length >= 2);
+  }
+
+  // Similar tracks & smooth transition ordering scale cleanly on 12,000 songs.
+  const seedTrack = largeLibrary[42];
+  const simRes = await findSimilarTracksAsync(seedTrack, largeLibrary, { limit: 25 });
+  assert.equal(simRes.aborted, false);
+  assert.equal(simRes.tracks.length, 25);
+  assert.ok(simRes.tracks.every((t) => t.id !== seedTrack.id));
+
+  const smoothRes = await orderTracksSmoothlyAsync(largeLibrary.slice(0, 2_500));
+  assert.equal(smoothRes.aborted, false);
+  assert.equal(smoothRes.ordered.length, 2_500);
+  assert.equal(smoothRes.ordered[0].id, largeLibrary[0].id);
 });

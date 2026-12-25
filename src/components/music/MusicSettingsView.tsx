@@ -40,6 +40,7 @@ interface MusicSettingsViewProps {
   duplicateGroupCount: number;
   aiEnabled: boolean;
   autoEqEnabled?: boolean;
+  iptvAiEnabled?: boolean;
   aiSettingsReady: boolean;
   aiAnalyzedCount: number;
   aiFailedCount: number;
@@ -80,6 +81,7 @@ interface MusicSettingsViewProps {
   onOpenDuplicateReview: () => void;
   onToggleAiFeatures: () => void;
   onToggleAutoEq?: () => void;
+  onToggleIptvAi?: () => void;
   onRetryFailedAiAnalysis: () => void;
   onReanalyzeAllTracks: () => void;
   onImportSongs: () => void;
@@ -121,6 +123,7 @@ export function MusicSettingsView({
   duplicateGroupCount,
   aiEnabled,
   autoEqEnabled = false,
+  iptvAiEnabled = true,
   aiSettingsReady,
   aiAnalyzedCount,
   aiFailedCount,
@@ -161,6 +164,7 @@ export function MusicSettingsView({
   onOpenDuplicateReview,
   onToggleAiFeatures,
   onToggleAutoEq,
+  onToggleIptvAi,
   onRetryFailedAiAnalysis,
   onReanalyzeAllTracks,
   onImportSongs,
@@ -531,6 +535,41 @@ export function MusicSettingsView({
         style={[styles.settingsCard, styles.settingsImportCard]}
       >
         <Text style={styles.eyebrow}>IPTV</Text>
+        {onToggleIptvAi && (
+          <>
+            <Pressable
+              accessibilityRole="switch"
+              accessibilityLabel="IPTV AI features"
+              accessibilityState={{ checked: iptvAiEnabled }}
+              onPress={onToggleIptvAi}
+              style={styles.settingRow}
+            >
+              <View style={styles.settingCopy}>
+                <Text style={styles.settingTitle}>IPTV AI features</Text>
+                <Text style={styles.settingDescription}>
+                  On-device EPG matching, smart categories, failover ranking, For You guide, and subtitle translation. Turn off to save battery.
+                </Text>
+              </View>
+              <View
+                style={[
+                  styles.settingSwitch,
+                  { backgroundColor: iptvAiEnabled ? colors.accent : colors.controlBorder },
+                ]}
+              >
+                <View
+                  style={[
+                    styles.settingSwitchKnob,
+                    {
+                      alignSelf: iptvAiEnabled ? 'flex-end' : 'flex-start',
+                      backgroundColor: iptvAiEnabled ? colors.ink : colors.primaryText,
+                    },
+                  ]}
+                />
+              </View>
+            </Pressable>
+            <View style={styles.settingsDivider} />
+          </>
+        )}
         <View style={styles.settingRow}>
           <View style={styles.settingCopy}>
             <Text style={styles.settingTitle}>Shared appearance</Text>

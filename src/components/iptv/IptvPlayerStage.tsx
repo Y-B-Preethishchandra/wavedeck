@@ -339,7 +339,8 @@ export function IptvPlayerStage({
     key: string;
     text: string;
   } | null>(null);
-  const targetSubtitleLang = settings.aiSubtitleTranslateLang ?? "off";
+  const targetSubtitleLang =
+    settings.aiEnabled === false ? "off" : (settings.aiSubtitleTranslateLang ?? "off");
   const cueLookupKey =
     activeExternalCue && targetSubtitleLang !== "off"
       ? `${targetSubtitleLang}:${activeExternalCue}`

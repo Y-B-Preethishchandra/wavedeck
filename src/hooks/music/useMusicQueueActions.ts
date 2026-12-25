@@ -1,6 +1,6 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Animated, LayoutAnimation, Platform } from 'react-native';
-import { orderTracksSmoothly } from '../../services/musicAi/musicAiRecommendations';
+import { orderTracksSmoothlyAsync } from '../../services/musicAi/musicAiRecommendations';
 import { type Playlist, type Track } from '../../types/music';
 import { effectiveTrackVolume } from '../../utils/music/importHelpers';
 import {
@@ -306,23 +306,43 @@ export function useMusicQueueActions({
     ],
   );
 
+  const smoothOrderAbortRef = useRef<AbortController | null>(null);
+  useEffect(() => () => {
+    smoothOrderAbortRef.current?.abort();
+  }, []);
+
   const smoothOrderQueue = useCallback(() => {
     const queue = playbackQueueRef.current;
     if (queue.length < 3) {
       setNotice('Need at least 3 queued songs for AI Smooth Mix ordering.');
       return;
     }
-    saveQueueUndoSnapshot('smooth order');
-    resetActiveCrossfade();
+    smoothOrderAbortRef.current?.abort();
+    const controller = new AbortController();
+    smoothOrderAbortRef.current = controller;
+    const queueSnapshot = [...queue];
     const active = currentTrackRef.current;
-    if (active && queue.some((t) => t.id === active.id)) {
-      const remaining = queue.filter((t) => t.id !== active.id);
-      const ordered = orderTracksSmoothly([active, ...remaining]);
-      setPlaybackQueueSynced(ordered);
-    } else {
-      setPlaybackQueueSynced(orderTracksSmoothly(queue));
-    }
-    setNotice('Reordered queue smoothly by harmonic key, BPM, and energy.');
+    const input =
+      active && queueSnapshot.some((t) => t.id === active.id)
+        ? [active, ...queueSnapshot.filter((t) => t.id !== active.id)]
+        : queueSnapshot;
+
+    void (async () => {
+      try {
+        const { ordered, aborted } = await orderTracksSmoothlyAsync(input, {
+          signal: controller.signal,
+        });
+        if (aborted || controller.signal.aborted) return;
+        saveQueueUndoSnapshot('smooth order');
+        resetActiveCrossfade();
+        setPlaybackQueueSynced(ordered);
+        setNotice('Reordered queue smoothly by harmonic key, BPM, and energy.');
+      } finally {
+        if (smoothOrderAbortRef.current === controller) {
+          smoothOrderAbortRef.current = null;
+        }
+      }
+    })();
   }, [
     currentTrackRef,
     playbackQueueRef,

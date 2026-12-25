@@ -1,8 +1,11 @@
 import { File } from 'expo-file-system';
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Platform } from 'react-native';
 import { removeWebAudio } from '../../services/storage/webAudioLibrary';
-import { findAudioNearDuplicateGroups } from '../../services/musicAi/musicAiRecommendations';
+import {
+  findAudioNearDuplicateGroups,
+  findAudioNearDuplicateGroupsAsync,
+} from '../../services/musicAi/musicAiRecommendations';
 import { type Playlist, type Track } from '../../types/music';
 import { errorMessage } from '../../utils/music/musicUtils';
 import { pickBestDuplicateKeeper } from '../../utils/music/smartPlaylists';
@@ -31,6 +34,47 @@ interface UseMusicDuplicateReviewParams {
   setNotice: (message: string) => void;
 }
 
+function partitionExactDuplicateGroups(tracks: Track[]): {
+  exactGroups: Track[][];
+  ungrouped: Track[];
+  byId: Map<string, Track>;
+} {
+  const normalized = (value: string) =>
+    value.trim().toLocaleLowerCase().replace(/\s+/g, ' ');
+  const groups = new Map<string, Track[]>();
+  const byId = new Map<string, Track>();
+  const alreadyGroupedIds = new Set<string>();
+
+  for (const track of tracks) {
+    byId.set(track.id, track);
+    const key = track.sourceUri
+      ? `uri:${normalized(track.sourceUri)}`
+      : `tag:${normalized(track.title)}:${normalized(track.artist)}:${track.duration ?? 0}`;
+    const group = groups.get(key) ?? [];
+    group.push(track);
+    groups.set(key, group);
+  }
+
+  const exactGroups: Track[][] = [];
+  for (const group of groups.values()) {
+    if (group.length > 1) {
+      exactGroups.push(group);
+      for (const track of group) alreadyGroupedIds.add(track.id);
+    }
+  }
+  const ungrouped = tracks.filter((track) => !alreadyGroupedIds.has(track.id));
+  return { exactGroups, ungrouped, byId };
+}
+
+function mapAudioDuplicateGroups(
+  audioMatchIdGroups: string[][],
+  byId: Map<string, Track>,
+): Track[][] {
+  return audioMatchIdGroups
+    .map((ids) => ids.map((id) => byId.get(id)).filter((t): t is Track => Boolean(t)))
+    .filter((group) => group.length > 1);
+}
+
 export function useMusicDuplicateReview({
   tracks,
   currentTrackRef,
@@ -50,49 +94,74 @@ export function useMusicDuplicateReview({
   setNotice,
 }: UseMusicDuplicateReviewParams) {
   const [duplicateReviewGroups, setDuplicateReviewGroups] = useState<Track[][]>([]);
+  const [duplicateGroupCount, setDuplicateGroupCount] = useState(0);
   const [resolvingDuplicateGroupKeys, setResolvingDuplicateGroupKeys] = useState<Set<string>>(
     () => new Set(),
   );
   const resolvingDuplicateKeysRef = useRef(new Set<string>());
+  const reviewScanAbortRef = useRef<AbortController | null>(null);
 
   const findDuplicateGroups = useCallback(() => {
-    const normalized = (value: string) =>
-      value.trim().toLocaleLowerCase().replace(/\s+/g, ' ');
-    const groups = new Map<string, Track[]>();
-    const byId = new Map(tracks.map((track) => [track.id, track]));
-    const alreadyGroupedIds = new Set<string>();
-
-    for (const track of tracks) {
-      const key = track.sourceUri
-        ? `uri:${normalized(track.sourceUri)}`
-        : `tag:${normalized(track.title)}:${normalized(track.artist)}:${track.duration ?? 0}`;
-      const group = groups.get(key) ?? [];
-      group.push(track);
-      groups.set(key, group);
-    }
-
-    const exactGroups = [...groups.values()].filter((group) => group.length > 1);
-    for (const group of exactGroups) {
-      for (const track of group) alreadyGroupedIds.add(track.id);
-    }
-
-    const ungrouped = tracks.filter((track) => !alreadyGroupedIds.has(track.id));
+    const { exactGroups, ungrouped, byId } = partitionExactDuplicateGroups(tracks);
     const audioMatchIdGroups = findAudioNearDuplicateGroups(ungrouped);
-    const audioGroups = audioMatchIdGroups
-      .map((ids) => ids.map((id) => byId.get(id)).filter((t): t is Track => Boolean(t)))
-      .filter((group) => group.length > 1);
-
-    return [...exactGroups, ...audioGroups];
+    return [...exactGroups, ...mapAudioDuplicateGroups(audioMatchIdGroups, byId)];
   }, [tracks]);
 
+  const findDuplicateGroupsAsync = useCallback(
+    async (signal?: AbortSignal): Promise<{ groups: Track[][]; aborted: boolean }> => {
+      const { exactGroups, ungrouped, byId } = partitionExactDuplicateGroups(tracks);
+      if (signal?.aborted) return { groups: exactGroups, aborted: true };
+      const { groups: audioMatchIdGroups, aborted } =
+        await findAudioNearDuplicateGroupsAsync(ungrouped, { signal });
+      if (aborted) return { groups: exactGroups, aborted: true };
+      return {
+        groups: [...exactGroups, ...mapAudioDuplicateGroups(audioMatchIdGroups, byId)],
+        aborted: false,
+      };
+    },
+    [tracks],
+  );
+
+  useEffect(() => {
+    const controller = new AbortController();
+    const timerId = setTimeout(() => {
+      if (tracks.length < 2) {
+        setDuplicateGroupCount(0);
+        return;
+      }
+      void findDuplicateGroupsAsync(controller.signal).then(({ groups, aborted }) => {
+        if (!aborted && !controller.signal.aborted) {
+          setDuplicateGroupCount(groups.length);
+        }
+      });
+    }, 220);
+    return () => {
+      controller.abort();
+      clearTimeout(timerId);
+    };
+  }, [findDuplicateGroupsAsync, tracks.length]);
+
+  useEffect(() => () => {
+    reviewScanAbortRef.current?.abort();
+  }, []);
+
   const openDuplicateReview = useCallback(() => {
-    const groups = findDuplicateGroups();
-    if (groups.length === 0) {
-      setNotice('No duplicate tracks found.');
-      return;
-    }
-    setDuplicateReviewGroups(groups);
-  }, [findDuplicateGroups, setNotice]);
+    reviewScanAbortRef.current?.abort();
+    const controller = new AbortController();
+    reviewScanAbortRef.current = controller;
+    void findDuplicateGroupsAsync(controller.signal).then(({ groups, aborted }) => {
+      if (reviewScanAbortRef.current === controller) {
+        reviewScanAbortRef.current = null;
+      }
+      if (aborted || controller.signal.aborted) return;
+      setDuplicateGroupCount(groups.length);
+      if (groups.length === 0) {
+        setNotice('No duplicate tracks found.');
+        return;
+      }
+      setDuplicateReviewGroups(groups);
+    });
+  }, [findDuplicateGroupsAsync, setNotice]);
 
   const keepDuplicateTrack = useCallback(
     (keeper: Track, group: Track[]): Promise<void> => {
@@ -280,8 +349,10 @@ export function useMusicDuplicateReview({
   return {
     duplicateReviewGroups,
     setDuplicateReviewGroups,
+    duplicateGroupCount,
     resolvingDuplicateGroupKeys,
     findDuplicateGroups,
+    findDuplicateGroupsAsync,
     openDuplicateReview,
     keepDuplicateTrack,
     autoPruneDuplicates,

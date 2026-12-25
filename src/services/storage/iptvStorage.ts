@@ -136,6 +136,7 @@ export type PlayerSettings = {
   subtitleFontSize?: SubtitleFontSize;
   subtitleBackground?: SubtitleBackgroundMode;
   playerBrightness?: number;
+  aiEnabled?: boolean;
   aiSmartEpgEnabled?: boolean;
   aiChannelCategorizeEnabled?: boolean;
   aiSmartFailoverEnabled?: boolean;
@@ -170,6 +171,7 @@ export const DEFAULT_SETTINGS: PlayerSettings = {
   subtitleFontSize: "medium",
   subtitleBackground: "dark",
   playerBrightness: 1,
+  aiEnabled: true,
   aiSmartEpgEnabled: true,
   aiChannelCategorizeEnabled: true,
   aiSmartFailoverEnabled: true,
@@ -509,6 +511,7 @@ function readSettings(raw: string | null): {
     subtitleFontSize,
     subtitleBackground,
     playerBrightness,
+    aiEnabled: saved.aiEnabled !== false,
     aiSmartEpgEnabled: saved.aiSmartEpgEnabled !== false,
     aiChannelCategorizeEnabled: saved.aiChannelCategorizeEnabled !== false,
     aiSmartFailoverEnabled: saved.aiSmartFailoverEnabled !== false,

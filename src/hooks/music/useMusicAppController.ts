@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef } from 'react';
 import { THEME_COLORS } from '../../constants/theme';
 import {
-  findSimilarTracks,
-  orderTracksSmoothly,
+  findSimilarTracksAsync,
+  orderTracksSmoothlyAsync,
 } from '../../services/musicAi/musicAiRecommendations';
 import { createMusicStyles } from '../../styles/music/musicStyles';
 import { EQUALIZER_PRESETS, type EqualizerSettings } from '../../types/equalizer';
@@ -621,16 +621,43 @@ export function useMusicAppController() {
     applyRecommendedAiEq(active, true);
   }, [aiSync.aiEnabled, aiSync.autoEqEnabled, applyRecommendedAiEq, engine.currentTrack]);
 
+  const similarRadioAbortRef = useRef<AbortController | null>(null);
+  useEffect(() => () => {
+    similarRadioAbortRef.current?.abort();
+  }, []);
+
   const playSimilarRadio = useCallback(
     (seedTrack: Track) => {
-      const similar = findSimilarTracks(seedTrack, persistence.tracks, 25);
-      if (similar.length === 0) {
-        setNotice('Analyze more songs with AI to generate a similar radio mix.');
-        return;
-      }
-      const ordered = orderTracksSmoothly([seedTrack, ...similar]);
-      engine.playTrack(seedTrack, ordered);
-      setNotice(`Started similar radio from "${seedTrack.title}" (${similar.length} matches).`);
+      similarRadioAbortRef.current?.abort();
+      const controller = new AbortController();
+      similarRadioAbortRef.current = controller;
+      void (async () => {
+        try {
+          const { tracks: similar, aborted } = await findSimilarTracksAsync(
+            seedTrack,
+            persistence.tracks,
+            { limit: 25, signal: controller.signal },
+          );
+          if (aborted || controller.signal.aborted) return;
+          if (similar.length === 0) {
+            setNotice('Analyze more songs with AI to generate a similar radio mix.');
+            return;
+          }
+          const { ordered, aborted: orderAborted } = await orderTracksSmoothlyAsync(
+            [seedTrack, ...similar],
+            { signal: controller.signal },
+          );
+          if (orderAborted || controller.signal.aborted) return;
+          engine.playTrack(seedTrack, ordered);
+          setNotice(
+            `Started similar radio from "${seedTrack.title}" (${similar.length} matches).`,
+          );
+        } finally {
+          if (similarRadioAbortRef.current === controller) {
+            similarRadioAbortRef.current = null;
+          }
+        }
+      })();
     },
     [engine, persistence.tracks, setNotice],
   );

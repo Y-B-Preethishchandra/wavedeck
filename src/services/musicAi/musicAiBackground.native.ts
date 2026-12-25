@@ -15,7 +15,7 @@ if (!TaskManager.isTaskDefined(MUSIC_AI_BACKGROUND_TASK)) {
       if (await AsyncStorage.getItem(MUSIC_AI_ENABLED_KEY) !== 'true') {
         return BackgroundTask.BackgroundTaskResult.Success;
       }
-      await processPendingMusicAiTracks(1);
+      await processPendingMusicAiTracks(3, { cooldownMs: 50 });
       return BackgroundTask.BackgroundTaskResult.Success;
     } catch (error) {
       console.error('Background music analysis failed:', error);

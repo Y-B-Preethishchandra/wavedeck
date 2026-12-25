@@ -20,7 +20,7 @@ function l2Normalize(vec: number[]): number[] {
   }
   if (normSq <= 1e-12) return vec.map(() => 0);
   const invNorm = 1 / Math.sqrt(normSq);
-  return vec.map((v) => Math.round(v * invNorm * 10000) / 10000);
+  return vec.map((v) => Math.round(v * invNorm * 1000) / 1000);
 }
 
 /** In-place radix-2 Cooley-Tukey FFT on power-of-two arrays. */

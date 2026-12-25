@@ -268,6 +268,7 @@ export function IptvModals({
         styles={styles}
         isTvDevice={isTvDevice}
         isAndroidTv={isAndroidTv}
+        aiEnabled={settings.aiEnabled !== false && settings.aiSmartEpgEnabled !== false}
         onSelectGuideChannel={(channelId, guideKey) => {
           updateSettings({
             channelEpgOverrides: {
@@ -348,6 +349,7 @@ export function IptvModals({
         styles={styles}
         isTvDevice={isTvDevice}
         isAndroidTv={isAndroidTv}
+        aiEnabled={settings.aiEnabled !== false}
         whatsOnQuery={ui.whatsOnQuery}
         setWhatsOnQuery={ui.setWhatsOnQuery}
         filteredLiveProgrammes={filteredLiveProgrammes}

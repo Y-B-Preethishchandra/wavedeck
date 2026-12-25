@@ -1,10 +1,6 @@
 import type { Channel } from '../../utils/iptv/playlist';
 import { stripChannelNoiseTags } from './epgMatcherAi';
-
-async function getAsyncStorage() {
-  const mod = await import('@react-native-async-storage/async-storage');
-  return mod.default;
-}
+import { type ChunkedWorkOptions, runChunkedWork } from './iptvAiBatchRunner';
 
 export const STREAM_STATS_KEY = '@iptv-player/ai-stream-stats';
 
@@ -17,13 +13,17 @@ export type StreamReliabilityStat = {
 
 export type StreamReliabilityMap = Record<string, StreamReliabilityStat>;
 
+async function getAsyncStorage() {
+  const mod = await import('@react-native-async-storage/async-storage');
+  return mod.default;
+}
+
 export function computeStreamReliabilityScore(
   stat: StreamReliabilityStat | undefined,
 ): number {
-  if (!stat) return 0.55; // Neutral optimism for untested streams.
+  if (!stat) return 0.55;
   const total = stat.successes + stat.failures;
   if (total === 0) return 0.55;
-  // Laplace-smoothed empirical success rate minus latency penalty.
   const successRate = (stat.successes + 1) / (total + 2);
   const latencyPenalty = Math.min(0.15, (stat.avgStartupMs / 10_000) * 0.15);
   return Math.max(0, Math.min(1, successRate - latencyPenalty));
@@ -68,7 +68,6 @@ export async function recordStreamReliabilityOutcome(
     avgStartupMs: 1200,
     lastUpdatedAt: 0,
   };
-  const nextCount = prev.successes + prev.failures + 1;
   const nextAvgMs =
     outcome.success && typeof outcome.startupMs === 'number' && Number.isFinite(outcome.startupMs)
       ? Math.round((prev.avgStartupMs * prev.successes + outcome.startupMs) / (prev.successes + 1))
@@ -85,7 +84,6 @@ export async function recordStreamReliabilityOutcome(
   };
 
   const AsyncStorage = await getAsyncStorage();
-  // Bound stored URL entries to the 400 most recently updated streams.
   const entries = Object.entries(next);
   if (entries.length > 400) {
     entries.sort((a, b) => b[1].lastUpdatedAt - a[1].lastUpdatedAt);
@@ -94,17 +92,51 @@ export async function recordStreamReliabilityOutcome(
     return trimmed;
   }
   await AsyncStorage.setItem(STREAM_STATS_KEY, JSON.stringify(next)).catch(() => undefined);
-  void nextCount;
   return next;
 }
 
 export type ClusteredChannel = Channel & { mirrorCount?: number };
 
+const qualityBadgeRe = /\b(fhd|uhd|4k|hd)\b/i;
+
+function finalizeMirrorGroup(group: readonly Channel[]): ClusteredChannel {
+  if (group.length === 1) return group[0];
+  const primary =
+    group.find((c) => !c.streamError && qualityBadgeRe.test(c.name)) ??
+    group.find((c) => !c.streamError) ??
+    group[0];
+  const seen = new Set<string>([primary.url]);
+  const uniqueFallbacks: string[] = [];
+  for (let i = 0; i < group.length; i += 1) {
+    const c = group[i];
+    if (!seen.has(c.url)) {
+      seen.add(c.url);
+      uniqueFallbacks.push(c.url);
+    }
+    const fbs = c.fallbackUrls;
+    if (fbs) {
+      for (let j = 0; j < fbs.length; j += 1) {
+        const fb = fbs[j];
+        if (!seen.has(fb)) {
+          seen.add(fb);
+          uniqueFallbacks.push(fb);
+        }
+      }
+    }
+  }
+  return {
+    ...primary,
+    fallbackUrls: uniqueFallbacks.length > 0 ? uniqueFallbacks : primary.fallbackUrls,
+    mirrorCount: group.length,
+  };
+}
+
 /** Groups duplicate/mirror channels (e.g. ESPN HD / ESPN FHD / ESPN Backup) into unified feeds. */
 export function clusterMirrorChannels(channels: readonly Channel[]): ClusteredChannel[] {
   const groups = new Map<string, Channel[]>();
 
-  for (const ch of channels) {
+  for (let i = 0; i < channels.length; i += 1) {
+    const ch = channels[i];
     if ((ch.mediaType ?? 'live') !== 'live') {
       groups.set(`single:${ch.id}`, [ch]);
       continue;
@@ -115,32 +147,61 @@ export function clusterMirrorChannels(channels: readonly Channel[]): ClusteredCh
       continue;
     }
     const key = `live:${ch.sourceId}:${baseName}`;
-    const list = groups.get(key) ?? [];
-    list.push(ch);
-    groups.set(key, list);
+    const list = groups.get(key);
+    if (list) list.push(ch);
+    else groups.set(key, [ch]);
   }
 
   const clustered: ClusteredChannel[] = [];
   for (const group of groups.values()) {
-    if (group.length === 1) {
-      clustered.push(group[0]);
-      continue;
-    }
-    const primary =
-      group.find((c) => !c.streamError && /\b(fhd|uhd|4k|hd)\b/i.test(c.name)) ??
-      group.find((c) => !c.streamError) ??
-      group[0];
-    const allFallbacks = [
-      primary.url,
-      ...(primary.fallbackUrls ?? []),
-      ...group.flatMap((c) => [c.url, ...(c.fallbackUrls ?? [])]),
-    ];
-    const uniqueFallbacks = [...new Set(allFallbacks)].filter((u) => u !== primary.url);
-    clustered.push({
-      ...primary,
-      fallbackUrls: uniqueFallbacks.length > 0 ? uniqueFallbacks : primary.fallbackUrls,
-      mirrorCount: group.length,
-    });
+    clustered.push(finalizeMirrorGroup(group));
   }
   return clustered;
+}
+
+/** Non-blocking chunked mirror clustering for 15,000+ channel playlists. */
+export async function clusterMirrorChannelsAsync(
+  channels: readonly Channel[],
+  options: ChunkedWorkOptions = {},
+): Promise<{ clustered: ClusteredChannel[]; aborted: boolean }> {
+  if (channels.length <= 2_000 && !options.signal?.aborted) {
+    return { clustered: clusterMirrorChannels(channels), aborted: false };
+  }
+
+  const groups = new Map<string, Channel[]>();
+  const { aborted } = await runChunkedWork(
+    channels,
+    (ch) => {
+      if ((ch.mediaType ?? 'live') !== 'live') {
+        groups.set(`single:${ch.id}`, [ch]);
+        return;
+      }
+      const baseName = stripChannelNoiseTags(ch.name);
+      if (!baseName) {
+        groups.set(`single:${ch.id}`, [ch]);
+        return;
+      }
+      const key = `live:${ch.sourceId}:${baseName}`;
+      const list = groups.get(key);
+      if (list) list.push(ch);
+      else groups.set(key, [ch]);
+    },
+    { batchSize: 2_000, frameBudgetMs: 8, preferIdle: true, ...options },
+  );
+
+  if (aborted) return { clustered: [], aborted: true };
+
+  const groupValues = [...groups.values()];
+  const clustered: ClusteredChannel[] = [];
+  const finalizeRes = await runChunkedWork(
+    groupValues,
+    (group) => {
+      clustered.push(finalizeMirrorGroup(group));
+    },
+    { batchSize: 2_000, frameBudgetMs: 8, preferIdle: true, ...options },
+  );
+
+  return finalizeRes.aborted
+    ? { clustered: [], aborted: true }
+    : { clustered, aborted: false };
 }

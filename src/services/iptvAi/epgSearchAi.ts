@@ -1,5 +1,6 @@
 import type { ScheduleSearchEntry } from '../../utils/iptv/guide';
 import type { AiChannelCategory } from './channelClassifierAi';
+import { type ChunkedWorkOptions, runChunkedWork } from './iptvAiBatchRunner';
 
 export type ParsedChannelQueryIntent = {
   category?: AiChannelCategory;
@@ -218,4 +219,104 @@ export function semanticSearchProgrammes<T extends ScheduleSearchEntry>(
     .sort((a, b) => b.score - a.score)
     .slice(0, limit)
     .map((item) => item.entry);
+}
+
+/** Non-blocking chunked semantic BM25 search for large EPG datasets (15,000+ channels/shows). */
+export async function semanticSearchProgrammesAsync<T extends ScheduleSearchEntry>(
+  rawQuery: string,
+  entries: readonly T[],
+  options: ChunkedWorkOptions & { limit?: number } = {},
+): Promise<{ results: T[]; aborted: boolean }> {
+  const limit = options.limit ?? 60;
+  if (entries.length <= 1_500 && !options.signal?.aborted) {
+    return { results: semanticSearchProgrammes(rawQuery, entries, limit), aborted: false };
+  }
+  const queryTokens = tokenize(rawQuery);
+  if (queryTokens.length === 0) {
+    return { results: entries.slice(0, limit), aborted: false };
+  }
+
+  const expandedTerms = new Map<string, number>();
+  for (const qt of queryTokens) {
+    expandedTerms.set(qt, 1.0);
+    for (const syn of CONCEPT_SYNONYMS[qt] ?? []) {
+      if (!expandedTerms.has(syn)) expandedTerms.set(syn, 0.65);
+    }
+  }
+
+  const docCount = entries.length || 1;
+  const docFreq = new Map<string, number>();
+  const tokenizedDocs: string[][] = new Array(entries.length);
+  let totalTokens = 0;
+
+  const pass1 = await runChunkedWork(
+    entries,
+    (entry, i) => {
+      const tokens = tokenize(
+        `${entry.programme.title} ${entry.programme.description ?? ''} ${entry.channel.name} ${entry.channel.group ?? ''}`,
+      );
+      tokenizedDocs[i] = tokens;
+      totalTokens += tokens.length;
+      const unique = new Set(tokens);
+      for (const t of unique) {
+        if (expandedTerms.has(t)) {
+          docFreq.set(t, (docFreq.get(t) ?? 0) + 1);
+        }
+      }
+    },
+    { batchSize: 1_000, frameBudgetMs: 8, ...options },
+  );
+  if (pass1.aborted) return { results: [], aborted: true };
+
+  const avgDocLen = totalTokens / docCount || 1;
+  const k1 = 1.4;
+  const b = 0.7;
+  const lowerRaw = rawQuery.trim().toLowerCase();
+  const scored: { entry: T; score: number }[] = [];
+
+  const pass2 = await runChunkedWork(
+    entries,
+    (entry, i) => {
+      const doc = tokenizedDocs[i];
+      const tf = new Map<string, number>();
+      for (let j = 0; j < doc.length; j += 1) {
+        const t = doc[j];
+        tf.set(t, (tf.get(t) ?? 0) + 1);
+      }
+      let score = 0;
+      for (const [term, queryWeight] of expandedTerms) {
+        const freq = tf.get(term) ?? 0;
+        if (freq > 0) {
+          const df = docFreq.get(term) ?? 0;
+          const idf = Math.log(1 + (docCount - df + 0.5) / (df + 0.5));
+          const normTf =
+            (freq * (k1 + 1)) / (freq + k1 * (1 - b + (b * doc.length) / avgDocLen));
+          score += idf * normTf * queryWeight;
+        } else {
+          for (const docToken of tf.keys()) {
+            if (docToken.startsWith(term) || docToken.includes(term)) {
+              score += 0.45 * queryWeight;
+              break;
+            }
+          }
+        }
+      }
+      if (entry.programme.title.toLowerCase().includes(lowerRaw)) {
+        score += 2.0;
+      }
+      if (score > 0.15) {
+        scored.push({ entry, score });
+      }
+    },
+    { batchSize: 1_000, frameBudgetMs: 8, ...options },
+  );
+  if (pass2.aborted) return { results: [], aborted: true };
+
+  return {
+    results: scored
+      .sort((a, b) => b.score - a.score)
+      .slice(0, limit)
+      .map((item) => item.entry),
+    aborted: false,
+  };
 }

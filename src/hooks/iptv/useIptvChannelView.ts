@@ -4,11 +4,12 @@ import { Platform } from "react-native";
 import type { ChannelFilterPicker, LoadedGuide } from "../../constants/iptv";
 import {
   type AiChannelCategory,
-  buildAiChannelCategoryMap,
+  type ChannelAiClassification,
+  buildAiChannelCategoryMapAsync,
 } from "../../services/iptvAi/channelClassifierAi";
 import {
   parseNaturalChannelQuery,
-  semanticSearchProgrammes,
+  semanticSearchProgrammesAsync,
 } from "../../services/iptvAi/epgSearchAi";
 import {
   loadWatchHabits,
@@ -19,7 +20,7 @@ import {
 } from "../../services/iptvAi/iptvHabitAi";
 import {
   type ClusteredChannel,
-  clusterMirrorChannels,
+  clusterMirrorChannelsAsync,
 } from "../../services/iptvAi/streamReliabilityAi";
 import type { PlayerSettings } from "../../services/storage/iptvStorage";
 import type { ChannelSortOrder } from "../../utils/iptv/channelFilters";
@@ -75,12 +76,22 @@ export function useIptvChannelView({
   setNotice: (message: string) => void;
   setError: (message: string) => void;
 }) {
+  const aiMasterEnabled = settings.aiEnabled !== false;
+  const categorizeEnabled = aiMasterEnabled && settings.aiChannelCategorizeEnabled !== false;
+
   const [groupOptions, setGroupOptions] = useState<string[]>([]);
   const [countryOptions, setCountryOptions] = useState<string[]>([]);
   const [languageOptions, setLanguageOptions] = useState<string[]>([]);
   const [visibleChannels, setVisibleChannels] = useState<ClusteredChannel[]>([]);
   const [aiCategoryFilter, setAiCategoryFilter] = useState<AiChannelCategory | null>(null);
   const [mirrorClusteringEnabled, setMirrorClusteringEnabled] = useState(false);
+  const [clusteredChannels, setClusteredChannels] = useState<ClusteredChannel[]>(accessibleChannels);
+  const [aiCategoryState, setAiCategoryState] = useState<{
+    byChannelId: Map<string, ChannelAiClassification>;
+    categoryCounts: { category: AiChannelCategory; count: number }[];
+  }>({ byChannelId: new Map(), categoryCounts: [] });
+  const [semanticLiveResults, setSemanticLiveResults] = useState<LiveProgrammeEntry[] | null>(null);
+  const [scheduleSearchResults, setScheduleSearchResults] = useState<ScheduleSearchEntry[]>([]);
   const [watchHabits, setWatchHabits] = useState<WatchHabitEvent[]>([]);
   const [channelNumberInput, setChannelNumberInput] = useState("");
   const [numericZapOsd, setNumericZapOsd] = useState("");
@@ -90,13 +101,15 @@ export function useIptvChannelView({
   const digitTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
+    if (!active) return;
     const interval = setInterval(() => {
       setNowMs(Date.now());
     }, 30_000);
     return () => clearInterval(interval);
-  }, []);
+  }, [active]);
 
   useEffect(() => {
+    if (!aiMasterEnabled) return;
     let mounted = true;
     void loadWatchHabits().then((loaded) => {
       if (mounted) setWatchHabits(loaded);
@@ -104,7 +117,7 @@ export function useIptvChannelView({
     return () => {
       mounted = false;
     };
-  }, []);
+  }, [aiMasterEnabled]);
 
   const effectiveGroupFilter = useMemo(
     () =>
@@ -144,61 +157,74 @@ export function useIptvChannelView({
   }, [accessibleChannels]);
 
   const mediaFilteredChannels = useMemo(() => {
-    const base =
-      mediaTypeFilter === "all"
-        ? accessibleChannels
-        : accessibleChannels.filter(
-            (channel) => (channel.mediaType ?? "live") === mediaTypeFilter,
-          );
-    return mirrorClusteringEnabled ? clusterMirrorChannels(base) : base;
-  }, [accessibleChannels, mediaTypeFilter, mirrorClusteringEnabled]);
+    return mediaTypeFilter === "all"
+      ? accessibleChannels
+      : accessibleChannels.filter(
+          (channel) => (channel.mediaType ?? "live") === mediaTypeFilter,
+        );
+  }, [accessibleChannels, mediaTypeFilter]);
+
+  useEffect(() => {
+    if (!mirrorClusteringEnabled || !aiMasterEnabled) {
+      queueMicrotask(() => setClusteredChannels(mediaFilteredChannels));
+      return;
+    }
+    if (!active) return;
+    const controller = new AbortController();
+    void clusterMirrorChannelsAsync(mediaFilteredChannels, { signal: controller.signal }).then(
+      ({ clustered, aborted }) => {
+        if (!aborted && !controller.signal.aborted) {
+          setClusteredChannels(clustered);
+        }
+      },
+    );
+    return () => {
+      controller.abort();
+    };
+  }, [active, aiMasterEnabled, mediaFilteredChannels, mirrorClusteringEnabled]);
+
+  const activeChannels =
+    mirrorClusteringEnabled && aiMasterEnabled ? clusteredChannels : mediaFilteredChannels;
 
   const clusteredChannelById = useMemo(() => {
-    if (!mirrorClusteringEnabled) return null;
-    return new Map(mediaFilteredChannels.map((ch) => [ch.id, ch]));
-  }, [mediaFilteredChannels, mirrorClusteringEnabled]);
+    if (!mirrorClusteringEnabled || !aiMasterEnabled) return null;
+    return new Map(activeChannels.map((ch) => [ch.id, ch]));
+  }, [activeChannels, aiMasterEnabled, mirrorClusteringEnabled]);
 
-  const liveProgrammesNow = useMemo<LiveProgrammeEntry[]>(
-    () =>
-      getLiveProgrammesNow(
-        loadedGuides,
-        accessibleChannels,
-        nowMs,
-        settings.channelEpgOverrides,
-      ),
-    [accessibleChannels, loadedGuides, nowMs, settings.channelEpgOverrides],
-  );
-
-  const liveProgrammeByChannelId = useMemo(() => {
-    const map = new Map<string, { title?: string; description?: string }>();
-    for (const entry of liveProgrammesNow) {
-      map.set(entry.channel.id, {
-        title: entry.programme.title,
-        description: entry.programme.description,
-      });
+  // Run channel classification in chunked async slices only while IPTV tab is active & AI is on.
+  useEffect(() => {
+    if (!categorizeEnabled) {
+      queueMicrotask(() => setAiCategoryState({ byChannelId: new Map(), categoryCounts: [] }));
+      return;
     }
-    return map;
-  }, [liveProgrammesNow]);
+    if (!active) return;
+    const controller = new AbortController();
+    void buildAiChannelCategoryMapAsync(activeChannels, undefined, {
+      signal: controller.signal,
+    }).then(({ byChannelId, categoryCounts, aborted }) => {
+      if (!aborted && !controller.signal.aborted) {
+        setAiCategoryState({ byChannelId, categoryCounts });
+      }
+    });
+    return () => {
+      controller.abort();
+    };
+  }, [active, activeChannels, categorizeEnabled]);
 
-  const { byChannelId: aiCategoryByChannelId, categoryCounts: aiCategoryCounts } = useMemo(
-    () =>
-      settings.aiChannelCategorizeEnabled !== false
-        ? buildAiChannelCategoryMap(mediaFilteredChannels, liveProgrammeByChannelId)
-        : { byChannelId: new Map(), categoryCounts: [] },
-    [liveProgrammeByChannelId, mediaFilteredChannels, settings.aiChannelCategorizeEnabled],
-  );
+  const aiCategoryByChannelId = aiCategoryState.byChannelId;
+  const aiCategoryCounts = categorizeEnabled ? aiCategoryState.categoryCounts : [];
 
   const parsedChannelIntent = useMemo(
     () =>
-      settings.aiChannelCategorizeEnabled !== false
+      categorizeEnabled
         ? parseNaturalChannelQuery(settings.search)
         : { residualQuery: settings.search.trim(), hasIntent: false },
-    [settings.aiChannelCategorizeEnabled, settings.search],
+    [categorizeEnabled, settings.search],
   );
 
   const enrichedChannels = useMemo(() => {
-    if (settings.aiChannelCategorizeEnabled === false) return mediaFilteredChannels;
-    return mediaFilteredChannels.map((channel) => {
+    if (!categorizeEnabled || aiCategoryByChannelId.size === 0) return activeChannels;
+    return activeChannels.map((channel) => {
       const cls = aiCategoryByChannelId.get(channel.id);
       if (!cls) return channel;
       const needsCountry = !channel.country && cls.inferredCountry;
@@ -210,13 +236,14 @@ export function useIptvChannelView({
         ...(needsLanguage ? { language: cls.inferredLanguage } : {}),
       };
     });
-  }, [aiCategoryByChannelId, mediaFilteredChannels, settings.aiChannelCategorizeEnabled]);
+  }, [activeChannels, aiCategoryByChannelId, categorizeEnabled]);
 
   useEffect(() => {
     let cancelled = false;
     const effectiveQuery = parsedChannelIntent.hasIntent
       ? parsedChannelIntent.residualQuery
       : settings.search;
+    const debounceMs = enrichedChannels.length > 5_000 ? 120 : 40;
     const timeout = setTimeout(() => {
       void processChannelView(enrichedChannels, settings.activeSourceId, {
         query: effectiveQuery,
@@ -256,7 +283,7 @@ export function useIptvChannelView({
               return true;
             });
           }
-          if (aiCategoryFilter && settings.aiChannelCategorizeEnabled !== false) {
+          if (aiCategoryFilter && categorizeEnabled) {
             nextVisible = nextVisible.filter(
               (ch) => aiCategoryByChannelId.get(ch.id)?.category === aiCategoryFilter,
             );
@@ -271,7 +298,7 @@ export function useIptvChannelView({
               : "Could not prepare the channel list.",
           );
         });
-    }, 40);
+    }, debounceMs);
     return () => {
       cancelled = true;
       clearTimeout(timeout);
@@ -279,6 +306,7 @@ export function useIptvChannelView({
   }, [
     aiCategoryByChannelId,
     aiCategoryFilter,
+    categorizeEnabled,
     channelSortOrder,
     effectiveCountryFilter,
     effectiveGroupFilter,
@@ -287,7 +315,6 @@ export function useIptvChannelView({
     parsedChannelIntent,
     setError,
     settings.activeSourceId,
-    settings.aiChannelCategorizeEnabled,
     settings.hiddenGroups,
     settings.search,
   ]);
@@ -317,7 +344,7 @@ export function useIptvChannelView({
 
   const currentProgrammeTitle = programmeGuide[0]?.title;
   useEffect(() => {
-    if (!active || !selectedChannel || selectedChannel.streamError) return;
+    if (!active || !aiMasterEnabled || !selectedChannel || selectedChannel.streamError) return;
     const timer = setTimeout(() => {
       void recordIptvWatchHabit({
         channelId: selectedChannel.id,
@@ -327,35 +354,106 @@ export function useIptvChannelView({
       }).then((next) => setWatchHabits(next));
     }, 2_500);
     return () => clearTimeout(timer);
-  }, [active, currentProgrammeTitle, selectedChannel]);
+  }, [active, aiMasterEnabled, currentProgrammeTitle, selectedChannel]);
 
-  const filteredLiveProgrammes = useMemo(() => {
+  const whatsOnOpen = active && utilityModal === "whatsOn";
+  const liveProgrammesNow = useMemo<LiveProgrammeEntry[]>(
+    () =>
+      whatsOnOpen && loadedGuides.length > 0
+        ? getLiveProgrammesNow(
+            loadedGuides,
+            accessibleChannels,
+            nowMs,
+            settings.channelEpgOverrides,
+          )
+        : [],
+    [accessibleChannels, loadedGuides, nowMs, settings.channelEpgOverrides, whatsOnOpen],
+  );
+
+  const exactLiveProgrammes = useMemo(() => {
+    if (!whatsOnOpen) return [];
     const query = whatsOnQuery.trim().toLocaleLowerCase();
     if (!query) return liveProgrammesNow;
-    const exact = liveProgrammesNow.filter(
+    return liveProgrammesNow.filter(
       ({ channel, programme }) =>
         programme.title.toLocaleLowerCase().includes(query) ||
         channel.name.toLocaleLowerCase().includes(query) ||
         (channel.group?.toLocaleLowerCase().includes(query) ?? false) ||
         (programme.description?.toLocaleLowerCase().includes(query) ?? false),
     );
-    if (exact.length > 0) return exact;
-    return semanticSearchProgrammes(query, liveProgrammesNow, 60);
-  }, [liveProgrammesNow, whatsOnQuery]);
+  }, [liveProgrammesNow, whatsOnOpen, whatsOnQuery]);
 
-  const scheduleSearchResults = useMemo<ScheduleSearchEntry[]>(() => {
+  useEffect(() => {
     const trimmed = whatsOnQuery.trim();
+    if (!whatsOnOpen || !trimmed || !aiMasterEnabled || exactLiveProgrammes.length > 0) {
+      queueMicrotask(() => setSemanticLiveResults(null));
+      return;
+    }
+    const controller = new AbortController();
+    void semanticSearchProgrammesAsync(trimmed, liveProgrammesNow, {
+      limit: 60,
+      signal: controller.signal,
+    }).then(({ results, aborted }) => {
+      if (!aborted && !controller.signal.aborted) {
+        setSemanticLiveResults(results);
+      }
+    });
+    return () => {
+      controller.abort();
+    };
+  }, [aiMasterEnabled, exactLiveProgrammes.length, liveProgrammesNow, whatsOnOpen, whatsOnQuery]);
+
+  const filteredLiveProgrammes =
+    semanticLiveResults !== null && exactLiveProgrammes.length === 0
+      ? semanticLiveResults
+      : exactLiveProgrammes;
+
+  useEffect(() => {
+    if (!whatsOnOpen || loadedGuides.length === 0) {
+      queueMicrotask(() => setScheduleSearchResults([]));
+      return;
+    }
+    const trimmed = whatsOnQuery.trim();
+    if (!trimmed || !aiMasterEnabled) {
+      const plain = searchProgrammesSchedule(loadedGuides, accessibleChannels, {
+        query: trimmed,
+        channelEpgOverrides: settings.channelEpgOverrides,
+        now: nowMs,
+        limit: 60,
+      });
+      queueMicrotask(() => setScheduleSearchResults(plain));
+      return;
+    }
     const base = searchProgrammesSchedule(loadedGuides, accessibleChannels, {
-      query: trimmed ? undefined : "",
+      query: undefined,
       channelEpgOverrides: settings.channelEpgOverrides,
       now: nowMs,
-      limit: trimmed ? 250 : 60,
+      limit: 400,
     });
-    if (!trimmed) return base;
-    return semanticSearchProgrammes(trimmed, base, 60);
-  }, [accessibleChannels, loadedGuides, nowMs, settings.channelEpgOverrides, whatsOnQuery]);
+    const controller = new AbortController();
+    void semanticSearchProgrammesAsync(trimmed, base, {
+      limit: 60,
+      signal: controller.signal,
+    }).then(({ results, aborted }) => {
+      if (!aborted && !controller.signal.aborted) {
+        setScheduleSearchResults(results);
+      }
+    });
+    return () => {
+      controller.abort();
+    };
+  }, [
+    accessibleChannels,
+    aiMasterEnabled,
+    loadedGuides,
+    nowMs,
+    settings.channelEpgOverrides,
+    whatsOnOpen,
+    whatsOnQuery,
+  ]);
 
   const recommendedProgrammes = useMemo<RecommendedProgrammeEntry[]>(() => {
+    if (!whatsOnOpen || !aiMasterEnabled || loadedGuides.length === 0) return [];
     const upcoming = searchProgrammesSchedule(loadedGuides, accessibleChannels, {
       channelEpgOverrides: settings.channelEpgOverrides,
       now: nowMs,
@@ -374,6 +472,7 @@ export function useIptvChannelView({
     });
   }, [
     accessibleChannels,
+    aiMasterEnabled,
     liveProgrammesNow,
     loadedGuides,
     nowMs,
@@ -381,9 +480,11 @@ export function useIptvChannelView({
     settings.epgWatchlistKeywords,
     settings.recentChannelIds,
     watchHabits,
+    whatsOnOpen,
   ]);
 
   const watchlistMatches = useMemo<ScheduleSearchEntry[]>(() => {
+    if (!whatsOnOpen) return [];
     const keywords = settings.epgWatchlistKeywords ?? [];
     if (keywords.length === 0) return [];
     return searchProgrammesSchedule(loadedGuides, accessibleChannels, {
@@ -397,6 +498,7 @@ export function useIptvChannelView({
     nowMs,
     settings.channelEpgOverrides,
     settings.epgWatchlistKeywords,
+    whatsOnOpen,
   ]);
 
   const surfChannels = visibleChannels.length > 0 ? visibleChannels : accessibleChannels;

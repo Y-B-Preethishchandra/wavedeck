@@ -661,80 +661,105 @@ export function IptvToolsModal({
             <Text style={styles.toolSectionTitle}>ON-DEVICE AI CONTROLS</Text>
             <View style={styles.toolChipRow}>
               <Pressable
-                accessibilityRole="checkbox"
-                accessibilityLabel="Toggle AI channel categorization"
-                accessibilityState={{ checked: settings.aiChannelCategorizeEnabled !== false }}
+                accessibilityRole="switch"
+                accessibilityLabel="Enable or disable all IPTV AI features"
+                accessibilityState={{ checked: settings.aiEnabled !== false }}
                 onPress={() =>
-                  updateSettings({
-                    aiChannelCategorizeEnabled: settings.aiChannelCategorizeEnabled === false,
-                  })
+                  updateSettings({ aiEnabled: settings.aiEnabled === false })
                 }
                 style={[
                   styles.toolChip,
-                  settings.aiChannelCategorizeEnabled !== false && styles.toolChipActive,
+                  settings.aiEnabled !== false && styles.toolChipActive,
                 ]}
               >
                 <Text
                   style={[
                     styles.toolChipText,
-                    settings.aiChannelCategorizeEnabled !== false && styles.toolChipTextActive,
+                    settings.aiEnabled !== false && styles.toolChipTextActive,
                   ]}
                 >
-                  {settings.aiChannelCategorizeEnabled !== false
-                    ? "✓ Smart Categories"
-                    : "Smart Categories Off"}
+                  {settings.aiEnabled !== false ? "✓ IPTV AI Enabled" : "IPTV AI Off"}
                 </Text>
               </Pressable>
-              <Pressable
-                accessibilityRole="checkbox"
-                accessibilityLabel="Toggle AI smart failover ranking"
-                accessibilityState={{ checked: settings.aiSmartFailoverEnabled !== false }}
-                onPress={() =>
-                  updateSettings({
-                    aiSmartFailoverEnabled: settings.aiSmartFailoverEnabled === false,
-                  })
-                }
-                style={[
-                  styles.toolChip,
-                  settings.aiSmartFailoverEnabled !== false && styles.toolChipActive,
-                ]}
-              >
-                <Text
-                  style={[
-                    styles.toolChipText,
-                    settings.aiSmartFailoverEnabled !== false && styles.toolChipTextActive,
-                  ]}
-                >
-                  {settings.aiSmartFailoverEnabled !== false
-                    ? "✓ Smart Failover"
-                    : "Smart Failover Off"}
-                </Text>
-              </Pressable>
-              {Platform.OS === "web" ? (
-                <Pressable
-                  accessibilityRole="checkbox"
-                  accessibilityLabel="Toggle web audio volume auto-leveler"
-                  accessibilityState={{ checked: settings.aiAutoLevelAudio === true }}
-                  onPress={() =>
-                    updateSettings({ aiAutoLevelAudio: !settings.aiAutoLevelAudio })
-                  }
-                  style={[
-                    styles.toolChip,
-                    settings.aiAutoLevelAudio === true && styles.toolChipActive,
-                  ]}
-                >
-                  <Text
+              {settings.aiEnabled !== false ? (
+                <>
+                  <Pressable
+                    accessibilityRole="checkbox"
+                    accessibilityLabel="Toggle AI channel categorization"
+                    accessibilityState={{ checked: settings.aiChannelCategorizeEnabled !== false }}
+                    onPress={() =>
+                      updateSettings({
+                        aiChannelCategorizeEnabled: settings.aiChannelCategorizeEnabled === false,
+                      })
+                    }
                     style={[
-                      styles.toolChipText,
-                      settings.aiAutoLevelAudio === true && styles.toolChipTextActive,
+                      styles.toolChip,
+                      settings.aiChannelCategorizeEnabled !== false && styles.toolChipActive,
                     ]}
                   >
-                    {settings.aiAutoLevelAudio ? "✓ Audio Auto-Level" : "Audio Auto-Level Off"}
-                  </Text>
-                </Pressable>
+                    <Text
+                      style={[
+                        styles.toolChipText,
+                        settings.aiChannelCategorizeEnabled !== false && styles.toolChipTextActive,
+                      ]}
+                    >
+                      {settings.aiChannelCategorizeEnabled !== false
+                        ? "✓ Smart Categories"
+                        : "Smart Categories Off"}
+                    </Text>
+                  </Pressable>
+                  <Pressable
+                    accessibilityRole="checkbox"
+                    accessibilityLabel="Toggle AI smart failover ranking"
+                    accessibilityState={{ checked: settings.aiSmartFailoverEnabled !== false }}
+                    onPress={() =>
+                      updateSettings({
+                        aiSmartFailoverEnabled: settings.aiSmartFailoverEnabled === false,
+                      })
+                    }
+                    style={[
+                      styles.toolChip,
+                      settings.aiSmartFailoverEnabled !== false && styles.toolChipActive,
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.toolChipText,
+                        settings.aiSmartFailoverEnabled !== false && styles.toolChipTextActive,
+                      ]}
+                    >
+                      {settings.aiSmartFailoverEnabled !== false
+                        ? "✓ Smart Failover"
+                        : "Smart Failover Off"}
+                    </Text>
+                  </Pressable>
+                  {Platform.OS === "web" ? (
+                    <Pressable
+                      accessibilityRole="checkbox"
+                      accessibilityLabel="Toggle web audio volume auto-leveler"
+                      accessibilityState={{ checked: settings.aiAutoLevelAudio === true }}
+                      onPress={() =>
+                        updateSettings({ aiAutoLevelAudio: !settings.aiAutoLevelAudio })
+                      }
+                      style={[
+                        styles.toolChip,
+                        settings.aiAutoLevelAudio === true && styles.toolChipActive,
+                      ]}
+                    >
+                      <Text
+                        style={[
+                          styles.toolChipText,
+                          settings.aiAutoLevelAudio === true && styles.toolChipTextActive,
+                        ]}
+                      >
+                        {settings.aiAutoLevelAudio ? "✓ Audio Auto-Level" : "Audio Auto-Level Off"}
+                      </Text>
+                    </Pressable>
+                  ) : null}
+                </>
               ) : null}
             </View>
-            {onAutoMatchEpg ? (
+            {settings.aiEnabled !== false && onAutoMatchEpg ? (
               <Pressable
                 accessibilityRole="button"
                 accessibilityLabel="Auto-link unmatched channels to XMLTV EPG"

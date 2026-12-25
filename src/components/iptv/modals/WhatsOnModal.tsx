@@ -20,6 +20,7 @@ export function WhatsOnModal({
   styles,
   isTvDevice,
   isAndroidTv,
+  aiEnabled = true,
   whatsOnQuery,
   setWhatsOnQuery,
   filteredLiveProgrammes,
@@ -42,6 +43,7 @@ export function WhatsOnModal({
   styles: IPTVStyles;
   isTvDevice: boolean;
   isAndroidTv: boolean;
+  aiEnabled?: boolean;
   whatsOnQuery: string;
   setWhatsOnQuery: (query: string) => void;
   filteredLiveProgrammes: LiveProgrammeEntry[];
@@ -190,7 +192,7 @@ export function WhatsOnModal({
           >
             {([
               ["now", "On Now"],
-              ["forYou", "For You (AI)"],
+              ...(aiEnabled ? ([["forYou", "For You (AI)"]] as const) : []),
               ["schedule", "72h Schedule"],
               ["watchlist", `Watchlist (${watchlistKeywords?.length ?? 0})`],
             ] as ["now" | "forYou" | "schedule" | "watchlist", string][]).map(([key, label]) => (

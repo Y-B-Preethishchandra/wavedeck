@@ -213,7 +213,9 @@ export function useIptvPlayerEngine({
   );
 
   const isSmartFailoverEnabled = useCallback(
-    () => settingsRef.current.aiSmartFailoverEnabled !== false,
+    () =>
+      settingsRef.current.aiEnabled !== false &&
+      settingsRef.current.aiSmartFailoverEnabled !== false,
     [settingsRef],
   );
 
@@ -565,7 +567,7 @@ export function useIptvPlayerEngine({
 
   useEffect(() => {
     if (Platform.OS !== "web" || !isPlaybackActiveHere || !selectedChannel) return;
-    if (!settingsRef.current.aiAutoLevelAudio) return;
+    if (settingsRef.current.aiEnabled === false || !settingsRef.current.aiAutoLevelAudio) return;
     if (typeof document === "undefined") return;
     const g = globalThis as typeof globalThis & {
       AudioContext?: typeof AudioContext;

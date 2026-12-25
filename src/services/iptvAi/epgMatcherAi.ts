@@ -1,5 +1,6 @@
 import type { GuideChannel } from '../../utils/iptv/guide';
 import type { Channel } from '../../utils/iptv/playlist';
+import { type ChunkedWorkOptions, runChunkedWork } from './iptvAiBatchRunner';
 
 export type EpgMatchSuggestion = {
   guideChannel: GuideChannel;
@@ -14,12 +15,17 @@ const NOISE_TAG_RE =
 const TIMESHIFT_RE = /(?:\s*[+-]\s*[1-9]\b|\(\s*[+-]\s*[1-9]\s*\))/g;
 const BRACKETED_NOISE_RE = /\[[^\]]*\]|\([^)]*\)/g;
 
+const stripCache = new Map<string, string>();
+
 export function stripChannelNoiseTags(raw: string): string {
+  const cached = stripCache.get(raw);
+  if (cached !== undefined) return cached;
+
   const folded = raw
     .normalize('NFKD')
     .replace(/[\u0300-\u036f]/g, '')
     .trim();
-  return folded
+  const result = folded
     .replace(NOISE_PREFIX_RE, ' ')
     .replace(BRACKETED_NOISE_RE, ' ')
     .replace(TIMESHIFT_RE, ' ')
@@ -28,6 +34,10 @@ export function stripChannelNoiseTags(raw: string): string {
     .toLowerCase()
     .trim()
     .replace(/\s+/g, ' ');
+
+  if (stripCache.size > 10_000) stripCache.clear();
+  stripCache.set(raw, result);
+  return result;
 }
 
 function jaroWinkler(s1: string, s2: string): number {
@@ -147,15 +157,124 @@ export function computeEpgSimilarity(
   };
 }
 
+export type GuideMatchIndex = {
+  guideChannels: readonly GuideChannel[];
+  byStrippedName: Map<string, GuideChannel[]>;
+  byStrippedId: Map<string, GuideChannel[]>;
+  byToken: Map<string, GuideChannel[]>;
+  byTrigram: Map<string, GuideChannel[]>;
+};
+
+/** Pre-indexes guide channels by stripped name/ID, tokens, and trigrams for O(1)/O(k) lookup at 15k+ scale. */
+export function buildGuideMatchIndex(guideChannels: readonly GuideChannel[]): GuideMatchIndex {
+  const byStrippedName = new Map<string, GuideChannel[]>();
+  const byStrippedId = new Map<string, GuideChannel[]>();
+  const byToken = new Map<string, GuideChannel[]>();
+  const byTrigram = new Map<string, GuideChannel[]>();
+
+  const pushMap = (map: Map<string, GuideChannel[]>, key: string, gc: GuideChannel) => {
+    if (!key) return;
+    const list = map.get(key);
+    if (list) list.push(gc);
+    else map.set(key, [gc]);
+  };
+
+  for (let i = 0; i < guideChannels.length; i += 1) {
+    const gc = guideChannels[i];
+    const cleanName = stripChannelNoiseTags(gc.name);
+    const cleanId = stripChannelNoiseTags(gc.id);
+    pushMap(byStrippedName, cleanName, gc);
+    pushMap(byStrippedId, cleanId, gc);
+
+    const seenTokens = new Set<string>();
+    for (const token of cleanName.split(' ')) {
+      if (token.length >= 2 && !seenTokens.has(token)) {
+        seenTokens.add(token);
+        pushMap(byToken, token, gc);
+      }
+    }
+    for (const token of cleanId.split(' ')) {
+      if (token.length >= 2 && !seenTokens.has(token)) {
+        seenTokens.add(token);
+        pushMap(byToken, token, gc);
+      }
+    }
+
+    if (cleanName.length >= 3) {
+      const tris = charTrigrams(cleanName);
+      for (const tri of tris) {
+        const list = byTrigram.get(tri);
+        if (list) {
+          if (list.length < 40) list.push(gc);
+        } else {
+          byTrigram.set(tri, [gc]);
+        }
+      }
+    }
+  }
+
+  return { guideChannels, byStrippedName, byStrippedId, byToken, byTrigram };
+}
+
+function selectCandidateGuideChannels(
+  channel: Pick<Channel, 'name' | 'tvgId'>,
+  index: GuideMatchIndex,
+  maxCandidates = 30,
+): GuideChannel[] {
+  const cleanName = stripChannelNoiseTags(channel.name);
+  const cleanId = channel.tvgId ? stripChannelNoiseTags(channel.tvgId) : '';
+
+  const exactId = cleanId ? index.byStrippedId.get(cleanId) : undefined;
+  if (exactId && exactId.length > 0) return exactId;
+  const exactName = cleanName ? index.byStrippedName.get(cleanName) : undefined;
+  if (exactName && exactName.length > 0) return exactName;
+
+  const scores = new Map<GuideChannel, number>();
+  const bump = (list: GuideChannel[] | undefined, weight: number) => {
+    if (!list) return;
+    for (let i = 0; i < list.length; i += 1) {
+      const gc = list[i];
+      scores.set(gc, (scores.get(gc) ?? 0) + weight);
+    }
+  };
+
+  if (cleanName) {
+    for (const token of cleanName.split(' ')) {
+      if (token.length >= 2) bump(index.byToken.get(token), 3);
+    }
+    for (const tri of charTrigrams(cleanName)) {
+      bump(index.byTrigram.get(tri), 1);
+    }
+  }
+  if (cleanId) {
+    for (const token of cleanId.split(' ')) {
+      if (token.length >= 2) bump(index.byToken.get(token), 2);
+    }
+  }
+
+  if (scores.size === 0) return [];
+  return [...scores.entries()]
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, maxCandidates)
+    .map(([gc]) => gc);
+}
+
 /** Suggests top XMLTV guide channels for an IPTV channel using on-device fuzzy matching. */
 export function suggestGuideChannelMatches(
   channel: Pick<Channel, 'name' | 'tvgId' | 'country'>,
-  guideChannels: readonly GuideChannel[],
+  guideChannelsOrIndex: readonly GuideChannel[] | GuideMatchIndex,
   limit = 6,
 ): EpgMatchSuggestion[] {
-  if (guideChannels.length === 0) return [];
+  const candidates = Array.isArray(guideChannelsOrIndex)
+    ? guideChannelsOrIndex.length > 250
+      ? selectCandidateGuideChannels(channel, buildGuideMatchIndex(guideChannelsOrIndex))
+      : guideChannelsOrIndex
+    : selectCandidateGuideChannels(channel, guideChannelsOrIndex as GuideMatchIndex);
+
+  if (candidates.length === 0) return [];
   const suggestions: EpgMatchSuggestion[] = [];
-  for (const guideChannel of guideChannels) {
+  for (let i = 0; i < candidates.length; i += 1) {
+    const guideChannel = candidates[i];
     const { confidence, reason } = computeEpgSimilarity(channel, guideChannel);
     if (confidence < 0.45) continue;
     suggestions.push({
@@ -180,10 +299,13 @@ export function autoLinkHighConfidenceEpgMatches(
 ): { nextOverrides: Record<string, string>; linkedCount: number } {
   const nextOverrides = { ...existingOverrides };
   let linkedCount = 0;
+  if (guideChannels.length === 0) return { nextOverrides, linkedCount };
 
-  for (const channel of channels) {
+  const index = buildGuideMatchIndex(guideChannels);
+  for (let i = 0; i < channels.length; i += 1) {
+    const channel = channels[i];
     if (nextOverrides[channel.id] || hasExactOrNormalMatch(channel)) continue;
-    const top = suggestGuideChannelMatches(channel, guideChannels, 1)[0];
+    const top = suggestGuideChannelMatches(channel, index, 1)[0];
     if (top && top.confidence >= minConfidence) {
       nextOverrides[channel.id] = top.key;
       linkedCount += 1;
@@ -191,4 +313,36 @@ export function autoLinkHighConfidenceEpgMatches(
   }
 
   return { nextOverrides, linkedCount };
+}
+
+/** Non-blocking async version of `autoLinkHighConfidenceEpgMatches` for 15,000+ channels. */
+export async function autoLinkHighConfidenceEpgMatchesAsync(
+  channels: readonly Channel[],
+  guideChannels: readonly GuideChannel[],
+  existingOverrides: Readonly<Record<string, string>>,
+  hasExactOrNormalMatch: (channel: Channel) => boolean,
+  options: ChunkedWorkOptions & { minConfidence?: number } = {},
+): Promise<{ nextOverrides: Record<string, string>; linkedCount: number; aborted: boolean }> {
+  const minConfidence = options.minConfidence ?? 0.78;
+  const nextOverrides = { ...existingOverrides };
+  let linkedCount = 0;
+  if (guideChannels.length === 0 || channels.length === 0) {
+    return { nextOverrides, linkedCount, aborted: false };
+  }
+
+  const index = buildGuideMatchIndex(guideChannels);
+  const { aborted } = await runChunkedWork(
+    channels,
+    (channel) => {
+      if (nextOverrides[channel.id] || hasExactOrNormalMatch(channel)) return;
+      const top = suggestGuideChannelMatches(channel, index, 1)[0];
+      if (top && top.confidence >= minConfidence) {
+        nextOverrides[channel.id] = top.key;
+        linkedCount += 1;
+      }
+    },
+    { batchSize: 400, frameBudgetMs: 8, preferIdle: true, ...options },
+  );
+
+  return { nextOverrides, linkedCount, aborted };
 }

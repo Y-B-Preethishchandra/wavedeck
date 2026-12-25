@@ -1,11 +1,14 @@
-import { useCallback } from 'react';
+import { useCallback, useRef } from 'react';
 import { Platform } from 'react-native';
-import { type AudioContext, type AudioTagHandle } from 'react-native-audio-api';
+import { AudioManager, type AudioContext, type AudioTagHandle } from 'react-native-audio-api';
 import { type Track } from '../../types/music';
 import { effectiveTrackVolume } from '../../utils/music/importHelpers';
 import { errorMessage, shuffleTracks } from '../../utils/music/musicUtils';
 import { recordTrackSkipStat, saveTrackResumePosition } from '../../utils/music/playbackHelpers';
-import { nextAvailableQueueIndex } from '../../utils/music/playbackState';
+import {
+  nextAvailableQueueIndex,
+  resumeAndPlayWithAudioContext,
+} from '../../utils/music/playbackState';
 import reviewHelpers from '../../utils/reviewHelpers.cjs';
 import { type useMusicCrossfade } from './useMusicCrossfade';
 import { type useMusicListeningTracker } from './useMusicListeningTracker';
@@ -92,6 +95,8 @@ export function useMusicTransportControls({
   markPlaybackPaused,
   applySeekPositionState,
 }: UseMusicTransportControlsParams) {
+  const playCommandGenerationRef = useRef(0);
+
   const playTrack = useCallback(
     (
       track: Track,
@@ -127,21 +132,35 @@ export function useMusicTransportControls({
         const currentSlot = crossfade.getActiveAudioSlotSnapshot();
         const activeHandle = getSlotHandle(currentSlot);
         const inactiveHandle = getSlotHandle(currentSlot === 'a' ? 'b' : 'a');
+        const commandGeneration = ++playCommandGenerationRef.current;
         setActiveSlotHandle(currentSlot);
         markRestartSameTrack();
         try {
           inactiveHandle?.pause();
           inactiveHandle?.setVolume(0);
-          if (Platform.OS !== 'web' && audioContext?.state === 'suspended') {
-            void audioContext.resume().catch(() => undefined);
+          if (Platform.OS === 'android') {
+            AudioManager.observeAudioInterruptions(true);
           }
-          activeHandle?.setPlaybackRate(getPlaybackSpeed());
-          activeHandle?.setVolume(
-            effectiveTrackVolume(getPlayerVolume(), track, getReplayGainEnabled()),
-          );
-          activeHandle?.seekToTime(0);
-          activeHandle?.play();
-          updateNotification('playing', 0, track);
+          void resumeAndPlayWithAudioContext({
+            audioContext,
+            isResumablePlatform: Platform.OS !== 'web',
+            shouldCancel: () =>
+              commandGeneration !== playCommandGenerationRef.current ||
+              getCurrentTrack()?.id !== track.id,
+            startPlayback: () => {
+              const targetHandle =
+                getSlotHandle(crossfade.getActiveAudioSlotSnapshot()) ?? activeHandle;
+              targetHandle?.setPlaybackRate(getPlaybackSpeed());
+              targetHandle?.setVolume(
+                effectiveTrackVolume(getPlayerVolume(), track, getReplayGainEnabled()),
+              );
+              targetHandle?.seekToTime(0);
+              targetHandle?.play();
+              updateNotification('playing', 0, track);
+            },
+          }).catch((error: unknown) => {
+            setNotice(`Could not restart this song: ${errorMessage(error)}`);
+          });
         } catch (error) {
           setNotice(`Could not restart this song: ${errorMessage(error)}`);
         }
@@ -165,9 +184,13 @@ export function useMusicTransportControls({
         }
       }
 
+      playCommandGenerationRef.current += 1;
       crossfade.selectSlot('a');
       setActiveSlotHandle('a');
-      if (Platform.OS !== 'web' && audioContext?.state === 'suspended') {
+      if (Platform.OS === 'android') {
+        AudioManager.observeAudioInterruptions(true);
+      }
+      if (Platform.OS !== 'web' && audioContext && audioContext.state !== 'closed') {
         void audioContext.resume().catch(() => undefined);
       }
       try {
@@ -224,33 +247,46 @@ export function useMusicTransportControls({
     (activeTrack: Track | null) => {
       if (!activeTrack) return;
       onPauseIptvIfPlaying();
-      if (Platform.OS !== 'web' && audioContext?.state === 'suspended') {
-        void audioContext.resume().catch((error: unknown) => {
-          setNotice(`Could not start audio playback: ${errorMessage(error)}`);
-        });
+      const commandGeneration = ++playCommandGenerationRef.current;
+      const targetTrackId = activeTrack.id;
+      if (Platform.OS === 'android') {
+        AudioManager.observeAudioInterruptions(true);
       }
-      try {
-        getActiveHandle()?.setPlaybackRate(getPlaybackSpeed());
-        if (!crossfade.hasActiveCrossfadeTimer()) {
-          getActiveHandle()?.setVolume(
-            effectiveTrackVolume(getPlayerVolume(), activeTrack, getReplayGainEnabled()),
-          );
+      markPlaybackResumed();
+      void resumeAndPlayWithAudioContext({
+        audioContext,
+        isResumablePlatform: Platform.OS !== 'web',
+        shouldCancel: () =>
+          commandGeneration !== playCommandGenerationRef.current ||
+          getCurrentTrack()?.id !== targetTrackId,
+        startPlayback: () => {
+          const handle = getActiveHandle();
+          handle?.setPlaybackRate(getPlaybackSpeed());
+          if (!crossfade.hasActiveCrossfadeTimer()) {
+            handle?.setVolume(
+              effectiveTrackVolume(getPlayerVolume(), activeTrack, getReplayGainEnabled()),
+            );
+          }
+          handle?.play();
+          updateNotification('playing', getCurrentTime(), activeTrack);
+        },
+      }).catch((error: unknown) => {
+        if (commandGeneration === playCommandGenerationRef.current) {
+          markPlaybackPaused();
         }
-        getActiveHandle()?.play();
-        markPlaybackResumed();
-        updateNotification('playing', getCurrentTime(), activeTrack);
-      } catch (error) {
         setNotice(`Could not start audio playback: ${errorMessage(error)}`);
-      }
+      });
     },
     [
       audioContext,
       crossfade,
       getActiveHandle,
       getCurrentTime,
+      getCurrentTrack,
       getPlaybackSpeed,
       getPlayerVolume,
       getReplayGainEnabled,
+      markPlaybackPaused,
       markPlaybackResumed,
       onPauseIptvIfPlaying,
       setNotice,
@@ -259,6 +295,7 @@ export function useMusicTransportControls({
   );
 
   const pauseActivePlayback = useCallback(() => {
+    playCommandGenerationRef.current += 1;
     if (crossfade.isCrossfadeBusy()) {
       crossfade.cancelPendingCrossfade();
     } else {

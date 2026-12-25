@@ -4,7 +4,10 @@ import { type AudioContext, type AudioTagHandle } from 'react-native-audio-api';
 import { type EqualizerSettings } from '../../types/equalizer';
 import { type Track } from '../../types/music';
 import { effectiveTrackVolume } from '../../utils/music/importHelpers';
-import { nextAvailableQueueIndex } from '../../utils/music/playbackState';
+import {
+  nextAvailableQueueIndex,
+  resumeAndPlayWithAudioContext,
+} from '../../utils/music/playbackState';
 import reviewHelpers from '../../utils/reviewHelpers.cjs';
 
 interface UseMusicCrossfadeParams {
@@ -244,17 +247,21 @@ export function useMusicCrossfade({
         incomingSlotLoadedTrackIdRef.current === nextTrack.id &&
         initialIncomingHandle
       ) {
-        try {
-          if (Platform.OS !== 'web' && audioContext?.state === 'suspended') {
-            void audioContext.resume().catch(() => undefined);
-          }
-          initialIncomingHandle.setPlaybackRate(callbacksRef.current.getPlaybackSpeed());
-          initialIncomingHandle.setVolume(0);
-          initialIncomingHandle.seekToTime(0);
-          initialIncomingHandle.play();
-        } catch {
-          // Best-effort start of preloaded incoming crossfade track.
-        }
+        void resumeAndPlayWithAudioContext({
+          audioContext,
+          isResumablePlatform: Platform.OS !== 'web',
+          shouldCancel: () =>
+            !crossfadeTriggeredRef.current ||
+            !crossfadeIncomingRef.current ||
+            getCurrentTrackId() !== trackId ||
+            incomingTrackRef.current?.id !== nextTrack.id,
+          startPlayback: () => {
+            initialIncomingHandle.setPlaybackRate(callbacksRef.current.getPlaybackSpeed());
+            initialIncomingHandle.setVolume(0);
+            initialIncomingHandle.seekToTime(0);
+            initialIncomingHandle.play();
+          },
+        }).catch(() => undefined);
       }
 
       if (crossfadeIntervalRef.current !== null) {

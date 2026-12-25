@@ -285,3 +285,63 @@ export function getAudioSlotPreload(
 ): 'auto' | 'metadata' {
   return isActiveSlot || gaplessPlayback || hasIncomingTrack ? 'auto' : 'metadata';
 }
+
+export type ResumableAudioContextLike = {
+  state: string;
+  resume: () => Promise<unknown>;
+};
+
+/**
+ * Selects the AudioContext latency hint for a platform.
+ * Android uses 'balanced' (PerformanceMode::None) rather than 'playback'
+ * (PerformanceMode::PowerSaving) to avoid deep-buffer / exclusive AAudio stream
+ * startup stalls on the first play routed to the built-in speaker.
+ */
+export function resolveAudioContextLatencyHint(
+  platformOs: string,
+): 'balanced' | 'playback' {
+  return platformOs === 'android' ? 'balanced' : 'playback';
+}
+
+/**
+ * Ensures a native AudioContext is resumed before starting playback, returning
+ * false if the context is closed or the playback request was superseded while resuming.
+ */
+export async function ensureAudioContextReady(
+  audioContext: ResumableAudioContextLike | null | undefined,
+  shouldCancel?: () => boolean,
+): Promise<boolean> {
+  if (!audioContext) {
+    return !(shouldCancel?.() ?? false);
+  }
+  if (audioContext.state === 'closed') {
+    return false;
+  }
+  await audioContext.resume();
+  return !(shouldCancel?.() ?? false);
+}
+
+/**
+ * Resumes a non-web AudioContext before invoking a source node's play() call,
+ * canceling cleanly if the request is superseded or the track changes in-flight.
+ */
+export async function resumeAndPlayWithAudioContext({
+  audioContext,
+  isResumablePlatform,
+  shouldCancel,
+  startPlayback,
+}: {
+  audioContext: ResumableAudioContextLike | null | undefined;
+  isResumablePlatform: boolean;
+  shouldCancel?: () => boolean;
+  startPlayback: () => void;
+}): Promise<boolean> {
+  if (isResumablePlatform) {
+    const ready = await ensureAudioContextReady(audioContext, shouldCancel);
+    if (!ready) return false;
+  } else if (shouldCancel?.()) {
+    return false;
+  }
+  startPlayback();
+  return true;
+}

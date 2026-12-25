@@ -18,7 +18,10 @@ import {
   effectiveTrackVolume,
 } from '../../utils/music/importHelpers';
 import { errorMessage } from '../../utils/music/musicUtils';
-import { shouldCreateMediaElementSource } from '../../utils/music/playbackState';
+import {
+  resolveAudioContextLatencyHint,
+  shouldCreateMediaElementSource,
+} from '../../utils/music/playbackState';
 
 type SlotFileSource = { routedThroughMediaElement?: boolean } | null;
 type MaybeInternalAudioTagHandle = AudioTagHandle & {
@@ -31,7 +34,9 @@ interface UseMusicAudioGraphParams {
 
 export function useMusicAudioGraph({ setNotice }: UseMusicAudioGraphParams) {
   const [audioContext] = useState<AudioContext | null>(() =>
-    Platform.OS === 'web' ? null : new AudioContext({ latencyHint: 'playback' }),
+    Platform.OS === 'web'
+      ? null
+      : new AudioContext({ latencyHint: resolveAudioContextLatencyHint(Platform.OS) }),
   );
   const audioRef = useRef<AudioTagHandle>(null);
   const audioRefA = useRef<AudioTagHandle>(null);

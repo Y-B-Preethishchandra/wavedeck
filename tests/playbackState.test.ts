@@ -7,11 +7,14 @@ import {
   clampRestoredPosition,
   computeCrossfadeStepVolumes,
   computeEffectiveTrackVolume,
+  ensureAudioContextReady,
   getAudioSlotPreload,
   nextAvailableQueueIndex,
+  resolveAudioContextLatencyHint,
   resolveErrorFallbackQueue,
   resolveNotificationNavigationFlags,
   resolveSessionRestore,
+  resumeAndPlayWithAudioContext,
   shouldCreateMediaElementSource,
   shouldDeferZeroStatusDuringRestore,
 } from '../src/utils/music/playbackState';
@@ -275,4 +278,115 @@ test('forces active and preloading audio slots to eager preload while keeping em
   assert.equal(getAudioSlotPreload(false, true, false), 'auto');
   assert.equal(getAudioSlotPreload(false, false, true), 'auto');
   assert.equal(getAudioSlotPreload(false, false, false), 'metadata');
+});
+
+test('selects balanced latency hint on Android to avoid PowerSaving exclusive stream stalls', () => {
+  assert.equal(resolveAudioContextLatencyHint('android'), 'balanced');
+  assert.equal(resolveAudioContextLatencyHint('ios'), 'playback');
+});
+
+test('ensureAudioContextReady resumes suspended or non-closed contexts and rejects closed or canceled ones', async () => {
+  let resumeCalls = 0;
+  const suspendedContext = {
+    state: 'suspended',
+    resume: async () => {
+      resumeCalls += 1;
+      suspendedContext.state = 'running';
+    },
+  };
+  assert.equal(await ensureAudioContextReady(suspendedContext), true);
+  assert.equal(resumeCalls, 1);
+
+  // Also invokes resume() when state already appears running so dropped native drivers recover.
+  assert.equal(await ensureAudioContextReady(suspendedContext), true);
+  assert.equal(resumeCalls, 2);
+
+  // Closed context cannot be resumed.
+  assert.equal(
+    await ensureAudioContextReady({
+      state: 'closed',
+      resume: async () => {
+        throw new Error('should not resume closed context');
+      },
+    }),
+    false,
+  );
+
+  // Null/web context passes cleanly unless already canceled.
+  assert.equal(await ensureAudioContextReady(null), true);
+  assert.equal(await ensureAudioContextReady(null, () => true), false);
+});
+
+test('resumeAndPlayWithAudioContext awaits audioContext.resume before play and cancels stale starts', async () => {
+  const events: string[] = [];
+  let resolveResume: (() => void) | undefined;
+  const context = {
+    state: 'suspended',
+    resume: () =>
+      new Promise<void>((resolve) => {
+        events.push('resume-start');
+        resolveResume = () => {
+          context.state = 'running';
+          events.push('resume-done');
+          resolve();
+        };
+      }),
+  };
+
+  const pendingStart = resumeAndPlayWithAudioContext({
+    audioContext: context,
+    isResumablePlatform: true,
+    shouldCancel: () => false,
+    startPlayback: () => {
+      events.push('play');
+    },
+  });
+
+  // play() must not run before resume() completes.
+  assert.deepEqual(events, ['resume-start']);
+  resolveResume?.();
+  assert.equal(await pendingStart, true);
+  assert.deepEqual(events, ['resume-start', 'resume-done', 'play']);
+
+  // Cancellation while resume() is in-flight prevents stale play().
+  let canceled = false;
+  const cancelledEvents: string[] = [];
+  let resolveCancelledResume: (() => void) | undefined;
+  const pendingCancelled = resumeAndPlayWithAudioContext({
+    audioContext: {
+      state: 'suspended',
+      resume: () =>
+        new Promise<void>((resolve) => {
+          cancelledEvents.push('resume-start');
+          resolveCancelledResume = () => {
+            cancelledEvents.push('resume-done');
+            resolve();
+          };
+        }),
+    },
+    isResumablePlatform: true,
+    shouldCancel: () => canceled,
+    startPlayback: () => {
+      cancelledEvents.push('play');
+    },
+  });
+
+  canceled = true;
+  resolveCancelledResume?.();
+  assert.equal(await pendingCancelled, false);
+  assert.deepEqual(cancelledEvents, ['resume-start', 'resume-done']);
+
+  // Web/non-resumable platform invokes play() directly without awaiting AudioContext.
+  const webEvents: string[] = [];
+  assert.equal(
+    await resumeAndPlayWithAudioContext({
+      audioContext: null,
+      isResumablePlatform: false,
+      startPlayback: () => {
+        webEvents.push('play');
+      },
+    }),
+    true,
+  );
+  assert.deepEqual(webEvents, ['play']);
 });

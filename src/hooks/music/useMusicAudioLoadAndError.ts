@@ -1,6 +1,6 @@
 import { useCallback } from 'react';
 import { Platform } from 'react-native';
-import { type AudioContext, type AudioTagHandle } from 'react-native-audio-api';
+import { AudioManager, type AudioContext, type AudioTagHandle } from 'react-native-audio-api';
 import { type EqualizerSettings } from '../../types/equalizer';
 import { type Track } from '../../types/music';
 import { effectiveTrackVolume } from '../../utils/music/importHelpers';
@@ -10,7 +10,10 @@ import {
   markTrackUnavailable,
   stopAndMuteSlots,
 } from '../../utils/music/playbackHelpers';
-import { resolveErrorFallbackQueue } from '../../utils/music/playbackState';
+import {
+  resolveErrorFallbackQueue,
+  resumeAndPlayWithAudioContext,
+} from '../../utils/music/playbackState';
 import reviewHelpers from '../../utils/reviewHelpers.cjs';
 import { type useMusicCrossfade } from './useMusicCrossfade';
 import { type useMusicListeningTracker } from './useMusicListeningTracker';
@@ -175,22 +178,29 @@ export function useMusicAudioLoadAndError({
           if (isActiveSlot && getCurrentTrackId() !== trackId) return;
           if (!shouldStartPlayback && isActiveSlot) return;
           try {
-            if (isActiveSlot && getCurrentTrackId() !== trackId) return;
-            await audioContext.resume();
-            if (isActiveSlot && getCurrentTrackId() !== trackId) return;
-            if (isActiveSlot) {
-              element.play();
-            } else if (crossfade.isCrossfadeIncomingActive()) {
-              element.setVolume(0);
-              element.play();
+            if (Platform.OS === 'android') {
+              AudioManager.observeAudioInterruptions(true);
             }
-            if (isActiveSlot) {
-              updateNotification(
-                'playing',
-                getPlaybackSnapshot().currentTime,
-                getCurrentTrack(),
-              );
-            }
+            await resumeAndPlayWithAudioContext({
+              audioContext,
+              isResumablePlatform: true,
+              shouldCancel: () =>
+                (isActiveSlot && getCurrentTrackId() !== trackId) ||
+                (!isActiveSlot && !crossfade.isCrossfadeIncomingActive()),
+              startPlayback: () => {
+                if (isActiveSlot) {
+                  element.play();
+                  updateNotification(
+                    'playing',
+                    getPlaybackSnapshot().currentTime,
+                    getCurrentTrack(),
+                  );
+                } else if (crossfade.isCrossfadeIncomingActive()) {
+                  element.setVolume(0);
+                  element.play();
+                }
+              },
+            });
           } catch (error) {
             setNotice(`Could not start audio playback: ${errorMessage(error)}`);
           }

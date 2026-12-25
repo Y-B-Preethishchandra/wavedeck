@@ -1,7 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef } from 'react';
 import { THEME_COLORS } from '../../constants/theme';
+import {
+  findSimilarTracks,
+  orderTracksSmoothly,
+} from '../../services/musicAi/musicAiRecommendations';
 import { createMusicStyles } from '../../styles/music/musicStyles';
-import { type EqualizerSettings } from '../../types/equalizer';
+import { EQUALIZER_PRESETS, type EqualizerSettings } from '../../types/equalizer';
 import { type Track } from '../../types/music';
 import { effectiveTrackVolume } from '../../utils/music/importHelpers';
 import { useMusicAiSync } from './useMusicAiSync';
@@ -430,6 +434,8 @@ export function useMusicAppController() {
     applyEqualizerSettings: changeEqualizerSettings,
     aiEnabled: aiSync.aiEnabled,
     setAiEnabled: aiSync.setAiEnabled,
+    autoEqEnabled: aiSync.autoEqEnabled,
+    setAutoEqEnabled: aiSync.setAutoEqEnabled,
     setIptvSettings: persistence.setIptvSettings,
     onIptvRestored: () => setIptvRestoreVersion((v) => v + 1),
     isPickingSystemMediaRef,
@@ -587,6 +593,62 @@ export function useMusicAppController() {
     prefs.refreshSystemVolume(() => setIsPlayerOpen(true));
   };
 
+  const applyRecommendedAiEq = useCallback(
+    (track: Track | null | undefined, silent = false) => {
+      const presetName = track?.aiProfile?.recommendedEqPreset;
+      if (!presetName) return;
+      const preset = EQUALIZER_PRESETS.find((item) => item.name === presetName);
+      if (!preset) return;
+      changeEqualizerSettings({
+        ...audioGraph.equalizerSettingsRef.current,
+        enabled: true,
+        bands: [...preset.bands],
+      });
+      if (!silent) {
+        setNotice(`Applied AI EQ preset: ${preset.name}`);
+      }
+    },
+    [audioGraph.equalizerSettingsRef, changeEqualizerSettings, setNotice],
+  );
+
+  const lastAutoEqTrackIdRef = useRef<string | null>(null);
+  useEffect(() => {
+    const active = engine.currentTrack;
+    if (!aiSync.aiEnabled || !aiSync.autoEqEnabled || !active) return;
+    if (lastAutoEqTrackIdRef.current === active.id) return;
+    if (!active.aiProfile?.recommendedEqPreset) return;
+    lastAutoEqTrackIdRef.current = active.id;
+    applyRecommendedAiEq(active, true);
+  }, [aiSync.aiEnabled, aiSync.autoEqEnabled, applyRecommendedAiEq, engine.currentTrack]);
+
+  const playSimilarRadio = useCallback(
+    (seedTrack: Track) => {
+      const similar = findSimilarTracks(seedTrack, persistence.tracks, 25);
+      if (similar.length === 0) {
+        setNotice('Analyze more songs with AI to generate a similar radio mix.');
+        return;
+      }
+      const ordered = orderTracksSmoothly([seedTrack, ...similar]);
+      engine.playTrack(seedTrack, ordered);
+      setNotice(`Started similar radio from "${seedTrack.title}" (${similar.length} matches).`);
+    },
+    [engine, persistence.tracks, setNotice],
+  );
+
+  const previewTrackHook = useCallback(
+    (track: Track) => {
+      const startSec = track.aiProfile?.highlightStartSec;
+      if (startSec === undefined) return;
+      if (engine.currentTrack?.id === track.id) {
+        engine.seekTo(startSec);
+      } else {
+        engine.playTrack(track, undefined, { initialPositionSec: startSec });
+      }
+      setNotice(`Playing 20s highlight at ${Math.round(startSec)}s`);
+    },
+    [engine, setNotice],
+  );
+
   return {
     ...shell,
     isLightTheme,
@@ -606,6 +668,9 @@ export function useMusicAppController() {
     playlistsAndBatch,
     backupAndAnalytics,
     changeEqualizerSettings,
+    applyRecommendedAiEq,
+    playSimilarRadio,
+    previewTrackHook,
     openPlayer,
   };
 }

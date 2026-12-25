@@ -33,6 +33,8 @@ export type AdvancedFilterMode =
   | 'favorites'
   | 'unplayed'
   | 'ai'
+  | 'spoken'
+  | 'instrumental'
   | 'unavailable';
 
 interface LibraryViewProps {

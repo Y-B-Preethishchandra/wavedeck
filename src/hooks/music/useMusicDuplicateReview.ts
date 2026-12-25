@@ -2,6 +2,7 @@ import { File } from 'expo-file-system';
 import { useCallback, useRef, useState } from 'react';
 import { Platform } from 'react-native';
 import { removeWebAudio } from '../../services/storage/webAudioLibrary';
+import { findAudioNearDuplicateGroups } from '../../services/musicAi/musicAiRecommendations';
 import { type Playlist, type Track } from '../../types/music';
 import { errorMessage } from '../../utils/music/musicUtils';
 import { pickBestDuplicateKeeper } from '../../utils/music/smartPlaylists';
@@ -58,6 +59,9 @@ export function useMusicDuplicateReview({
     const normalized = (value: string) =>
       value.trim().toLocaleLowerCase().replace(/\s+/g, ' ');
     const groups = new Map<string, Track[]>();
+    const byId = new Map(tracks.map((track) => [track.id, track]));
+    const alreadyGroupedIds = new Set<string>();
+
     for (const track of tracks) {
       const key = track.sourceUri
         ? `uri:${normalized(track.sourceUri)}`
@@ -66,7 +70,19 @@ export function useMusicDuplicateReview({
       group.push(track);
       groups.set(key, group);
     }
-    return [...groups.values()].filter((group) => group.length > 1);
+
+    const exactGroups = [...groups.values()].filter((group) => group.length > 1);
+    for (const group of exactGroups) {
+      for (const track of group) alreadyGroupedIds.add(track.id);
+    }
+
+    const ungrouped = tracks.filter((track) => !alreadyGroupedIds.has(track.id));
+    const audioMatchIdGroups = findAudioNearDuplicateGroups(ungrouped);
+    const audioGroups = audioMatchIdGroups
+      .map((ids) => ids.map((id) => byId.get(id)).filter((t): t is Track => Boolean(t)))
+      .filter((group) => group.length > 1);
+
+    return [...exactGroups, ...audioGroups];
   }, [tracks]);
 
   const openDuplicateReview = useCallback(() => {

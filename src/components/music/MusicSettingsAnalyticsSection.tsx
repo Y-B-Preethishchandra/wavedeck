@@ -14,6 +14,7 @@ interface MusicSettingsAnalyticsSectionProps {
   analyticsRange: 'all' | 'month' | 'week';
   duplicateGroupCount: number;
   aiEnabled: boolean;
+  autoEqEnabled?: boolean;
   aiSettingsReady: boolean;
   aiAnalyzedCount: number;
   aiFailedCount: number;
@@ -30,6 +31,7 @@ interface MusicSettingsAnalyticsSectionProps {
   onImportLibraryBackup: () => void;
   onOpenDuplicateReview: () => void;
   onToggleAiFeatures: () => void;
+  onToggleAutoEq?: () => void;
   onRetryFailedAiAnalysis: () => void;
   onReanalyzeAllTracks: () => void;
 }
@@ -41,6 +43,7 @@ export function MusicSettingsAnalyticsSection({
   analyticsRange,
   duplicateGroupCount,
   aiEnabled,
+  autoEqEnabled = false,
   aiSettingsReady,
   aiAnalyzedCount,
   aiFailedCount,
@@ -57,6 +60,7 @@ export function MusicSettingsAnalyticsSection({
   onImportLibraryBackup,
   onOpenDuplicateReview,
   onToggleAiFeatures,
+  onToggleAutoEq,
   onRetryFailedAiAnalysis,
   onReanalyzeAllTracks,
 }: MusicSettingsAnalyticsSectionProps) {
@@ -278,61 +282,80 @@ export function MusicSettingsAnalyticsSection({
           Review duplicates ({duplicateGroupCount} groups)
         </Text>
       </Pressable>
-      {Platform.OS === 'web' ? (
-        <View style={styles.settingRow}>
-          <View style={styles.settingCopy}>
-            <Text style={styles.settingTitle}>AI features</Text>
-            <Text style={styles.settingDescription}>
-              On-device music analysis is available in the iOS and Android apps.
-            </Text>
-          </View>
+      <Pressable
+        accessibilityRole="switch"
+        accessibilityLabel="AI features"
+        accessibilityState={{
+          checked: aiEnabled,
+          disabled: !aiSettingsReady,
+        }}
+        disabled={!aiSettingsReady}
+        onPress={onToggleAiFeatures}
+        style={[styles.settingRow, !aiSettingsReady && styles.buttonDisabled]}
+      >
+        <View style={styles.settingCopy}>
+          <Text style={styles.settingTitle}>AI features</Text>
+          <Text style={styles.settingDescription}>
+            On-device genre, mood, BPM, key, loudness, and smart mix analysis.
+          </Text>
         </View>
-      ) : (
+        <View
+          style={[
+            styles.settingSwitch,
+            { backgroundColor: aiEnabled ? colors.accent : colors.controlBorder },
+          ]}
+        >
+          <View
+            style={[
+              styles.settingSwitchKnob,
+              {
+                alignSelf: aiEnabled ? 'flex-end' : 'flex-start',
+                backgroundColor: aiEnabled ? colors.ink : colors.primaryText,
+              },
+            ]}
+          />
+        </View>
+      </Pressable>
+      {aiEnabled && onToggleAutoEq && (
         <Pressable
           accessibilityRole="switch"
-          accessibilityLabel="AI features"
-          accessibilityState={{
-            checked: aiEnabled,
-            disabled: !aiSettingsReady,
-          }}
-          disabled={!aiSettingsReady}
-          onPress={onToggleAiFeatures}
-          style={[styles.settingRow, !aiSettingsReady && styles.buttonDisabled]}
+          accessibilityLabel="AI Auto-EQ"
+          accessibilityState={{ checked: autoEqEnabled }}
+          onPress={onToggleAutoEq}
+          style={styles.settingRow}
         >
           <View style={styles.settingCopy}>
-            <Text style={styles.settingTitle}>AI features</Text>
+            <Text style={styles.settingTitle}>AI Auto-EQ</Text>
             <Text style={styles.settingDescription}>
-              On-device genre, mood, and theme suggestions.
+              Automatically apply the recommended equalizer preset for each analyzed song.
             </Text>
           </View>
           <View
             style={[
               styles.settingSwitch,
-              { backgroundColor: aiEnabled ? colors.accent : colors.controlBorder },
+              { backgroundColor: autoEqEnabled ? colors.accent : colors.controlBorder },
             ]}
           >
             <View
               style={[
                 styles.settingSwitchKnob,
                 {
-                  alignSelf: aiEnabled ? 'flex-end' : 'flex-start',
-                  backgroundColor: aiEnabled ? colors.ink : colors.primaryText,
+                  alignSelf: autoEqEnabled ? 'flex-end' : 'flex-start',
+                  backgroundColor: autoEqEnabled ? colors.ink : colors.primaryText,
                 },
               ]}
             />
           </View>
         </Pressable>
       )}
-      {Platform.OS !== 'web' && (
-        <Text style={styles.settingsNote}>
-          {aiEnabled
-            ? `${aiAnalyzedCount} of ${tracks.length} songs analyzed${
-                isAiAnalyzing ? ' · analyzing next song' : ''
-              }${aiFailedCount > 0 ? ` · ${aiFailedCount} could not be read` : ''}.`
-            : 'Off by default. Audio is analyzed on this device only.'}
-        </Text>
-      )}
-      {Platform.OS !== 'web' && aiEnabled && aiFailedCount > 0 && (
+      <Text style={styles.settingsNote}>
+        {aiEnabled
+          ? `${aiAnalyzedCount} of ${tracks.length} songs analyzed${
+              isAiAnalyzing ? ' · analyzing next song' : ''
+            }${aiFailedCount > 0 ? ` · ${aiFailedCount} could not be read` : ''}.`
+          : 'Off by default. Audio is analyzed on this device only (iOS, Android, and Web).'}
+      </Text>
+      {aiEnabled && aiFailedCount > 0 && (
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={`Retry analysis for ${aiFailedCount} failed songs`}
@@ -347,7 +370,7 @@ export function MusicSettingsAnalyticsSection({
           <Text style={styles.aiRetryButtonText}>Retry failed songs</Text>
         </Pressable>
       )}
-      {Platform.OS !== 'web' && aiEnabled && tracks.length > 0 && (
+      {aiEnabled && tracks.length > 0 && (
         <Pressable
           accessibilityRole="button"
           accessibilityLabel="Reanalyze all songs"
@@ -367,10 +390,11 @@ export function MusicSettingsAnalyticsSection({
           </Text>
         </Pressable>
       )}
-      {Platform.OS !== 'web' && aiEnabled && (
+      {aiEnabled && (
         <Text style={styles.settingsNote}>
-          OS background runs are best-effort. YAMNet provides general audio labels, not
-          definitive music metadata.
+          {Platform.OS === 'web'
+            ? 'Runs gently in-browser using Web Audio and the bundled YAMNet TFLite model.'
+            : 'OS background runs are best-effort. YAMNet + DSP run completely on-device.'}
         </Text>
       )}
     </>

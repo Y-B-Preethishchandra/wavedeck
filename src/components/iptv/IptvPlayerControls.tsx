@@ -48,6 +48,7 @@ export function IptvPlayerControls({
   setVlcTextTrackId,
   externalSubtitleLabel,
   onPickExternalSubtitle,
+  onLoadHlsSidecarSubtitles,
   onClearExternalSubtitle,
   vlcAudioTracks,
   vlcAudioTrackId,
@@ -109,6 +110,7 @@ export function IptvPlayerControls({
   setVlcTextTrackId: (id: number | undefined) => void;
   externalSubtitleLabel?: string;
   onPickExternalSubtitle?: () => void;
+  onLoadHlsSidecarSubtitles?: () => void;
   onClearExternalSubtitle?: () => void;
   vlcAudioTracks: { id: number; name: string }[];
   vlcAudioTrackId: number | undefined;
@@ -463,6 +465,7 @@ export function IptvPlayerControls({
         setVlcTextTrackId={setVlcTextTrackId}
         externalSubtitleLabel={externalSubtitleLabel}
         onPickExternalSubtitle={onPickExternalSubtitle}
+        onLoadHlsSidecarSubtitles={onLoadHlsSidecarSubtitles}
         onClearExternalSubtitle={onClearExternalSubtitle}
         vlcAudioTracks={vlcAudioTracks}
         vlcAudioTrackId={vlcAudioTrackId}

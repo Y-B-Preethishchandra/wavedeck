@@ -1,5 +1,6 @@
 import { useCallback, useState } from 'react';
 import { Animated, LayoutAnimation, Platform } from 'react-native';
+import { orderTracksSmoothly } from '../../services/musicAi/musicAiRecommendations';
 import { type Playlist, type Track } from '../../types/music';
 import { effectiveTrackVolume } from '../../utils/music/importHelpers';
 import {
@@ -305,6 +306,32 @@ export function useMusicQueueActions({
     ],
   );
 
+  const smoothOrderQueue = useCallback(() => {
+    const queue = playbackQueueRef.current;
+    if (queue.length < 3) {
+      setNotice('Need at least 3 queued songs for AI Smooth Mix ordering.');
+      return;
+    }
+    saveQueueUndoSnapshot('smooth order');
+    resetActiveCrossfade();
+    const active = currentTrackRef.current;
+    if (active && queue.some((t) => t.id === active.id)) {
+      const remaining = queue.filter((t) => t.id !== active.id);
+      const ordered = orderTracksSmoothly([active, ...remaining]);
+      setPlaybackQueueSynced(ordered);
+    } else {
+      setPlaybackQueueSynced(orderTracksSmoothly(queue));
+    }
+    setNotice('Reordered queue smoothly by harmonic key, BPM, and energy.');
+  }, [
+    currentTrackRef,
+    playbackQueueRef,
+    resetActiveCrossfade,
+    saveQueueUndoSnapshot,
+    setNotice,
+    setPlaybackQueueSynced,
+  ]);
+
   return {
     queueRowOffsets,
     previousQueueSnapshot,
@@ -318,5 +345,6 @@ export function useMusicQueueActions({
     saveQueueAsPlaylist,
     moveQueueTrack,
     removeQueueTrack,
+    smoothOrderQueue,
   };
 }

@@ -2,6 +2,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AppState, Platform } from 'react-native';
 import {
+  MUSIC_AI_AUTO_EQ_KEY,
   MUSIC_AI_ENABLED_KEY,
   MUSIC_LIBRARY_KEY,
   MUSIC_PLAYLISTS_KEY,
@@ -50,6 +51,7 @@ export function useMusicAiSync({
   setNotice,
 }: UseMusicAiSyncParams) {
   const [aiEnabled, setAiEnabled] = useState(false);
+  const [autoEqEnabled, setAutoEqEnabled] = useState(false);
   const [aiSettingsReady, setAiSettingsReady] = useState(false);
   const [isAiAnalyzing, setIsAiAnalyzing] = useState(false);
   const [isAiReanalyzingAll, setIsAiReanalyzingAll] = useState(false);
@@ -95,9 +97,15 @@ export function useMusicAiSync({
 
   useEffect(() => {
     let active = true;
-    AsyncStorage.getItem(MUSIC_AI_ENABLED_KEY)
-      .then((saved) => {
-        if (active) setAiEnabled(saved === 'true');
+    Promise.all([
+      AsyncStorage.getItem(MUSIC_AI_ENABLED_KEY),
+      AsyncStorage.getItem(MUSIC_AI_AUTO_EQ_KEY),
+    ])
+      .then(([saved, savedAutoEq]) => {
+        if (active) {
+          setAiEnabled(saved === 'true');
+          setAutoEqEnabled(savedAutoEq === 'true');
+        }
       })
       .catch((error: unknown) => {
         if (active) setNotice(`Could not load AI feature setting: ${errorMessage(error)}`);
@@ -121,6 +129,14 @@ export function useMusicAiSync({
           const updatedTrack: Track = {
             ...track,
             aiTags: analyzedTrack.aiTags ?? [],
+            ...(analyzedTrack.aiProfile ? { aiProfile: analyzedTrack.aiProfile } : {}),
+            ...(track.bpm === undefined && analyzedTrack.bpm !== undefined
+              ? { bpm: analyzedTrack.bpm }
+              : {}),
+            ...(track.rememberPosition === undefined &&
+            analyzedTrack.rememberPosition !== undefined
+              ? { rememberPosition: analyzedTrack.rememberPosition }
+              : {}),
             aiAnalyzedAt: analyzedTrack.aiAnalyzedAt,
             aiAnalysisVersion: analyzedTrack.aiAnalysisVersion,
           };
@@ -162,7 +178,6 @@ export function useMusicAiSync({
     if (
       !aiEnabled ||
       !aiSettingsReady ||
-      Platform.OS === 'web' ||
       isLoading ||
       !playlistsReady
     ) {
@@ -171,28 +186,46 @@ export function useMusicAiSync({
     if (!pendingAiTrackIds || isAiReanalyzingAll) return;
 
     let active = true;
+    let cancelIdle: (() => void) | undefined;
     const runVersion = ++aiAnalysisEffectRunRef.current;
-    void Promise.resolve()
-      .then(() => {
-        if (!active) return undefined;
-        setIsAiAnalyzing(true);
-        return processPendingMusicAiTracks(1);
-      })
-      .then(async (result) => {
-        if (!active || !result) return;
-        await applyMusicAiResult(result);
-      })
-      .catch((error: unknown) => {
-        if (active) setNotice(`Could not analyze music: ${errorMessage(error)}`);
-      })
-      .finally(() => {
-        if (aiAnalysisEffectRunRef.current === runVersion) {
-          setIsAiAnalyzing(false);
-        }
-      });
+
+    const startNextTrack = () => {
+      if (!active) return;
+      setIsAiAnalyzing(true);
+      void processPendingMusicAiTracks(1)
+        .then(async (result) => {
+          if (!active || !result) return;
+          await applyMusicAiResult(result);
+        })
+        .catch((error: unknown) => {
+          if (active) setNotice(`Could not analyze music: ${errorMessage(error)}`);
+        })
+        .finally(() => {
+          if (aiAnalysisEffectRunRef.current === runVersion) {
+            setIsAiAnalyzing(false);
+          }
+        });
+    };
+
+    if (Platform.OS === 'web') {
+      const globalWin = globalThis as typeof globalThis & {
+        requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+        cancelIdleCallback?: (id: number) => void;
+      };
+      if (typeof globalWin.requestIdleCallback === 'function') {
+        const idleId = globalWin.requestIdleCallback(startNextTrack, { timeout: 600 });
+        cancelIdle = () => globalWin.cancelIdleCallback?.(idleId);
+      } else {
+        const timerId = setTimeout(startNextTrack, 120);
+        cancelIdle = () => clearTimeout(timerId);
+      }
+    } else {
+      void Promise.resolve().then(startNextTrack);
+    }
 
     return () => {
       active = false;
+      cancelIdle?.();
     };
   }, [
     aiEnabled,
@@ -256,6 +289,14 @@ export function useMusicAiSync({
           const refreshedTrack: Track = {
             ...track,
             aiTags: savedTrack.aiTags ?? [],
+            ...(savedTrack.aiProfile ? { aiProfile: savedTrack.aiProfile } : {}),
+            ...(track.bpm === undefined && savedTrack.bpm !== undefined
+              ? { bpm: savedTrack.bpm }
+              : {}),
+            ...(track.rememberPosition === undefined &&
+            savedTrack.rememberPosition !== undefined
+              ? { rememberPosition: savedTrack.rememberPosition }
+              : {}),
             aiAnalyzedAt: savedTrack.aiAnalyzedAt,
             aiAnalysisVersion: savedTrack.aiAnalysisVersion,
           };
@@ -311,7 +352,7 @@ export function useMusicAiSync({
   ]);
 
   const toggleAiFeatures = useCallback(async () => {
-    if (!aiSettingsReady || Platform.OS === 'web') return;
+    if (!aiSettingsReady) return;
     const enabled = !aiEnabled;
     try {
       await AsyncStorage.setItem(MUSIC_AI_ENABLED_KEY, enabled ? 'true' : 'false');
@@ -322,6 +363,17 @@ export function useMusicAiSync({
       setNotice(`Could not save AI feature setting: ${errorMessage(error)}`);
     }
   }, [aiEnabled, aiSettingsReady, setNotice]);
+
+  const toggleAutoEqEnabled = useCallback(async () => {
+    const next = !autoEqEnabled;
+    try {
+      await AsyncStorage.setItem(MUSIC_AI_AUTO_EQ_KEY, next ? 'true' : 'false');
+      setAutoEqEnabled(next);
+      setNotice(next ? 'AI Auto-EQ enabled for analyzed songs.' : 'AI Auto-EQ disabled.');
+    } catch (error) {
+      setNotice(`Could not save AI Auto-EQ setting: ${errorMessage(error)}`);
+    }
+  }, [autoEqEnabled, setNotice]);
 
   const retryFailedAiAnalysis = useCallback(async () => {
     if (!aiEnabled || aiFailedCount === 0) return;
@@ -393,12 +445,15 @@ export function useMusicAiSync({
   return {
     aiEnabled,
     setAiEnabled,
+    autoEqEnabled,
+    setAutoEqEnabled,
     aiSettingsReady,
     isAiAnalyzing,
     isAiReanalyzingAll,
     aiAnalyzedCount,
     aiFailedCount,
     toggleAiFeatures,
+    toggleAutoEqEnabled,
     retryFailedAiAnalysis,
     reanalyzeAllTracks,
   };

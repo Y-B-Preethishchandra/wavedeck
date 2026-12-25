@@ -68,6 +68,8 @@ type AdvancedFilter =
   | 'favorites'
   | 'unplayed'
   | 'ai'
+  | 'spoken'
+  | 'instrumental'
   | 'unavailable';
 
 export function LibraryHeader({
@@ -352,6 +354,8 @@ export function LibraryHeader({
                 ['favorites', 'Favorites'],
                 ['unplayed', 'Unplayed'],
                 ['ai', 'AI tagged'],
+                ['spoken', 'Spoken'],
+                ['instrumental', 'Instrumental'],
                 ['unavailable', 'Unavailable'],
               ] as const).map(([filter, label]) => (
                 <Pressable

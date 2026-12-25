@@ -4,6 +4,7 @@ import { type MutableRefObject, useCallback, useEffect, useRef, useState } from 
 import { Platform } from "react-native";
 
 import type { VlcStreamPlayerHandle } from "../../components/iptv/VlcStreamPlayer.types";
+import { analyzeLocalDvrRecording } from "../../services/iptvAi/dvrAudioAi";
 import {
   type DvrRecording,
   isDvrRecording,
@@ -405,6 +406,32 @@ export function useIptvDvr({
     [setError, setNotice],
   );
 
+  const analyzeRecordingChapters = useCallback(
+    async (recordingId: string) => {
+      const target = recordingsRef.current.find((r) => r.id === recordingId);
+      if (!target?.fileUri) {
+        setError("Recording file is unavailable for AI chapter analysis.");
+        return;
+      }
+      try {
+        const { chapters, summary } = await analyzeLocalDvrRecording(target.fileUri);
+        persistRecordings(
+          recordingsRef.current.map((rec) =>
+            rec.id === recordingId
+              ? { ...rec, aiChapters: chapters, aiSummary: summary }
+              : rec,
+          ),
+        );
+        setNotice(`DVR AI analysis: ${summary}`);
+      } catch (err) {
+        setError(
+          err instanceof Error ? err.message : "Could not analyze DVR recording audio.",
+        );
+      }
+    },
+    [persistRecordings, setError, setNotice],
+  );
+
   return {
     recordings,
     activeRecordingId,
@@ -413,6 +440,7 @@ export function useIptvDvr({
     stopRecording,
     scheduleRecording,
     deleteRecording,
+    analyzeRecordingChapters,
     onVlcRecordingCreated,
     captureSnapshot,
   };

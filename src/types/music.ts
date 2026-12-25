@@ -1,4 +1,4 @@
-import type { MusicAiTag } from './musicAi';
+import type { MusicAiProfile, MusicAiTag } from './musicAi';
 
 export type TrackBookmark = {
   id: string;
@@ -33,7 +33,12 @@ export type SmartPlaylistRuleField =
   | 'recentDays'
   | 'minBpm'
   | 'maxBpm'
-  | 'minPlays';
+  | 'minPlays'
+  | 'key'
+  | 'spokenWord'
+  | 'instrumental'
+  | 'minEnergy'
+  | 'maxEnergy';
 
 export type SmartPlaylistRule = {
   field: SmartPlaylistRuleField;
@@ -48,6 +53,7 @@ export type SmartPlaylistSortBy =
   | 'playCount'
   | 'lastPlayedAt'
   | 'bpm'
+  | 'energy'
   | 'random';
 
 export type SmartPlaylist = {
@@ -122,6 +128,7 @@ export type Track = {
   >;
   metadataLoaded?: boolean;
   aiTags?: MusicAiTag[];
+  aiProfile?: MusicAiProfile;
   aiAnalyzedAt?: number;
   aiAnalysisVersion?: number;
   aiError?: string;

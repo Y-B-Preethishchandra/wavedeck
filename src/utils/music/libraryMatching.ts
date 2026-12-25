@@ -71,7 +71,13 @@ export function trackSortValue(track: Track, sortMode: SortMode): string {
     case 'year': return track.year ?? track.metadata?.Date ?? '';
     case 'track': return track.trackNumber?.toString() ?? track.metadata?.Track ?? '';
     case 'disc': return track.discNumber?.toString() ?? track.metadata?.Disc ?? '';
-    case 'bpm': return track.bpm?.toString() ?? track.metadata?.BPM ?? '';
+    case 'bpm':
+      return (
+        track.bpm?.toString() ??
+        track.metadata?.BPM ??
+        track.aiProfile?.detectedBpm?.toString() ??
+        ''
+      );
     case 'playlistOrder': return '';
     case 'albumOrder': return '';
     case 'dateAdded': return '';

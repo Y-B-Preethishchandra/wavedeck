@@ -7,6 +7,12 @@ import {
   REQUEST_TIMEOUT_MS,
   RETRY_BASE_DELAY_MS,
 } from '../../constants/iptv';
+import {
+  loadStreamReliabilityStats,
+  rankStreamUrlsByReliability,
+  recordStreamReliabilityOutcome,
+  type StreamReliabilityMap,
+} from '../../services/iptvAi/streamReliabilityAi';
 import type {
   PlaybackOverride,
   UseIptvRetryAndFailoverParams,
@@ -25,6 +31,7 @@ export function useIptvRetryAndFailover({
   isOffline,
   isCasting,
   isUsingVlc,
+  isSmartFailoverEnabled,
   selectedChannel,
   status,
   playbackErrorMessage,
@@ -49,6 +56,22 @@ export function useIptvRetryAndFailover({
   const nativeLoadingTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const activeStreamUrlRef = useRef<string | null>(null);
   const sourceLoadingRef = useRef(false);
+  const attemptStartedAtRef = useRef<number>(0);
+  const streamStatsRef = useRef<StreamReliabilityMap>({});
+  useEffect(() => {
+    void loadStreamReliabilityStats().then((stats) => {
+      streamStatsRef.current = stats;
+    });
+  }, []);
+
+  const getOrderedStreamUrls = useCallback(
+    (channel: Channel): string[] => {
+      const all = [channel.url, ...(channel.fallbackUrls ?? [])];
+      if ((isSmartFailoverEnabled && !isSmartFailoverEnabled()) || all.length <= 1) return all;
+      return rankStreamUrlsByReliability(all, streamStatsRef.current);
+    },
+    [isSmartFailoverEnabled],
+  );
   const staleErrorRef = useRef<{ ignore: boolean; message: string | undefined }>({
     ignore: false,
     message: undefined,
@@ -99,6 +122,7 @@ export function useIptvRetryAndFailover({
       streamIndexRef.current = 0;
       qualityLimitIndexRef.current = 0;
       activeStreamUrlRef.current = initialUrl;
+      attemptStartedAtRef.current = Date.now();
       sourceLoadingRef.current = markLoading;
       staleErrorRef.current =
         nativeStatusRef.current === 'error'
@@ -187,12 +211,19 @@ export function useIptvRetryAndFailover({
       nativeLoadingTimerRef.current = setTimeout(() => {
         nativeLoadingTimerRef.current = null;
         setIsRetrying(false);
-        const streamUrls = [selectedChannel.url, ...(selectedChannel.fallbackUrls ?? [])];
+        const streamUrls = getOrderedStreamUrls(selectedChannel);
         const nextIndex = Math.min(streamIndexRef.current + 1, streamUrls.length - 1);
         if (nextIndex > streamIndexRef.current && nextIndex < streamUrls.length) {
+          if (activeStreamUrlRef.current) {
+            void recordStreamReliabilityOutcome(activeStreamUrlRef.current, { success: false })
+              .then((stats) => {
+                streamStatsRef.current = stats;
+              });
+          }
           const nextUrl = streamUrls[nextIndex];
           streamIndexRef.current = nextIndex;
           activeStreamUrlRef.current = nextUrl;
+          attemptStartedAtRef.current = Date.now();
           syncDiagnostics();
           if (!isNativePlayerUrl(nextUrl)) {
             activateVlcCandidate(
@@ -243,6 +274,18 @@ export function useIptvRetryAndFailover({
     }
 
     if (status === 'readyToPlay') {
+      if (activeStreamUrlRef.current) {
+        const startupMs =
+          attemptStartedAtRef.current > 0
+            ? Math.max(0, Date.now() - attemptStartedAtRef.current)
+            : undefined;
+        void recordStreamReliabilityOutcome(activeStreamUrlRef.current, {
+          success: true,
+          startupMs,
+        }).then((stats) => {
+          streamStatsRef.current = stats;
+        });
+      }
       sourceLoadingRef.current = true;
       if (retryTimerRef.current) clearTimeout(retryTimerRef.current);
       retryTimerRef.current = null;
@@ -309,12 +352,20 @@ export function useIptvRetryAndFailover({
       return;
     }
 
-    const streamUrls = [selectedChannel.url, ...(selectedChannel.fallbackUrls ?? [])];
+    if (activeStreamUrlRef.current) {
+      void recordStreamReliabilityOutcome(activeStreamUrlRef.current, { success: false })
+        .then((stats) => {
+          streamStatsRef.current = stats;
+        });
+    }
+
+    const streamUrls = getOrderedStreamUrls(selectedChannel);
     const nextStreamIndex = streamIndexRef.current + 1;
     if (nextStreamIndex < streamUrls.length) {
       const nextUrl = streamUrls[nextStreamIndex];
       streamIndexRef.current = nextStreamIndex;
       activeStreamUrlRef.current = nextUrl;
+      attemptStartedAtRef.current = Date.now();
       retryAttemptRef.current = 0;
       qualityLimitIndexRef.current = 0;
       if (!isNativePlayerUrl(nextUrl)) {
@@ -366,6 +417,7 @@ export function useIptvRetryAndFailover({
   }, [
     activateVlcCandidate,
     active,
+    getOrderedStreamUrls,
     isCasting,
     isOffline,
     isUsingVlc,
@@ -452,7 +504,13 @@ export function useIptvRetryAndFailover({
         setIsRetrying(false);
         return;
       }
-      const candidates = [selectedChannel.url, ...(selectedChannel.fallbackUrls ?? [])];
+      const candidates = getOrderedStreamUrls(selectedChannel);
+      if (activeStreamUrlRef.current) {
+        void recordStreamReliabilityOutcome(activeStreamUrlRef.current, { success: false })
+          .then((stats) => {
+            streamStatsRef.current = stats;
+          });
+      }
       const currentIndex =
         playbackOverride?.channelId === selectedChannel.id
           ? playbackOverride.candidateIndex
@@ -462,6 +520,7 @@ export function useIptvRetryAndFailover({
         const nextUrl = candidates[nextIndex];
         streamIndexRef.current = nextIndex;
         activeStreamUrlRef.current = nextUrl;
+        attemptStartedAtRef.current = Date.now();
         if (isNativePlayerUrl(nextUrl)) {
           retryAttemptRef.current = 0;
           qualityLimitIndexRef.current = 0;
@@ -503,6 +562,7 @@ export function useIptvRetryAndFailover({
     },
     [
       activateVlcCandidate,
+      getOrderedStreamUrls,
       playbackOverride,
       selectedChannel,
       setIsRetrying,
@@ -516,6 +576,20 @@ export function useIptvRetryAndFailover({
     ],
   );
 
+  const recordStreamSuccess = useCallback((url: string | null | undefined) => {
+    if (!url) return;
+    const startupMs =
+      attemptStartedAtRef.current > 0
+        ? Math.max(0, Date.now() - attemptStartedAtRef.current)
+        : undefined;
+    void recordStreamReliabilityOutcome(url, {
+      success: true,
+      startupMs,
+    }).then((stats) => {
+      streamStatsRef.current = stats;
+    });
+  }, []);
+
   return {
     diagnostics,
     clearTimers,
@@ -523,5 +597,7 @@ export function useIptvRetryAndFailover({
     resetRetryState,
     retryPlayback,
     onVlcError,
+    getOrderedStreamUrls,
+    recordStreamSuccess,
   };
 }

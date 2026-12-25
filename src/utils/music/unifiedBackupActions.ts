@@ -5,7 +5,10 @@ import { triggerWebBlobDownload } from '../platformCompat';
 import { EQUALIZER_BANDS, isEqualizerSettings } from '../../components/music/equalizer/EqualizerSheet';
 import { type PlayerThemeId } from '../../constants/music';
 import { type ThemeMode } from '../../constants/theme';
-import { MUSIC_AI_ENABLED_KEY } from '../../services/musicAi/musicAi';
+import {
+  MUSIC_AI_AUTO_EQ_KEY,
+  MUSIC_AI_ENABLED_KEY,
+} from '../../services/musicAi/musicAi';
 import {
   FAVORITES_KEY as IPTV_FAVORITES_KEY,
   GUIDES_KEY as IPTV_GUIDES_KEY,
@@ -69,6 +72,7 @@ export interface BackupExportContext {
   visualizerEnabled: boolean;
   equalizerSettings: EqualizerSettings;
   aiEnabled: boolean;
+  autoEqEnabled?: boolean;
 }
 
 export interface PreparedBackupSnapshot {
@@ -114,6 +118,12 @@ export async function prepareUnifiedBackupExport(
         bookmarks: track.bookmarks ?? [],
         replayGainDb: track.replayGainDb,
         metadataOverrides: track.metadataOverrides,
+        ...(track.aiTags?.length ? { aiTags: track.aiTags } : {}),
+        ...(track.aiProfile ? { aiProfile: track.aiProfile } : {}),
+        ...(track.aiAnalyzedAt !== undefined ? { aiAnalyzedAt: track.aiAnalyzedAt } : {}),
+        ...(track.aiAnalysisVersion !== undefined
+          ? { aiAnalysisVersion: track.aiAnalysisVersion }
+          : {}),
         playCount: track.playCount ?? 0,
         listeningSeconds: track.listeningSeconds ?? 0,
         dailyListening: track.dailyListening ?? {},
@@ -149,6 +159,7 @@ export async function prepareUnifiedBackupExport(
         visualizerEnabled: context.visualizerEnabled,
         equalizerSettings: context.equalizerSettings,
         aiEnabled: context.aiEnabled,
+        ...(context.autoEqEnabled !== undefined ? { autoEqEnabled: context.autoEqEnabled } : {}),
       },
       iptv: {
         sources: parsedSources,
@@ -260,6 +271,18 @@ export function mergeTracksFromBackup(
         entry.replayGainDb <= 24
           ? entry.replayGainDb
           : target.replayGainDb,
+      ...(Array.isArray(entry.aiTags) && target.aiTags === undefined
+        ? { aiTags: entry.aiTags as Track['aiTags'] }
+        : {}),
+      ...(entry.aiProfile && typeof entry.aiProfile === 'object' && !target.aiProfile
+        ? { aiProfile: entry.aiProfile as Track['aiProfile'] }
+        : {}),
+      ...(finiteNonNeg(entry.aiAnalyzedAt) !== undefined && target.aiAnalyzedAt === undefined
+        ? { aiAnalyzedAt: finiteNonNeg(entry.aiAnalyzedAt) }
+        : {}),
+      ...(finiteNonNeg(entry.aiAnalysisVersion) !== undefined && target.aiAnalysisVersion === undefined
+        ? { aiAnalysisVersion: finiteNonNeg(entry.aiAnalysisVersion) }
+        : {}),
       metadata: syncedMetadata,
       metadataOverrides: mergedOverrides,
       title: overrides?.title?.trim() || target.title,
@@ -321,6 +344,7 @@ export interface RestoreBackupCallbacks {
   setVisualizerEnabled: (val: boolean) => void;
   applyEqualizerSettings: (settings: EqualizerSettings) => void;
   setAiEnabled: (val: boolean) => void;
+  setAutoEqEnabled?: (val: boolean) => void;
   setIptvSettings: (settings: PlayerSettings) => void;
   onIptvRestored: () => void;
 }
@@ -464,9 +488,13 @@ export async function applyUnifiedBackupPayload(
     if (app.equalizerSettings && isEqualizerSettings(app.equalizerSettings)) {
       callbacks.applyEqualizerSettings(app.equalizerSettings);
     }
-    if (typeof app.aiEnabled === 'boolean' && Platform.OS !== 'web') {
+    if (typeof app.aiEnabled === 'boolean') {
       callbacks.setAiEnabled(app.aiEnabled);
       await AsyncStorage.setItem(MUSIC_AI_ENABLED_KEY, app.aiEnabled ? 'true' : 'false');
+    }
+    if (typeof app.autoEqEnabled === 'boolean') {
+      callbacks.setAutoEqEnabled?.(app.autoEqEnabled);
+      await AsyncStorage.setItem(MUSIC_AI_AUTO_EQ_KEY, app.autoEqEnabled ? 'true' : 'false');
     }
   }
 

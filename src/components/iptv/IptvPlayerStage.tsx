@@ -11,6 +11,7 @@ import {
 } from "react-native";
 
 import { MAX_RETRIES_PER_STREAM, QUALITY_LIMITS } from "../../constants/iptv";
+import { translateSubtitleCueOnDevice } from "../../services/iptvAi/subtitleTranslateAi";
 import type { PlayerSettings } from "../../services/storage/iptvStorage";
 import type { IPTVStyles } from "../../styles/iptv/iptvStyles";
 import type { Programme } from "../../utils/iptv/guide";
@@ -334,6 +335,34 @@ export function IptvPlayerStage({
     );
   }, [currentTime, externalSubtitleCues, settings.subtitleDelayMs]);
 
+  const [translatedCueState, setTranslatedCueState] = useState<{
+    key: string;
+    text: string;
+  } | null>(null);
+  const targetSubtitleLang = settings.aiSubtitleTranslateLang ?? "off";
+  const cueLookupKey =
+    activeExternalCue && targetSubtitleLang !== "off"
+      ? `${targetSubtitleLang}:${activeExternalCue}`
+      : "";
+  useEffect(() => {
+    if (!cueLookupKey || !activeExternalCue || targetSubtitleLang === "off") {
+      return;
+    }
+    let cancelled = false;
+    void translateSubtitleCueOnDevice(activeExternalCue, targetSubtitleLang).then((res) => {
+      if (!cancelled) {
+        setTranslatedCueState({ key: cueLookupKey, text: res.translatedText });
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeExternalCue, cueLookupKey, targetSubtitleLang]);
+  const displayedExternalCue =
+    cueLookupKey && translatedCueState?.key === cueLookupKey && translatedCueState.text
+      ? translatedCueState.text
+      : activeExternalCue;
+
   const brightnessDimOpacity = Math.max(0, Math.min(0.8, 1 - (settings.playerBrightness ?? 1)));
   const cardAspectRatio = isPlayerFullscreen
     ? undefined
@@ -440,7 +469,7 @@ export function IptvPlayerStage({
         />
       ) : null}
 
-      {activeExternalCue ? (
+      {displayedExternalCue ? (
         <View
           pointerEvents="none"
           style={{
@@ -477,7 +506,7 @@ export function IptvPlayerStage({
                       : 16,
               }}
             >
-              {activeExternalCue}
+              {displayedExternalCue}
             </Text>
           </View>
         </View>

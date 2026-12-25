@@ -48,6 +48,9 @@ function MusicPlayer() {
     trackCrud,
     playlistsAndBatch,
     changeEqualizerSettings,
+    applyRecommendedAiEq,
+    playSimilarRadio,
+    previewTrackHook,
   } = c;
 
   const upNextIndex = nextAvailableQueueIndex(
@@ -195,6 +198,19 @@ function MusicPlayer() {
           setIsPlayerOpen(false);
           setIsDrivingModeOpen(true);
         }}
+        onPlaySimilarRadio={
+          engine.currentTrack ? () => playSimilarRadio(engine.currentTrack!) : undefined
+        }
+        onPreviewHook={
+          engine.currentTrack?.aiProfile?.highlightStartSec !== undefined
+            ? () => previewTrackHook(engine.currentTrack!)
+            : undefined
+        }
+        onApplyAiEq={
+          engine.currentTrack?.aiProfile?.recommendedEqPreset
+            ? () => applyRecommendedAiEq(engine.currentTrack)
+            : undefined
+        }
         onNotice={setNotice}
       />
 
@@ -232,6 +248,7 @@ function MusicPlayer() {
         }}
         onUndoQueueChange={queueActions.undoQueueChange}
         canUndoQueueChange={queueActions.previousQueueSnapshot !== null}
+        onSmoothOrderQueue={queueActions.smoothOrderQueue}
         onSaveQueueAsPlaylist={() => void queueActions.saveQueueAsPlaylist()}
         trackOptionsTrack={trackOptionsTrack}
         onCloseTrackOptions={() => setTrackOptionsTrack(null)}
@@ -247,6 +264,14 @@ function MusicPlayer() {
         }}
         onPlayOptionTrackNext={() => {
           if (trackOptionsTrack) queueActions.playTrackNext(trackOptionsTrack);
+          setTrackOptionsTrack(null);
+        }}
+        onPlayOptionTrackSimilarRadio={() => {
+          if (trackOptionsTrack) playSimilarRadio(trackOptionsTrack);
+          setTrackOptionsTrack(null);
+        }}
+        onPreviewOptionTrackHook={() => {
+          if (trackOptionsTrack) previewTrackHook(trackOptionsTrack);
           setTrackOptionsTrack(null);
         }}
         onToggleOptionTrackFavorite={() => {

@@ -3,20 +3,15 @@ import * as FileSystemLegacy from 'expo-file-system/legacy';
 import { decodeAudioData } from 'react-native-audio-api';
 import { loadTensorflowModel, type TfliteModel } from 'react-native-fast-tflite';
 
+import type { MusicAiAnalysisResult } from '../../types/musicAi';
+import { analyzeAudioDsp } from './audioDspAnalysis';
 import {
-  MUSIC_AI_CLASSES,
-  type MusicAiCategory,
-  type MusicAiTag,
-} from '../../types/musicAi';
+  extractTagsFromScores,
+  getSampleOffsets,
+  MUSIC_AI_MAX_ANALYSIS_DURATION_SECONDS,
+  MUSIC_AI_MODEL_SAMPLE_RATE,
+} from './musicAiTags';
 
-// YAMNet expects mono audio resampled to 16 kHz.
-const MODEL_SAMPLE_RATE = 16_000;
-const MAX_ANALYSIS_DURATION_SECONDS = 5 * 60;
-const TAG_SCORE_THRESHOLDS: Record<MusicAiCategory, number> = {
-  genre: 0.08,
-  mood: 0.005,
-  theme: 0.005,
-};
 let temporaryAnalysisFileId = 0;
 // Metro resolves bundled TFLite models from static require calls.
 // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -39,33 +34,15 @@ function tensorSize(shape: number[]) {
   return shape.reduce((size, dimension) => size * dimension, 1);
 }
 
-function getSampleOffsets(length: number, sampleCount: number) {
-  const lastOffset = Math.max(0, length - sampleCount);
-  return [...new Set([0, Math.floor(lastOffset / 2), lastOffset])];
-}
-
-function getTags(scores: number[], classCount: number): MusicAiTag[] {
-  const candidates = MUSIC_AI_CLASSES
-    .filter(({ classIndex }) => classIndex < classCount)
-    .map(({ classIndex, category, label }) => ({
-      category,
-      label,
-      score: scores[classIndex] ?? 0,
-    }))
-    .filter(({ category, score }) => score >= TAG_SCORE_THRESHOLDS[category])
-    .sort((first, second) => second.score - first.score);
-  const categories: MusicAiTag['category'][] = ['genre', 'mood', 'theme'];
-  return categories
-    .flatMap((category) =>
-      candidates.filter((tag) => tag.category === category).slice(0, 2),
-    )
-    .sort((first, second) => second.score - first.score);
-}
-
-async function analyzeAudioInput(input: string | ArrayBuffer): Promise<MusicAiTag[]> {
+async function analyzeAudioInput(input: string | ArrayBuffer): Promise<MusicAiAnalysisResult> {
   const [model, audio] = await Promise.all([
     getModel(),
-    decodeAudioData(input, MODEL_SAMPLE_RATE, undefined, MAX_ANALYSIS_DURATION_SECONDS),
+    decodeAudioData(
+      input,
+      MUSIC_AI_MODEL_SAMPLE_RATE,
+      undefined,
+      MUSIC_AI_MAX_ANALYSIS_DURATION_SECONDS,
+    ),
   ]);
   const inputTensor = model.inputs[0];
   const outputTensor = model.outputs[0];
@@ -78,19 +55,31 @@ async function analyzeAudioInput(input: string | ArrayBuffer): Promise<MusicAiTa
   const summedScores = new Array<number>(classCount).fill(0);
   const analysisLength = Math.min(
     audio.length,
-    MAX_ANALYSIS_DURATION_SECONDS * audio.sampleRate,
+    MUSIC_AI_MAX_ANALYSIS_DURATION_SECONDS * audio.sampleRate,
   );
   const offsets = getSampleOffsets(analysisLength, sampleCount);
   const channels = Array.from({ length: audio.numberOfChannels }, (_, index) =>
     audio.getChannelData(index),
   );
 
+  // Downmix once to mono Float32Array for both YAMNet patches and DSP feature extraction.
+  const monoSamples = new Float32Array(analysisLength);
+  if (channels.length === 1) {
+    monoSamples.set(channels[0].subarray(0, analysisLength));
+  } else if (channels.length > 1) {
+    const invChannels = 1 / channels.length;
+    for (let index = 0; index < analysisLength; index += 1) {
+      let sum = 0;
+      for (const channel of channels) sum += channel[index] ?? 0;
+      monoSamples[index] = sum * invChannels;
+    }
+  }
+
   for (const offset of offsets) {
     const samples = new Float32Array(sampleCount);
-    for (let index = 0; index < sampleCount && offset + index < analysisLength; index += 1) {
-      let sample = 0;
-      for (const channel of channels) sample += channel[offset + index] ?? 0;
-      samples[index] = sample / channels.length;
+    const available = Math.min(sampleCount, Math.max(0, analysisLength - offset));
+    if (available > 0) {
+      samples.set(monoSamples.subarray(offset, offset + available));
     }
 
     const buffer = samples.buffer.slice(
@@ -109,10 +98,15 @@ async function analyzeAudioInput(input: string | ArrayBuffer): Promise<MusicAiTa
     });
   }
 
-  return getTags(
-    summedScores.map((score) => score / offsets.length),
-    classCount,
+  const averagedScores = summedScores.map((score) => score / offsets.length);
+  const tags = extractTagsFromScores(averagedScores, classCount);
+  const profile = analyzeAudioDsp(
+    monoSamples,
+    audio.sampleRate || MUSIC_AI_MODEL_SAMPLE_RATE,
+    averagedScores,
+    tags,
   );
+  return { tags, profile };
 }
 
 async function stageContentAudioToFile(sourceUri: string, destination: File): Promise<void> {
@@ -130,7 +124,7 @@ async function stageContentAudioToFile(sourceUri: string, destination: File): Pr
   });
 }
 
-export async function analyzeAudio(input: string | ArrayBuffer): Promise<MusicAiTag[]> {
+export async function analyzeAudio(input: string | ArrayBuffer): Promise<MusicAiAnalysisResult> {
   if (typeof input !== 'string' || !input.startsWith('content://')) {
     return analyzeAudioInput(input);
   }

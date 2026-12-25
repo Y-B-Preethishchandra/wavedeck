@@ -1,6 +1,7 @@
 import type { MutableRefObject } from "react";
 
 import type { IPTVColors, LoadedGuide, LoadedSource } from "../../../constants/iptv";
+import type { RecommendedProgrammeEntry } from "../../../services/iptvAi/iptvHabitAi";
 import type { useIptvSources } from "../../../hooks/iptv/useIptvSources";
 import type { useIptvUiState } from "../../../hooks/iptv/useIptvUiState";
 import type {
@@ -55,6 +56,8 @@ export function IptvModals({
   recordings,
   onDeleteRecording,
   onPlayRecording,
+  onAnalyzeRecording,
+  onAutoMatchEpg,
   onScheduleDvr,
   onExportM3u,
   onExportLiveOnlyM3u,
@@ -66,6 +69,7 @@ export function IptvModals({
   onAddSource,
   filteredLiveProgrammes,
   scheduleSearchResults,
+  recommendedProgrammes,
   watchlistMatches,
   nowMs,
   effectiveGroupFilter,
@@ -102,7 +106,9 @@ export function IptvModals({
   toggleReminder: (programme: Programme, channel: Channel) => void;
   recordings: DvrRecording[];
   onDeleteRecording: (id: string) => void;
-  onPlayRecording: (rec: DvrRecording) => void;
+  onPlayRecording: (rec: DvrRecording, startSec?: number) => void;
+  onAnalyzeRecording?: (id: string) => void;
+  onAutoMatchEpg?: () => void;
   onScheduleDvr: (channel: Channel, programme: Programme) => void;
   onExportM3u: (excludeDead: boolean) => void;
   onExportLiveOnlyM3u: () => void;
@@ -114,6 +120,7 @@ export function IptvModals({
   onAddSource: SourcesResult["addSource"];
   filteredLiveProgrammes: LiveProgrammeEntry[];
   scheduleSearchResults: ScheduleSearchEntry[];
+  recommendedProgrammes?: RecommendedProgrammeEntry[];
   watchlistMatches: ScheduleSearchEntry[];
   nowMs: number;
   effectiveGroupFilter: string | null;
@@ -345,6 +352,7 @@ export function IptvModals({
         setWhatsOnQuery={ui.setWhatsOnQuery}
         filteredLiveProgrammes={filteredLiveProgrammes}
         scheduleSearchResults={scheduleSearchResults}
+        recommendedProgrammes={recommendedProgrammes}
         watchlistMatches={watchlistMatches}
         watchlistKeywords={settings.epgWatchlistKeywords}
         onUpdateWatchlistKeywords={(next) =>
@@ -382,6 +390,8 @@ export function IptvModals({
         recordings={recordings}
         onDeleteRecording={onDeleteRecording}
         onPlayRecording={onPlayRecording}
+        onAnalyzeRecording={onAnalyzeRecording}
+        onAutoMatchEpg={onAutoMatchEpg}
         onExportM3u={onExportM3u}
         onExportLiveOnlyM3u={onExportLiveOnlyM3u}
         isParentalLocked={isParentalLocked}

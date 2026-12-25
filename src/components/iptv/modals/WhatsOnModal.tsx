@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Modal, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 
 import type { IPTVColors } from "../../../constants/iptv";
+import type { RecommendedProgrammeEntry } from "../../../services/iptvAi/iptvHabitAi";
 import type { ProgrammeReminder } from "../../../services/storage/iptvStorage";
 import type { IPTVStyles } from "../../../styles/iptv/iptvStyles";
 import type {
@@ -23,6 +24,7 @@ export function WhatsOnModal({
   setWhatsOnQuery,
   filteredLiveProgrammes,
   scheduleSearchResults,
+  recommendedProgrammes,
   watchlistMatches,
   watchlistKeywords,
   onUpdateWatchlistKeywords,
@@ -44,6 +46,7 @@ export function WhatsOnModal({
   setWhatsOnQuery: (query: string) => void;
   filteredLiveProgrammes: LiveProgrammeEntry[];
   scheduleSearchResults?: ScheduleSearchEntry[];
+  recommendedProgrammes?: RecommendedProgrammeEntry[];
   watchlistMatches?: ScheduleSearchEntry[];
   watchlistKeywords?: string[];
   onUpdateWatchlistKeywords?: (next: string[]) => void;
@@ -56,7 +59,7 @@ export function WhatsOnModal({
   onClose: () => void;
   nowMs?: number;
 }) {
-  const [tab, setTab] = useState<"now" | "schedule" | "watchlist">("now");
+  const [tab, setTab] = useState<"now" | "forYou" | "schedule" | "watchlist">("now");
   const [keywordInput, setKeywordInput] = useState("");
 
   if (!visible) return null;
@@ -161,9 +164,11 @@ export function WhatsOnModal({
               <Text style={styles.modalTitle}>
                 {tab === "now"
                   ? "What's On Now"
-                  : tab === "schedule"
-                    ? "Full Schedule"
-                    : "Keyword Watchlist"}
+                  : tab === "forYou"
+                    ? "For You (On-Device AI)"
+                    : tab === "schedule"
+                      ? "Full Schedule"
+                      : "Keyword Watchlist"}
               </Text>
             </View>
             <Pressable
@@ -177,21 +182,32 @@ export function WhatsOnModal({
             </Pressable>
           </View>
 
-          <View style={[styles.sourceTypeTabs, { marginTop: 12 }]}>
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            style={{ flexGrow: 0, marginTop: 12 }}
+            contentContainerStyle={[styles.sourceTypeTabs, { marginTop: 0, marginBottom: 4, minWidth: "100%" }]}
+          >
             {([
               ["now", "On Now"],
+              ["forYou", "For You (AI)"],
               ["schedule", "72h Schedule"],
               ["watchlist", `Watchlist (${watchlistKeywords?.length ?? 0})`],
-            ] as ["now" | "schedule" | "watchlist", string][]).map(([key, label]) => (
+            ] as ["now" | "forYou" | "schedule" | "watchlist", string][]).map(([key, label]) => (
               <Pressable
                 key={key}
                 accessibilityRole="tab"
                 accessibilityLabel={label}
                 accessibilityState={{ selected: tab === key }}
                 onPress={() => setTab(key)}
-                style={[styles.sourceTypeTab, tab === key && styles.sourceTypeTabActive]}
+                style={[
+                  styles.sourceTypeTab,
+                  { paddingHorizontal: 12, minWidth: 88 },
+                  tab === key && styles.sourceTypeTabActive,
+                ]}
               >
                 <Text
+                  numberOfLines={1}
                   style={[
                     styles.sourceTypeTabText,
                     tab === key && styles.sourceTypeTabTextActive,
@@ -201,7 +217,7 @@ export function WhatsOnModal({
                 </Text>
               </Pressable>
             ))}
-          </View>
+          </ScrollView>
 
           <ScrollView style={styles.filterOptionList} keyboardShouldPersistTaps="handled">
             {tab !== "watchlist" ? (
@@ -284,7 +300,20 @@ export function WhatsOnModal({
               </>
             )}
 
-            {tab === "now" ? (
+            {tab === "forYou" ? (
+              (recommendedProgrammes ?? []).length > 0 ? (
+                (recommendedProgrammes ?? []).map((entry) =>
+                  renderScheduleRow({
+                    ...entry,
+                    matchedKeyword: entry.reason,
+                  }),
+                )
+              ) : (
+                <Text style={styles.filterOptionsEmpty}>
+                  Watch channels, mark favorites, or add watchlist keywords with an XMLTV guide to see personalized recommendations.
+                </Text>
+              )
+            ) : tab === "now" ? (
               filteredLiveProgrammes.length > 0 ? (
                 filteredLiveProgrammes.map(({ channel, programme }) => (
                   <Pressable

@@ -1,12 +1,48 @@
 export type MusicAiCategory = 'genre' | 'mood' | 'theme';
 
-export const MUSIC_AI_ANALYSIS_VERSION = 3;
+export const MUSIC_AI_ANALYSIS_VERSION = 4;
 
 export type MusicAiTag = {
   category: MusicAiCategory;
   label: string;
   score: number;
 };
+
+export type MusicAiProfile = {
+  detectedBpm?: number;
+  estimatedLoudnessDb?: number;
+  energy?: number;
+  brightness?: number;
+  bassRatio?: number;
+  midRatio?: number;
+  trebleRatio?: number;
+  keyLabel?: string;
+  keyIndex?: number;
+  recommendedEqPreset?: string;
+  isSpokenWord?: boolean;
+  isInstrumental?: boolean;
+  speechScore?: number;
+  musicScore?: number;
+  introSilenceSec?: number;
+  outroSilenceSec?: number;
+  highlightStartSec?: number;
+  audioFingerprint?: string;
+  embedding?: number[];
+};
+
+export type MusicAiAnalysisResult = {
+  tags: MusicAiTag[];
+  profile: MusicAiProfile;
+};
+
+// Built-in YAMNet AudioSet indices used for speech/vocal/instrumental detection.
+export const YAMNET_FORMAT_INDICES = {
+  speech: 0,
+  singing: 27,
+  narration: 32,
+  music: 137,
+  musicalInstrument: 138,
+} as const;
 
 export const MUSIC_AI_CLASSES: {
   classIndex: number;

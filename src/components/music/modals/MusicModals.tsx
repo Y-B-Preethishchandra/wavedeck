@@ -51,12 +51,15 @@ interface MusicModalsProps {
   onJumpToQueueTrack?: (track: Track, index: number) => void;
   onUndoQueueChange?: () => void;
   canUndoQueueChange?: boolean;
+  onSmoothOrderQueue?: () => void;
   onSaveQueueAsPlaylist: () => void;
   trackOptionsTrack: Track | null;
   onCloseTrackOptions: () => void;
   onRestoreTrack: () => void;
   onAddOptionTrackToQueue: () => void;
   onPlayOptionTrackNext: () => void;
+  onPlayOptionTrackSimilarRadio?: () => void;
+  onPreviewOptionTrackHook?: () => void;
   onToggleOptionTrackFavorite: () => void;
   onToggleOptionTrackRememberPosition: () => void;
   onOpenOptionTrackBookmarks: () => void;
@@ -226,6 +229,7 @@ export function MusicModals(props: MusicModalsProps) {
         onJumpToTrack={props.onJumpToQueueTrack}
         onUndoQueueChange={props.onUndoQueueChange}
         canUndoQueueChange={props.canUndoQueueChange}
+        onSmoothOrderQueue={props.onSmoothOrderQueue}
         onSaveAsPlaylist={props.onSaveQueueAsPlaylist}
       />
       <TrackOptionsSheet
@@ -236,6 +240,8 @@ export function MusicModals(props: MusicModalsProps) {
         onRestore={props.onRestoreTrack}
         onAddToQueue={props.onAddOptionTrackToQueue}
         onPlayNext={props.onPlayOptionTrackNext}
+        onPlaySimilarRadio={props.onPlayOptionTrackSimilarRadio}
+        onPreviewHook={props.onPreviewOptionTrackHook}
         onToggleFavorite={props.onToggleOptionTrackFavorite}
         onToggleRememberPosition={props.onToggleOptionTrackRememberPosition}
         onOpenBookmarks={props.onOpenOptionTrackBookmarks}

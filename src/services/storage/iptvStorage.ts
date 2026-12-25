@@ -19,6 +19,14 @@ export type ReminderLeadMinutes = 0 | 5 | 10 | 15;
 export type VlcNetworkCachingMs = 500 | 1500 | 3000 | 5000;
 export type SubtitleFontSize = "small" | "medium" | "large";
 export type SubtitleBackgroundMode = "dark" | "transparent";
+export type SubtitleTranslateTarget = "off" | "en" | "es" | "fr" | "de" | "pt" | "it";
+
+export type DvrAiChapter = {
+  startSec: number;
+  endSec: number;
+  label: "speech" | "music" | "commercial" | "silence" | "program";
+  confidence: number;
+};
 
 export type CustomChannelGroup = {
   id: string;
@@ -47,6 +55,8 @@ export type DvrRecording = {
   scheduledStop?: number;
   streamUrl?: string;
   errorMessage?: string;
+  aiChapters?: DvrAiChapter[];
+  aiSummary?: string;
 };
 
 export type ProgrammeReminder = {
@@ -126,6 +136,11 @@ export type PlayerSettings = {
   subtitleFontSize?: SubtitleFontSize;
   subtitleBackground?: SubtitleBackgroundMode;
   playerBrightness?: number;
+  aiSmartEpgEnabled?: boolean;
+  aiChannelCategorizeEnabled?: boolean;
+  aiSmartFailoverEnabled?: boolean;
+  aiSubtitleTranslateLang?: SubtitleTranslateTarget;
+  aiAutoLevelAudio?: boolean;
 };
 
 export const DEFAULT_SETTINGS: PlayerSettings = {
@@ -155,6 +170,11 @@ export const DEFAULT_SETTINGS: PlayerSettings = {
   subtitleFontSize: "medium",
   subtitleBackground: "dark",
   playerBrightness: 1,
+  aiSmartEpgEnabled: true,
+  aiChannelCategorizeEnabled: true,
+  aiSmartFailoverEnabled: true,
+  aiSubtitleTranslateLang: "off",
+  aiAutoLevelAudio: false,
 };
 
 export type MigratedStorage = {
@@ -376,6 +396,15 @@ function readSettings(raw: string | null): {
     typeof saved.playerBrightness === "number" && Number.isFinite(saved.playerBrightness)
       ? Math.max(0.2, Math.min(1, Math.round(saved.playerBrightness * 20) / 20))
       : 1;
+  const aiSubtitleTranslateLang: SubtitleTranslateTarget =
+    saved.aiSubtitleTranslateLang === "en" ||
+    saved.aiSubtitleTranslateLang === "es" ||
+    saved.aiSubtitleTranslateLang === "fr" ||
+    saved.aiSubtitleTranslateLang === "de" ||
+    saved.aiSubtitleTranslateLang === "pt" ||
+    saved.aiSubtitleTranslateLang === "it"
+      ? saved.aiSubtitleTranslateLang
+      : "off";
   const value: PlayerSettings = {
     activeSourceId: isNonEmptyString(saved.activeSourceId)
       ? saved.activeSourceId
@@ -480,6 +509,11 @@ function readSettings(raw: string | null): {
     subtitleFontSize,
     subtitleBackground,
     playerBrightness,
+    aiSmartEpgEnabled: saved.aiSmartEpgEnabled !== false,
+    aiChannelCategorizeEnabled: saved.aiChannelCategorizeEnabled !== false,
+    aiSmartFailoverEnabled: saved.aiSmartFailoverEnabled !== false,
+    aiSubtitleTranslateLang,
+    aiAutoLevelAudio: saved.aiAutoLevelAudio === true,
   };
   const canonical = JSON.stringify(value);
   return { value, canonical, changed: raw !== canonical };

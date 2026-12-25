@@ -1,5 +1,5 @@
 import type { MutableRefObject } from "react";
-import { Modal, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import { Modal, Platform, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 
 import type { IPTVColors } from "../../../constants/iptv";
 import {
@@ -38,6 +38,8 @@ export function IptvToolsModal({
   recordings,
   onDeleteRecording,
   onPlayRecording,
+  onAnalyzeRecording,
+  onAutoMatchEpg,
   onExportM3u,
   onExportLiveOnlyM3u,
   isParentalLocked,
@@ -70,7 +72,9 @@ export function IptvToolsModal({
   sources: PlaylistSource[];
   recordings?: DvrRecording[];
   onDeleteRecording?: (id: string) => void;
-  onPlayRecording?: (rec: DvrRecording) => void;
+  onPlayRecording?: (rec: DvrRecording, startSec?: number) => void;
+  onAnalyzeRecording?: (id: string) => void;
+  onAutoMatchEpg?: () => void;
   onExportM3u?: (excludeDead: boolean) => void;
   onExportLiveOnlyM3u?: () => void;
   isParentalLocked: boolean;
@@ -654,53 +658,179 @@ export function IptvToolsModal({
               </Pressable>
             </View>
 
+            <Text style={styles.toolSectionTitle}>ON-DEVICE AI CONTROLS</Text>
+            <View style={styles.toolChipRow}>
+              <Pressable
+                accessibilityRole="checkbox"
+                accessibilityLabel="Toggle AI channel categorization"
+                accessibilityState={{ checked: settings.aiChannelCategorizeEnabled !== false }}
+                onPress={() =>
+                  updateSettings({
+                    aiChannelCategorizeEnabled: settings.aiChannelCategorizeEnabled === false,
+                  })
+                }
+                style={[
+                  styles.toolChip,
+                  settings.aiChannelCategorizeEnabled !== false && styles.toolChipActive,
+                ]}
+              >
+                <Text
+                  style={[
+                    styles.toolChipText,
+                    settings.aiChannelCategorizeEnabled !== false && styles.toolChipTextActive,
+                  ]}
+                >
+                  {settings.aiChannelCategorizeEnabled !== false
+                    ? "✓ Smart Categories"
+                    : "Smart Categories Off"}
+                </Text>
+              </Pressable>
+              <Pressable
+                accessibilityRole="checkbox"
+                accessibilityLabel="Toggle AI smart failover ranking"
+                accessibilityState={{ checked: settings.aiSmartFailoverEnabled !== false }}
+                onPress={() =>
+                  updateSettings({
+                    aiSmartFailoverEnabled: settings.aiSmartFailoverEnabled === false,
+                  })
+                }
+                style={[
+                  styles.toolChip,
+                  settings.aiSmartFailoverEnabled !== false && styles.toolChipActive,
+                ]}
+              >
+                <Text
+                  style={[
+                    styles.toolChipText,
+                    settings.aiSmartFailoverEnabled !== false && styles.toolChipTextActive,
+                  ]}
+                >
+                  {settings.aiSmartFailoverEnabled !== false
+                    ? "✓ Smart Failover"
+                    : "Smart Failover Off"}
+                </Text>
+              </Pressable>
+              {Platform.OS === "web" ? (
+                <Pressable
+                  accessibilityRole="checkbox"
+                  accessibilityLabel="Toggle web audio volume auto-leveler"
+                  accessibilityState={{ checked: settings.aiAutoLevelAudio === true }}
+                  onPress={() =>
+                    updateSettings({ aiAutoLevelAudio: !settings.aiAutoLevelAudio })
+                  }
+                  style={[
+                    styles.toolChip,
+                    settings.aiAutoLevelAudio === true && styles.toolChipActive,
+                  ]}
+                >
+                  <Text
+                    style={[
+                      styles.toolChipText,
+                      settings.aiAutoLevelAudio === true && styles.toolChipTextActive,
+                    ]}
+                  >
+                    {settings.aiAutoLevelAudio ? "✓ Audio Auto-Level" : "Audio Auto-Level Off"}
+                  </Text>
+                </Pressable>
+              ) : null}
+            </View>
+            {onAutoMatchEpg ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Auto-link unmatched channels to XMLTV EPG"
+                onPress={onAutoMatchEpg}
+                style={[styles.toolActionButton, { marginTop: 8 }]}
+              >
+                <Text style={styles.toolActionButtonText}>
+                  ✦ Auto-Link EPG Channels (On-Device AI)
+                </Text>
+              </Pressable>
+            ) : null}
+
             <Text style={styles.toolSectionTitle}>DVR RECORDINGS</Text>
             {recordings && recordings.length > 0 ? (
               <View style={{ gap: 6 }}>
                 {recordings.map((rec) => (
-                  <View key={rec.id} style={styles.filterOptionRow}>
-                    <Pressable
-                      accessibilityRole="button"
-                      accessibilityLabel={`Play recording ${rec.title}`}
-                      onPress={() => {
-                        if (rec.fileUri && onPlayRecording) {
-                          onPlayRecording(rec);
-                          onClose();
-                        }
-                      }}
-                      style={{ flex: 1, minWidth: 0, paddingRight: 10 }}
-                    >
-                      <Text numberOfLines={1} style={styles.filterOptionText}>
-                        {rec.status === "recording"
-                          ? "● REC · "
-                          : rec.status === "scheduled"
-                            ? "◷ "
-                            : ""}
-                        {rec.title}
-                      </Text>
-                      <Text numberOfLines={1} style={styles.channelMeta}>
-                        {rec.channelName} ·{" "}
-                        {rec.status === "scheduled" && rec.scheduledStart
-                          ? `Scheduled ${new Date(rec.scheduledStart).toLocaleTimeString([], {
-                              hour: "2-digit",
-                              minute: "2-digit",
-                            })}`
-                          : `${formatPlaybackTime(rec.durationSeconds)}${
-                              rec.sizeBytes
-                                ? ` · ${(rec.sizeBytes / 1_048_576).toFixed(1)} MB`
-                                : ""
-                            }`}
-                      </Text>
-                    </Pressable>
-                    {onDeleteRecording ? (
+                  <View key={rec.id} style={{ gap: 4 }}>
+                    <View style={styles.filterOptionRow}>
                       <Pressable
                         accessibilityRole="button"
-                        accessibilityLabel={`Delete recording ${rec.title}`}
-                        onPress={() => onDeleteRecording(rec.id)}
-                        style={styles.removeSourceButton}
+                        accessibilityLabel={`Play recording ${rec.title}`}
+                        onPress={() => {
+                          if (rec.fileUri && onPlayRecording) {
+                            onPlayRecording(rec);
+                            onClose();
+                          }
+                        }}
+                        style={{ flex: 1, minWidth: 0, paddingRight: 10 }}
                       >
-                        <Text style={styles.removeSourceText}>×</Text>
+                        <Text numberOfLines={1} style={styles.filterOptionText}>
+                          {rec.status === "recording"
+                            ? "● REC · "
+                            : rec.status === "scheduled"
+                              ? "◷ "
+                              : ""}
+                          {rec.title}
+                        </Text>
+                        <Text numberOfLines={1} style={styles.channelMeta}>
+                          {rec.channelName} ·{" "}
+                          {rec.status === "scheduled" && rec.scheduledStart
+                            ? `Scheduled ${new Date(rec.scheduledStart).toLocaleTimeString([], {
+                                hour: "2-digit",
+                                minute: "2-digit",
+                              })}`
+                            : `${formatPlaybackTime(rec.durationSeconds)}${
+                                rec.sizeBytes
+                                  ? ` · ${(rec.sizeBytes / 1_048_576).toFixed(1)} MB`
+                                  : ""
+                              }`}
+                          {rec.aiSummary ? ` · ${rec.aiSummary}` : ""}
+                        </Text>
                       </Pressable>
+                      {onAnalyzeRecording && rec.status === "completed" && rec.fileUri ? (
+                        <Pressable
+                          accessibilityRole="button"
+                          accessibilityLabel={`Analyze chapters for ${rec.title}`}
+                          onPress={() => onAnalyzeRecording(rec.id)}
+                          style={[styles.remindButton, { marginRight: 6 }]}
+                        >
+                          <Text style={styles.remindButtonText}>AI</Text>
+                        </Pressable>
+                      ) : null}
+                      {onDeleteRecording ? (
+                        <Pressable
+                          accessibilityRole="button"
+                          accessibilityLabel={`Delete recording ${rec.title}`}
+                          onPress={() => onDeleteRecording(rec.id)}
+                          style={styles.removeSourceButton}
+                        >
+                          <Text style={styles.removeSourceText}>×</Text>
+                        </Pressable>
+                      ) : null}
+                    </View>
+                    {rec.aiChapters && rec.aiChapters.length > 0 && rec.fileUri && onPlayRecording ? (
+                      <ScrollView
+                        horizontal
+                        showsHorizontalScrollIndicator={false}
+                        contentContainerStyle={[styles.toolChipRow, { paddingHorizontal: 4 }]}
+                      >
+                        {rec.aiChapters.slice(0, 12).map((chapter, idx) => (
+                          <Pressable
+                            key={`${rec.id}:ch:${idx}`}
+                            accessibilityRole="button"
+                            accessibilityLabel={`Jump to ${chapter.label} chapter at ${formatPlaybackTime(chapter.startSec)}`}
+                            onPress={() => {
+                              onPlayRecording(rec, chapter.startSec);
+                              onClose();
+                            }}
+                            style={styles.toolChip}
+                          >
+                            <Text style={styles.toolChipText}>
+                              {formatPlaybackTime(chapter.startSec)} {chapter.label}
+                            </Text>
+                          </Pressable>
+                        ))}
+                      </ScrollView>
                     ) : null}
                   </View>
                 ))}

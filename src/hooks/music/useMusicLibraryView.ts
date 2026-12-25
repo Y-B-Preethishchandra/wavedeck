@@ -103,7 +103,17 @@ export function useMusicLibraryView({
     }
     if (advancedFilter === 'favorites') playableTracks = playableTracks.filter((track) => track.favorite === true);
     if (advancedFilter === 'unplayed') playableTracks = playableTracks.filter((track) => (track.playCount ?? 0) === 0);
-    if (advancedFilter === 'ai') playableTracks = playableTracks.filter((track) => (track.aiTags?.length ?? 0) > 0);
+    if (advancedFilter === 'ai') {
+      playableTracks = playableTracks.filter(
+        (track) => (track.aiTags?.length ?? 0) > 0 || track.aiProfile !== undefined,
+      );
+    }
+    if (advancedFilter === 'spoken') {
+      playableTracks = playableTracks.filter((track) => track.aiProfile?.isSpokenWord === true);
+    }
+    if (advancedFilter === 'instrumental') {
+      playableTracks = playableTracks.filter((track) => track.aiProfile?.isInstrumental === true);
+    }
     if (!query) return playableTracks;
     return playableTracks.filter(
       (track) =>
@@ -113,6 +123,8 @@ export function useMusicLibraryView({
         track.albumArtist?.toLocaleLowerCase().includes(query) ||
         track.composer?.toLocaleLowerCase().includes(query) ||
         track.genre?.toLocaleLowerCase().includes(query) ||
+        track.aiProfile?.keyLabel?.toLocaleLowerCase().includes(query) ||
+        track.aiProfile?.recommendedEqPreset?.toLocaleLowerCase().includes(query) ||
         track.aiTags?.some(({ category, label }) =>
           `${category} ${label}`.toLocaleLowerCase().includes(query),
         ) ||

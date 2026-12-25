@@ -4,20 +4,34 @@ import { Platform } from 'react-native';
 import { loadWebAudio } from '../storage/webAudioLibrary';
 import { readBlobAsArrayBuffer } from '../../utils/platformCompat';
 import { analyzeAudio } from './musicAiInference';
+import { createGeneratedPlaylists } from './musicAiRecommendations';
 import {
   MUSIC_AI_ANALYSIS_VERSION,
+  type MusicAiProfile,
   type MusicAiTag,
 } from '../../types/musicAi';
 
 export const MUSIC_LIBRARY_KEY = 'soundroom.library.v1';
 export const MUSIC_PLAYLISTS_KEY = 'soundroom.playlists.v1';
 export const MUSIC_AI_ENABLED_KEY = 'soundroom.ai-enabled.v1';
+export const MUSIC_AI_AUTO_EQ_KEY = 'soundroom.ai-auto-eq.v1';
 
 export type MusicAiTrack = {
   id: string;
   uri: string;
   unavailable?: boolean;
+  bpm?: number;
+  favorite?: boolean;
+  rememberPosition?: boolean;
+  playCount?: number;
+  completedCount?: number;
+  skippedCount?: number;
+  listeningSeconds?: number;
+  lastPlayedAt?: number;
+  genre?: string;
+  artist?: string;
   aiTags?: MusicAiTag[];
+  aiProfile?: MusicAiProfile;
   aiAnalyzedAt?: number;
   aiAnalysisVersion?: number;
   aiError?: string;
@@ -72,73 +86,7 @@ function isMusicAiPlaylist(value: unknown): value is MusicAiPlaylist {
   );
 }
 
-function createGeneratedPlaylists(
-  tracks: MusicAiTrack[],
-  existingPlaylists: MusicAiPlaylist[],
-): MusicAiPlaylist[] {
-  const existingById = new Map(
-    existingPlaylists
-      .filter((playlist) => playlist.generatedByAi)
-      .map((playlist) => [playlist.id, playlist]),
-  );
-  const now = Date.now();
-  const eligibleTracks = tracks.filter(
-    (track) => !track.aiError && (track.aiTags?.length ?? 0) > 0,
-  );
-  const generated: MusicAiPlaylist[] = [];
-
-  if (eligibleTracks.length >= 2) {
-    const recommendedTracks = [...eligibleTracks]
-      .sort((first, second) => {
-        const score = (track: MusicAiTrack) =>
-          (track.aiTags ?? [])
-            .slice(0, 3)
-            .reduce((total, tag) => total + tag.score, 0);
-        return score(second) - score(first);
-      })
-      .slice(0, 30);
-    const recommendedIds = [...new Set(recommendedTracks.map((track) => track.id))];
-    generated.push({
-      id: 'soundroom-ai:recommendations',
-      name: 'AI Recommendations',
-      trackIds: recommendedIds,
-      createdAt: existingById.get('soundroom-ai:recommendations')?.createdAt ?? now,
-      updatedAt: now,
-      generatedByAi: true,
-    });
-  }
-
-  const tracksByTag = new Map<string, { label: string; trackIds: string[] }>();
-  for (const track of eligibleTracks) {
-    for (const tag of track.aiTags ?? []) {
-      const normalizedLabel = tag.label.trim().toLocaleLowerCase();
-      const normalizedCategory = tag.category.trim().toLocaleLowerCase();
-      if (!normalizedLabel) continue;
-      const id = `soundroom-ai:${normalizedCategory}:${normalizedLabel}`;
-      const group = tracksByTag.get(id) ?? { label: tag.label.trim(), trackIds: [] };
-      if (!group.trackIds.includes(track.id)) group.trackIds.push(track.id);
-      tracksByTag.set(id, group);
-    }
-  }
-
-  for (const [id, group] of tracksByTag) {
-    if (group.trackIds.length < 2) continue;
-    const category = id.split(':')[1];
-    generated.push({
-      id,
-      name: `${category === 'mood' ? 'Mood' : category === 'theme' ? 'Theme' : 'Genre'}: ${group.label}`,
-      trackIds: group.trackIds,
-      createdAt: existingById.get(id)?.createdAt ?? now,
-      updatedAt: now,
-      generatedByAi: true,
-    });
-  }
-
-  return [
-    ...existingPlaylists.filter((playlist) => !playlist.generatedByAi),
-    ...generated,
-  ];
-}
+export { createGeneratedPlaylists };
 
 export async function processPendingMusicAiTracks(
   maximumTracks = 1,
@@ -201,10 +149,19 @@ async function processPendingMusicAiTracksInternal(
         if (!audio) throw new Error('The saved browser audio file is unavailable.');
         input = await readBlobAsArrayBuffer(audio);
       }
-      track.aiTags = await analyzeAudio(input);
+      const analysis = await analyzeAudio(input);
+      track.aiTags = analysis.tags;
+      track.aiProfile = analysis.profile;
+      if (track.bpm === undefined && analysis.profile.detectedBpm !== undefined) {
+        track.bpm = analysis.profile.detectedBpm;
+      }
+      if (track.rememberPosition === undefined && analysis.profile.isSpokenWord === true) {
+        track.rememberPosition = true;
+      }
       delete track.aiError;
     } catch (error) {
       track.aiTags = [];
+      delete track.aiProfile;
       track.aiError = error instanceof Error ? error.message : String(error);
       failedCount += 1;
     }
@@ -236,6 +193,13 @@ async function processPendingMusicAiTracksInternal(
       const mergedTrack: MusicAiTrack = {
         ...track,
         aiTags: analyzedTrack.aiTags ?? [],
+        ...(analyzedTrack.aiProfile ? { aiProfile: analyzedTrack.aiProfile } : {}),
+        ...(track.bpm === undefined && analyzedTrack.bpm !== undefined
+          ? { bpm: analyzedTrack.bpm }
+          : {}),
+        ...(track.rememberPosition === undefined && analyzedTrack.rememberPosition !== undefined
+          ? { rememberPosition: analyzedTrack.rememberPosition }
+          : {}),
         aiAnalyzedAt: analyzedTrack.aiAnalyzedAt,
         aiAnalysisVersion: analyzedTrack.aiAnalysisVersion,
       };

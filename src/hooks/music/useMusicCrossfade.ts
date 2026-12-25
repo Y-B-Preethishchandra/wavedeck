@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Platform } from 'react-native';
 import { type AudioContext, type AudioTagHandle } from 'react-native-audio-api';
+import { computeSmartCrossfadeParams } from '../../services/musicAi/musicAiRecommendations';
 import { type EqualizerSettings } from '../../types/equalizer';
 import { type Track } from '../../types/music';
 import { effectiveTrackVolume } from '../../utils/music/importHelpers';
@@ -251,6 +252,11 @@ export function useMusicCrossfade({
 
       const initialIncomingSlot = activeAudioSlotRef.current === 'a' ? 'b' : 'a';
       const initialIncomingHandle = callbacksRef.current.getSlotHandle(initialIncomingSlot);
+      const { effectiveDurationSec, incomingStartSec } = computeSmartCrossfadeParams(
+        callbacksRef.current.getCurrentTrack(),
+        nextTrack,
+        crossfadeSeconds,
+      );
       if (
         incomingSlotLoadedTrackIdRef.current === nextTrack.id &&
         initialIncomingHandle
@@ -266,7 +272,7 @@ export function useMusicCrossfade({
           startPlayback: () => {
             initialIncomingHandle.setPlaybackRate(callbacksRef.current.getPlaybackSpeed());
             initialIncomingHandle.setVolume(0);
-            initialIncomingHandle.seekToTime(0);
+            initialIncomingHandle.seekToTime(incomingStartSec);
             initialIncomingHandle.play();
           },
         }).catch(() => undefined);
@@ -277,7 +283,7 @@ export function useMusicCrossfade({
       }
 
       let elapsedMs = 0;
-      const durationMs = crossfadeSeconds * 1000;
+      const durationMs = effectiveDurationSec * 1000;
       crossfadeIntervalRef.current = setInterval(() => {
         if (
           !crossfadeIncomingRef.current ||

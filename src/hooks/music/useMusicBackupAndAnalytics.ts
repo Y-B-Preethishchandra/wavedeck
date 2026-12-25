@@ -61,6 +61,8 @@ interface UseMusicBackupAndAnalyticsParams {
   applyEqualizerSettings: (settings: EqualizerSettings) => void;
   aiEnabled: boolean;
   setAiEnabled: (val: boolean) => void;
+  autoEqEnabled?: boolean;
+  setAutoEqEnabled?: (val: boolean) => void;
   setIptvSettings: (settings: PlayerSettings) => void;
   onIptvRestored: () => void;
   isPickingSystemMediaRef: React.RefObject<boolean>;
@@ -108,6 +110,8 @@ export function useMusicBackupAndAnalytics({
   applyEqualizerSettings,
   aiEnabled,
   setAiEnabled,
+  autoEqEnabled,
+  setAutoEqEnabled,
   setIptvSettings,
   onIptvRestored,
   isPickingSystemMediaRef,
@@ -148,6 +152,7 @@ export function useMusicBackupAndAnalytics({
         visualizerEnabled,
         equalizerSettings,
         aiEnabled,
+        autoEqEnabled,
       });
 
       const writeBackupExport = async (includeXtreamCredentials: boolean) => {
@@ -203,6 +208,7 @@ export function useMusicBackupAndAnalytics({
   }, [
     aiEnabled,
     audioRoutePreference,
+    autoEqEnabled,
     crossfadeCurve,
     crossfadeSeconds,
     customEqPresets,
@@ -266,6 +272,7 @@ export function useMusicBackupAndAnalytics({
           setVisualizerEnabled,
           applyEqualizerSettings,
           setAiEnabled,
+          setAutoEqEnabled,
           setIptvSettings,
           onIptvRestored,
         });
@@ -290,6 +297,7 @@ export function useMusicBackupAndAnalytics({
     onIptvRestored,
     setAiEnabled,
     setAudioRoutePreference,
+    setAutoEqEnabled,
     setCrossfadeCurve,
     setCrossfadeSeconds,
     setCustomEqPresets,

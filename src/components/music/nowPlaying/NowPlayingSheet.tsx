@@ -74,6 +74,9 @@ export function NowPlayingSheet({
   onGoToAlbum,
   onOpenTrackOptions,
   onOpenDrivingMode,
+  onPlaySimilarRadio,
+  onPreviewHook,
+  onApplyAiEq,
   onNotice,
 }: {
   visible: boolean;
@@ -138,6 +141,9 @@ export function NowPlayingSheet({
   onGoToAlbum?: (track: Track) => void;
   onOpenTrackOptions?: (track: Track) => void;
   onOpenDrivingMode?: () => void;
+  onPlaySimilarRadio?: () => void;
+  onPreviewHook?: () => void;
+  onApplyAiEq?: () => void;
   onNotice?: (message: string) => void;
 }) {
   const [showLyrics, setShowLyrics] = useState(false);
@@ -569,6 +575,9 @@ export function NowPlayingSheet({
             onToggleVisualizer={onToggleVisualizer}
             onToggleRememberPosition={onToggleRememberPosition}
             onSkipIntervalChange={onSkipIntervalChange}
+            onPlaySimilarRadio={onPlaySimilarRadio}
+            onPreviewHook={onPreviewHook}
+            onApplyAiEq={onApplyAiEq}
           />
 
           <NowPlayingLyricsAndBookmarks

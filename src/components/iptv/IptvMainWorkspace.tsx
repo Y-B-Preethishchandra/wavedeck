@@ -66,6 +66,7 @@ export function IptvMainWorkspace({
   onVlcSnapshot,
   onScheduleDvr,
   onPickExternalSubtitle,
+  onLoadHlsSidecarSubtitles,
   onClearExternalSubtitle,
   onPlayUpNext,
   onDismissUpNext,
@@ -124,6 +125,7 @@ export function IptvMainWorkspace({
   onVlcSnapshot: (event: { success: boolean; path?: string; error?: string }) => void;
   onScheduleDvr: (channel: Channel, programme: Programme) => void;
   onPickExternalSubtitle: () => void;
+  onLoadHlsSidecarSubtitles?: () => void;
   onClearExternalSubtitle: () => void;
   onPlayUpNext: () => void;
   onDismissUpNext: () => void;
@@ -295,6 +297,7 @@ export function IptvMainWorkspace({
             setVlcTextTrackId={engine.setVlcTextTrackId}
             externalSubtitleLabel={ui.externalSubtitles?.label}
             onPickExternalSubtitle={onPickExternalSubtitle}
+            onLoadHlsSidecarSubtitles={onLoadHlsSidecarSubtitles}
             onClearExternalSubtitle={onClearExternalSubtitle}
             vlcAudioTracks={engine.vlcAudioTracks}
             vlcAudioTrackId={engine.vlcAudioTrackId}
@@ -386,6 +389,13 @@ export function IptvMainWorkspace({
                 delete next[key];
                 updateSettings({ vodResumePositions: next });
               }}
+              aiCategoryCounts={view.aiCategoryCounts}
+              aiCategoryFilter={view.aiCategoryFilter}
+              onSelectAiCategory={view.setAiCategoryFilter}
+              mirrorClusteringEnabled={view.mirrorClusteringEnabled}
+              onToggleMirrorClustering={() =>
+                view.setMirrorClusteringEnabled((prev) => !prev)
+              }
             />
           </>
         ) : null}

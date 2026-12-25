@@ -39,6 +39,7 @@ interface MusicSettingsViewProps {
   analyticsRange: 'all' | 'month' | 'week';
   duplicateGroupCount: number;
   aiEnabled: boolean;
+  autoEqEnabled?: boolean;
   aiSettingsReady: boolean;
   aiAnalyzedCount: number;
   aiFailedCount: number;
@@ -78,6 +79,7 @@ interface MusicSettingsViewProps {
   onImportLibraryBackup: () => void;
   onOpenDuplicateReview: () => void;
   onToggleAiFeatures: () => void;
+  onToggleAutoEq?: () => void;
   onRetryFailedAiAnalysis: () => void;
   onReanalyzeAllTracks: () => void;
   onImportSongs: () => void;
@@ -118,6 +120,7 @@ export function MusicSettingsView({
   analyticsRange,
   duplicateGroupCount,
   aiEnabled,
+  autoEqEnabled = false,
   aiSettingsReady,
   aiAnalyzedCount,
   aiFailedCount,
@@ -157,6 +160,7 @@ export function MusicSettingsView({
   onImportLibraryBackup,
   onOpenDuplicateReview,
   onToggleAiFeatures,
+  onToggleAutoEq,
   onRetryFailedAiAnalysis,
   onReanalyzeAllTracks,
   onImportSongs,
@@ -498,6 +502,7 @@ export function MusicSettingsView({
           analyticsRange={analyticsRange}
           duplicateGroupCount={duplicateGroupCount}
           aiEnabled={aiEnabled}
+          autoEqEnabled={autoEqEnabled}
           aiSettingsReady={aiSettingsReady}
           aiAnalyzedCount={aiAnalyzedCount}
           aiFailedCount={aiFailedCount}
@@ -514,6 +519,7 @@ export function MusicSettingsView({
           onImportLibraryBackup={onImportLibraryBackup}
           onOpenDuplicateReview={onOpenDuplicateReview}
           onToggleAiFeatures={onToggleAiFeatures}
+          onToggleAutoEq={onToggleAutoEq}
           onRetryFailedAiAnalysis={onRetryFailedAiAnalysis}
           onReanalyzeAllTracks={onReanalyzeAllTracks}
         />

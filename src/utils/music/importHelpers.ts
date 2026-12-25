@@ -182,7 +182,8 @@ export function computeCombinedPreampGain(
   replayGainEnabled: boolean,
   eqSettings: EqualizerSettings,
 ): number {
-  const replayFactor = replayGainEnabled ? replayGainToLinear(track?.replayGainDb) : 1;
+  const effectiveReplayDb = track?.replayGainDb ?? track?.aiProfile?.estimatedLoudnessDb;
+  const replayFactor = replayGainEnabled ? replayGainToLinear(effectiveReplayDb) : 1;
   const manualPreampDb = eqSettings.enabled ? (eqSettings.preampDb ?? 0) : 0;
   const manualFactor = manualPreampDb !== 0 ? replayGainToLinear(manualPreampDb) : 1;
   return Math.max(0.05, Math.min(4, replayFactor * manualFactor));

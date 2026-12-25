@@ -67,6 +67,7 @@ export function QueueSheet({
   onJumpToTrack,
   onUndoQueueChange,
   canUndoQueueChange = false,
+  onSmoothOrderQueue,
   onSaveAsPlaylist,
 }: {
   visible: boolean;
@@ -87,6 +88,7 @@ export function QueueSheet({
   onJumpToTrack?: (track: Track, index: number) => void;
   onUndoQueueChange?: () => void;
   canUndoQueueChange?: boolean;
+  onSmoothOrderQueue?: () => void;
   onSaveAsPlaylist?: () => void;
 }) {
   const availableTracks = tracks.filter(
@@ -149,6 +151,16 @@ export function QueueSheet({
                   style={styles.queueAddButton}
                 >
                   <Text style={styles.queueAddButtonText}>UNDO</Text>
+                </Pressable>
+              )}
+              {!isAddingQueueTracks && playbackQueue.length >= 3 && onSmoothOrderQueue && (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Smoothly reorder queue by AI harmonic and energy flow"
+                  onPress={onSmoothOrderQueue}
+                  style={styles.queueAddButton}
+                >
+                  <Text style={styles.queueAddButtonText}>SMOOTH</Text>
                 </Pressable>
               )}
               {!isAddingQueueTracks && playbackQueue.length > 0 && onSaveAsPlaylist && (

@@ -1,3 +1,5 @@
+import { parseHlsMediaPlaylist } from "./hlsParser";
+
 export type SubtitleCue = {
   startSec: number;
   endSec: number;
@@ -81,4 +83,46 @@ export function findActiveSubtitleCue(
     }
   }
   return "";
+}
+
+/**
+ * Fetches sidecar WebVTT subtitle cues from an HLS master playlist when advertised
+ * via `#EXT-X-MEDIA:TYPE=SUBTITLES` and parses them for JS overlay & AI translation.
+ */
+export async function fetchHlsSidecarSubtitles(
+  streamUrl: string,
+  headers?: Record<string, string>,
+): Promise<{ label: string; uri: string; cues: SubtitleCue[] } | null> {
+  if (!/^https?:\/\//i.test(streamUrl)) return null;
+  const masterRes = await fetch(streamUrl, { headers });
+  if (!masterRes.ok) return null;
+  const masterText = await masterRes.text();
+  if (!masterText.includes("#EXTM3U")) return null;
+  const parsedMaster = parseHlsMediaPlaylist(masterText, streamUrl);
+  const track = parsedMaster.subtitleTracks[0];
+  if (!track) return null;
+
+  const subRes = await fetch(track.uri, { headers });
+  if (!subRes.ok) return null;
+  const subText = await subRes.text();
+  if (!subText.includes("#EXTM3U")) {
+    const cues = parseSubtitleText(subText);
+    return cues.length > 0 ? { label: track.name, uri: track.uri, cues } : null;
+  }
+
+  const parsedSub = parseHlsMediaPlaylist(subText, track.uri);
+  const allCues: SubtitleCue[] = [];
+  for (const seg of parsedSub.segments.slice(0, 8)) {
+    try {
+      const segRes = await fetch(seg.uri, { headers });
+      if (!segRes.ok) continue;
+      const segText = await segRes.text();
+      allCues.push(...parseSubtitleText(segText));
+    } catch {
+      // Skip individual failing subtitle segments
+    }
+  }
+  if (allCues.length === 0) return null;
+  allCues.sort((a, b) => a.startSec - b.startSec);
+  return { label: track.name, uri: track.uri, cues: allCues };
 }

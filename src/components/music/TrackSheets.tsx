@@ -106,6 +106,35 @@ export function TrackDetailsSheet({
                 </Text>
               </View>
             )}
+            {track?.aiProfile && (
+              <View style={styles.metadataRow}>
+                <Text style={styles.metadataLabel}>AI audio profile</Text>
+                <Text selectable style={styles.metadataValue}>
+                  {[
+                    track.aiProfile.detectedBpm !== undefined
+                      ? `${track.aiProfile.detectedBpm} BPM`
+                      : null,
+                    track.aiProfile.keyLabel ? `Key: ${track.aiProfile.keyLabel}` : null,
+                    track.aiProfile.energy !== undefined
+                      ? `Energy: ${Math.round(track.aiProfile.energy * 100)}%`
+                      : null,
+                    track.aiProfile.estimatedLoudnessDb !== undefined
+                      ? `Loudness adj: ${track.aiProfile.estimatedLoudnessDb > 0 ? '+' : ''}${track.aiProfile.estimatedLoudnessDb} dB`
+                      : null,
+                    track.aiProfile.recommendedEqPreset
+                      ? `Suggested EQ: ${track.aiProfile.recommendedEqPreset}`
+                      : null,
+                    track.aiProfile.isSpokenWord
+                      ? 'Spoken word'
+                      : track.aiProfile.isInstrumental
+                        ? 'Instrumental'
+                        : null,
+                  ]
+                    .filter(Boolean)
+                    .join(' · ')}
+                </Text>
+              </View>
+            )}
           </ScrollView>
         </SafeAreaView>
       </View>
@@ -121,6 +150,8 @@ export function TrackOptionsSheet({
   onRestore,
   onAddToQueue,
   onPlayNext,
+  onPlaySimilarRadio,
+  onPreviewHook,
   onToggleFavorite,
   onToggleRememberPosition,
   onOpenBookmarks,
@@ -138,6 +169,8 @@ export function TrackOptionsSheet({
   onRestore: () => void;
   onAddToQueue: () => void;
   onPlayNext?: () => void;
+  onPlaySimilarRadio?: () => void;
+  onPreviewHook?: () => void;
   onToggleFavorite?: () => void;
   onToggleRememberPosition?: () => void;
   onOpenBookmarks?: () => void;
@@ -179,6 +212,14 @@ export function TrackOptionsSheet({
             {onPlayNext && track?.unavailable !== true && (
               <Option label="Play next" styles={styles} onPress={onPlayNext} />
             )}
+            {onPlaySimilarRadio && track?.unavailable !== true && (
+              <Option label="Play similar radio (AI)" styles={styles} onPress={onPlaySimilarRadio} />
+            )}
+            {onPreviewHook &&
+              track?.unavailable !== true &&
+              track?.aiProfile?.highlightStartSec !== undefined && (
+                <Option label="Preview 20s highlight" styles={styles} onPress={onPreviewHook} />
+              )}
             {track?.unavailable !== true && (
               <Option label="Add to queue" styles={styles} onPress={onAddToQueue} />
             )}

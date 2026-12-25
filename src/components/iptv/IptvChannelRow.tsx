@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Image, Text, View } from "react-native";
 
 import type { StreamHealthStatus } from "../../constants/iptv";
+import type { ClusteredChannel } from "../../services/iptvAi/streamReliabilityAi";
 import type { IPTVStyles } from "../../styles/iptv/iptvStyles";
 import type { Channel, PlaylistSource } from "../../utils/iptv/playlist";
 import Pressable from "../common/TVFocusablePressable";
@@ -22,7 +23,7 @@ export function IptvChannelRow({
   onEditChannel,
   onOpenVodInfo,
 }: {
-  item: Channel;
+  item: ClusteredChannel;
   index: number;
   isFavoriteList: boolean;
   isFavorite: boolean;
@@ -106,7 +107,9 @@ export function IptvChannelRow({
               ? `Unreachable · ${item.group || "Stream"}`
               : health === "fallback-ok"
               ? `Backup reachable · ${item.group || "Stream"}`
-              : item.group || sources.find((source) => source.id === item.sourceId)?.name}
+              : `${item.group || sources.find((source) => source.id === item.sourceId)?.name || ""}${
+                  (item.mirrorCount ?? 1) > 1 ? ` · ${item.mirrorCount} feeds` : ""
+                }`}
           </Text>
         </View>
         <Text

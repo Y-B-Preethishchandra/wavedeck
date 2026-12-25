@@ -160,6 +160,7 @@ export function MusicWorkspace({ c }: MusicWorkspaceProps) {
               analyticsRange={backupAndAnalytics.analyticsRange}
               duplicateGroupCount={trackCrud.findDuplicateGroups().length}
               aiEnabled={aiSync.aiEnabled}
+              autoEqEnabled={aiSync.autoEqEnabled}
               aiSettingsReady={aiSync.aiSettingsReady}
               aiAnalyzedCount={aiSync.aiAnalyzedCount}
               aiFailedCount={aiSync.aiFailedCount}
@@ -208,6 +209,7 @@ export function MusicWorkspace({ c }: MusicWorkspaceProps) {
               onImportLibraryBackup={() => void backupAndAnalytics.importLibraryBackup()}
               onOpenDuplicateReview={trackCrud.openDuplicateReview}
               onToggleAiFeatures={() => void aiSync.toggleAiFeatures()}
+              onToggleAutoEq={() => void aiSync.toggleAutoEqEnabled()}
               onRetryFailedAiAnalysis={() => void aiSync.retryFailedAiAnalysis()}
               onReanalyzeAllTracks={() => void aiSync.reanalyzeAllTracks()}
               onImportSongs={() => void musicImport.importSongs()}

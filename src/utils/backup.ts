@@ -28,6 +28,7 @@ export type AppSettingsBackup = {
   visualizerEnabled?: boolean;
   equalizerSettings?: EqualizerSettings & { preampDb?: number };
   aiEnabled?: boolean;
+  autoEqEnabled?: boolean;
 };
 
 export type UnifiedAppBackup = {

@@ -186,10 +186,18 @@ export function useMusicPlaybackCallbacks({
         }
         listening.recordListeningStep(trackId, status.currentTime, status.duration);
 
+        const activeOutroTrim = Math.min(
+          4,
+          Math.max(0, getCurrentTrack()?.aiProfile?.outroSilenceSec ?? 0),
+        );
+        const triggerWindowSec =
+          crossfadeSeconds > 0
+            ? Math.min(status.duration * 0.5, crossfadeSeconds + activeOutroTrim)
+            : 0;
         if (
           crossfadeSeconds > 0 &&
           !crossfade.isCrossfadeTriggered() &&
-          status.duration - status.currentTime <= crossfadeSeconds &&
+          status.duration - status.currentTime <= triggerWindowSec &&
           !isRepeating &&
           !stopAfterCurrentTrackRef.current &&
           !abBounds

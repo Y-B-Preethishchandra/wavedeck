@@ -24,12 +24,13 @@ export type PlaybackStatusSnapshot = {
  */
 export function computeEffectiveTrackVolume(
   baseVolume: number,
-  track: Pick<Track, 'replayGainDb'> | null | undefined,
+  track: Pick<Track, 'replayGainDb' | 'aiProfile'> | null | undefined,
   replayGainEnabled: boolean,
 ): number {
   const clampedBase = Number.isFinite(baseVolume) ? Math.max(0, Math.min(1, baseVolume)) : 1;
   if (!replayGainEnabled || !track) return clampedBase;
-  const gain = replayGainToLinear(track.replayGainDb);
+  const gainDb = track.replayGainDb ?? track.aiProfile?.estimatedLoudnessDb;
+  const gain = replayGainToLinear(gainDb);
   return Math.max(0, Math.min(1, clampedBase * gain));
 }
 

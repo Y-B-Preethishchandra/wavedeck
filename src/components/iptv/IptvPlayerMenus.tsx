@@ -6,6 +6,7 @@ import type {
   PlayerSettings,
   SubtitleBackgroundMode,
   SubtitleFontSize,
+  SubtitleTranslateTarget,
   VideoAspectRatioPreset,
   VideoContentFitMode,
   VlcNetworkCachingMs,
@@ -28,6 +29,7 @@ export function IptvPlayerMenus({
   setVlcTextTrackId,
   externalSubtitleLabel,
   onPickExternalSubtitle,
+  onLoadHlsSidecarSubtitles,
   onClearExternalSubtitle,
   vlcAudioTracks,
   vlcAudioTrackId,
@@ -57,6 +59,7 @@ export function IptvPlayerMenus({
   setVlcTextTrackId: (id: number | undefined) => void;
   externalSubtitleLabel?: string;
   onPickExternalSubtitle?: () => void;
+  onLoadHlsSidecarSubtitles?: () => void;
   onClearExternalSubtitle?: () => void;
   vlcAudioTracks: { id: number; name: string }[];
   vlcAudioTrackId: number | undefined;
@@ -150,6 +153,16 @@ export function IptvPlayerMenus({
               <Text style={styles.playerMenuOptionText}>
                 {externalSubtitleLabel ? `📄 ${externalSubtitleLabel}` : "+ Load .SRT / .VTT"}
               </Text>
+            </Pressable>
+          ) : null}
+          {onLoadHlsSidecarSubtitles ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Load HLS stream WebVTT subtitles"
+              onPress={onLoadHlsSidecarSubtitles}
+              style={styles.playerMenuOption}
+            >
+              <Text style={styles.playerMenuOptionText}>Load HLS VTT</Text>
             </Pressable>
           ) : null}
           {externalSubtitleLabel && onClearExternalSubtitle ? (
@@ -314,6 +327,44 @@ export function IptvPlayerMenus({
             </Pressable>
           ))}
         </View>
+        <Text style={[styles.playerMenuTitle, { marginTop: 10 }]}>
+          ON-DEVICE AI SUBTITLE TRANSLATE
+        </Text>
+        <View style={styles.playerMenuOptions}>
+          {([
+            ["off", "Off"],
+            ["en", "EN"],
+            ["es", "ES"],
+            ["fr", "FR"],
+            ["de", "DE"],
+            ["pt", "PT"],
+            ["it", "IT"],
+          ] as [SubtitleTranslateTarget, string][]).map(([code, label]) => {
+            const selected = (settings.aiSubtitleTranslateLang ?? "off") === code;
+            return (
+              <Pressable
+                key={code}
+                accessibilityRole="button"
+                accessibilityLabel={`Translate subtitles to ${label}`}
+                accessibilityState={{ selected }}
+                onPress={() => onUpdateSettings({ aiSubtitleTranslateLang: code })}
+                style={[styles.playerMenuOption, selected && styles.playerMenuOptionSelected]}
+              >
+                <Text
+                  style={[
+                    styles.playerMenuOptionText,
+                    selected && styles.playerMenuOptionTextSelected,
+                  ]}
+                >
+                  {label}
+                </Text>
+              </Pressable>
+            );
+          })}
+        </View>
+        <Text style={[styles.subtitleUnavailable, { marginTop: 6 }]}>
+          Translates loaded .SRT/.VTT cues on-device using browser AI when supported or the built-in offline lexicon.
+        </Text>
       </View>
     );
   }

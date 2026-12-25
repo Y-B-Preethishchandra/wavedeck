@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import { Modal, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 
 import type { IPTVColors, LoadedGuide } from "../../../constants/iptv";
+import { suggestGuideChannelMatches } from "../../../services/iptvAi/epgMatcherAi";
 import type { IPTVStyles } from "../../../styles/iptv/iptvStyles";
 import type { Channel } from "../../../utils/iptv/playlist";
 import Pressable from "../../common/TVFocusablePressable";
@@ -30,6 +31,12 @@ export function EpgMatchModal({
   onClose: () => void;
 }) {
   const [query, setQuery] = useState("");
+
+  const aiSuggestions = useMemo(() => {
+    if (!channel || loadedGuides.length === 0) return [];
+    const allGuideChannels = loadedGuides.flatMap((g) => g.channels);
+    return suggestGuideChannelMatches(channel, allGuideChannels, 4);
+  }, [channel, loadedGuides]);
 
   const options = useMemo(() => {
     const q = query.trim().toLocaleLowerCase();
@@ -118,6 +125,48 @@ export function EpgMatchModal({
           ) : null}
 
           <ScrollView style={styles.filterOptionList} keyboardShouldPersistTaps="handled">
+            {!query.trim() && aiSuggestions.length > 0 ? (
+              <View style={{ marginBottom: 10 }}>
+                <Text style={[styles.sectionEyebrow, { marginBottom: 6 }]}>
+                  AI SUGGESTED MATCHES
+                </Text>
+                {aiSuggestions.map((s) => {
+                  const selected = currentOverrideKey === s.key;
+                  return (
+                    <Pressable
+                      key={`ai:${s.key}`}
+                      accessibilityRole="button"
+                      accessibilityLabel={`AI suggested match ${s.guideChannel.name}`}
+                      accessibilityState={{ selected }}
+                      onPress={() => {
+                        onSelectGuideChannel(channel.id, s.key);
+                        onClose();
+                      }}
+                      style={[
+                        styles.filterOptionRow,
+                        selected && styles.filterOptionRowSelected,
+                      ]}
+                    >
+                      <View style={{ flex: 1, minWidth: 0, paddingRight: 10 }}>
+                        <Text
+                          numberOfLines={1}
+                          style={[
+                            styles.filterOptionText,
+                            selected && styles.filterOptionTextSelected,
+                          ]}
+                        >
+                          ✦ {s.guideChannel.name}
+                        </Text>
+                        <Text numberOfLines={1} style={styles.channelMeta}>
+                          {Math.round(s.confidence * 100)}% match · {s.reason} · ID: {s.guideChannel.id}
+                        </Text>
+                      </View>
+                      {selected ? <Text style={styles.filterOptionCheck}>✓</Text> : null}
+                    </Pressable>
+                  );
+                })}
+              </View>
+            ) : null}
             {options.length > 0 ? (
               options.map((opt) => {
                 const selected = currentOverrideKey === opt.key;

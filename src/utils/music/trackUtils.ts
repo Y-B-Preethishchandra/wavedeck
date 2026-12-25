@@ -185,6 +185,52 @@ const finiteNonNegative = (item: unknown): item is number =>
 const optionalFiniteNonNegative = (item: unknown): item is number | undefined =>
   item === undefined || finiteNonNegative(item);
 
+const optionalBoundedNumber = (
+  item: unknown,
+  min: number,
+  max: number,
+): boolean =>
+  item === undefined ||
+  (typeof item === 'number' && Number.isFinite(item) && item >= min && item <= max);
+
+export function isValidMusicAiProfile(value: unknown): boolean {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
+  const profile = value as Record<string, unknown>;
+  if (!optionalBoundedNumber(profile.detectedBpm, 1, 300)) return false;
+  if (!optionalBoundedNumber(profile.estimatedLoudnessDb, -30, 24)) return false;
+  if (!optionalBoundedNumber(profile.energy, 0, 1)) return false;
+  if (!optionalBoundedNumber(profile.brightness, 0, 1)) return false;
+  if (!optionalBoundedNumber(profile.bassRatio, 0, 1)) return false;
+  if (!optionalBoundedNumber(profile.midRatio, 0, 1)) return false;
+  if (!optionalBoundedNumber(profile.trebleRatio, 0, 1)) return false;
+  if (profile.keyLabel !== undefined && typeof profile.keyLabel !== 'string') return false;
+  if (!optionalBoundedNumber(profile.keyIndex, 0, 23)) return false;
+  if (profile.recommendedEqPreset !== undefined && typeof profile.recommendedEqPreset !== 'string') {
+    return false;
+  }
+  if (profile.isSpokenWord !== undefined && typeof profile.isSpokenWord !== 'boolean') return false;
+  if (profile.isInstrumental !== undefined && typeof profile.isInstrumental !== 'boolean') {
+    return false;
+  }
+  if (!optionalBoundedNumber(profile.speechScore, 0, 1)) return false;
+  if (!optionalBoundedNumber(profile.musicScore, 0, 1)) return false;
+  if (!optionalFiniteNonNegative(profile.introSilenceSec)) return false;
+  if (!optionalFiniteNonNegative(profile.outroSilenceSec)) return false;
+  if (!optionalFiniteNonNegative(profile.highlightStartSec)) return false;
+  if (profile.audioFingerprint !== undefined && typeof profile.audioFingerprint !== 'string') {
+    return false;
+  }
+  if (
+    profile.embedding !== undefined &&
+    (!Array.isArray(profile.embedding) ||
+      profile.embedding.length > 256 ||
+      !profile.embedding.every((v) => typeof v === 'number' && Number.isFinite(v)))
+  ) {
+    return false;
+  }
+  return true;
+}
+
 export function isTrack(value: unknown): value is Track {
   if (typeof value !== 'object' || value === null) return false;
   const track = value as Partial<Track>;
@@ -254,6 +300,7 @@ export function isTrack(value: unknown): value is Track {
             Number.isFinite(tag.score) &&
             tag.score >= 0,
         ))) &&
+    (track.aiProfile === undefined || isValidMusicAiProfile(track.aiProfile)) &&
     optionalFiniteNonNegative(track.aiAnalyzedAt) &&
     optionalFiniteNonNegative(track.aiAnalysisVersion) &&
     (track.aiError === undefined || typeof track.aiError === 'string') &&

@@ -19,6 +19,7 @@ import { useIptvPlayerEngine } from "../../hooks/iptv/useIptvPlayerEngine";
 import { useIptvRemindersAndHealth } from "../../hooks/iptv/useIptvRemindersAndHealth";
 import { useIptvSources } from "../../hooks/iptv/useIptvSources";
 import { useIptvUiState } from "../../hooks/iptv/useIptvUiState";
+import { autoLinkHighConfidenceEpgMatches } from "../../services/iptvAi/epgMatcherAi";
 import {
   type DvrRecording,
   type PlayerSettings,
@@ -26,10 +27,10 @@ import {
 } from "../../services/storage/iptvStorage";
 import { createIptvStyles } from "../../styles/iptv/iptvStyles";
 import { saveTextExportFile } from "../../utils/iptv/dvrRecorder";
-import type { Programme } from "../../utils/iptv/guide";
+import { findGuideChannelMatches, type Programme } from "../../utils/iptv/guide";
 import type { Channel, PlaylistSource } from "../../utils/iptv/playlist";
 import { exportChannelsToM3u } from "../../utils/iptv/playlistExport";
-import { parseSubtitleText } from "../../utils/iptv/subtitles";
+import { fetchHlsSidecarSubtitles, parseSubtitleText } from "../../utils/iptv/subtitles";
 import { isNativePlayerUrl, resolveChannelHeaders } from "../../utils/iptv/videoSource";
 import { fetchXtreamSeriesEpisodes, type XtreamEpisodeItem } from "../../utils/iptv/xtream";
 import { isPickerCancelled } from "../../utils/music/musicUtils";
@@ -351,24 +352,39 @@ export default function IPTVScreen({
     return () => clearTimeout(timer);
   }, [playSeriesEpisode, ui, ui.upNextPrompt]);
 
+  const effectiveSelectedChannel = useMemo(() => {
+    const base = selections.selectedChannel;
+    if (!base || ui.catchupPlayback || ui.activeEpisodePlayback) return base;
+    const clustered = view.clusteredChannelById?.get(base.id);
+    if (!clustered?.fallbackUrls?.length) return base;
+    const mergedFallbacks = [
+      ...(base.fallbackUrls ?? []),
+      ...clustered.fallbackUrls,
+    ].filter((u, idx, arr) => u !== base.url && arr.indexOf(u) === idx);
+    return {
+      ...base,
+      fallbackUrls: mergedFallbacks.length > 0 ? mergedFallbacks : base.fallbackUrls,
+    };
+  }, [selections.selectedChannel, ui.activeEpisodePlayback, ui.catchupPlayback, view.clusteredChannelById]);
+
   const isPlaybackActiveHere =
     !ui.multiViewEnabled &&
     (active ||
       (ui.keepPlayingAcrossTabs &&
-        Boolean(selections.selectedChannel) &&
-        !selections.selectedChannel?.streamError));
-  const selectedSourceKey = selections.selectedChannel
+        Boolean(effectiveSelectedChannel) &&
+        !effectiveSelectedChannel?.streamError));
+  const selectedSourceKey = effectiveSelectedChannel
     ? JSON.stringify([
-        selections.selectedChannel.id,
-        selections.selectedChannel.url,
-        selections.selectedChannel.fallbackUrls ?? [],
+        effectiveSelectedChannel.id,
+        effectiveSelectedChannel.url,
+        effectiveSelectedChannel.fallbackUrls ?? [],
       ])
     : null;
 
   const engine = useIptvPlayerEngine({
     active,
     isOffline,
-    selectedChannel: selections.selectedChannel,
+    selectedChannel: effectiveSelectedChannel,
     selectedSourceKey,
     sourceCustomHeaders: activeSourceCustomHeaders,
     defaultUserAgent: settings.defaultUserAgent,
@@ -396,7 +412,7 @@ export default function IPTVScreen({
     isAndroidTv,
     playerRef: engine.playerRef,
     videoViewRef: engine.videoViewRef,
-    selectedChannel: selections.selectedChannel,
+    selectedChannel: effectiveSelectedChannel,
     isUsingVlc: engine.isUsingVlc,
     isPlaying: engine.isPlaying,
     isCasting: ui.isCasting,
@@ -476,8 +492,21 @@ export default function IPTVScreen({
     [dvr],
   );
 
+  const pendingDvrSeekRef = useRef<number | null>(null);
+  const { seekBy } = engine;
+  useEffect(() => {
+    const targetSec = pendingDvrSeekRef.current;
+    if (targetSec === null || !ui.catchupPlayback) return;
+    const ready = engine.isUsingVlc
+      ? engine.vlcDuration > 0
+      : engine.status === "readyToPlay";
+    if (!ready) return;
+    pendingDvrSeekRef.current = null;
+    if (targetSec > 0) seekBy(targetSec);
+  }, [engine.isUsingVlc, engine.status, engine.vlcDuration, seekBy, ui.catchupPlayback]);
+
   const handlePlayRecording = useCallback(
-    (rec: DvrRecording) => {
+    (rec: DvrRecording, startSec?: number) => {
       if (!rec.fileUri) return;
       const targetChannelId =
         selections.accessibleChannels.find((c) => c.id === rec.channelId)?.id ??
@@ -486,6 +515,10 @@ export default function IPTVScreen({
         ui.setError("Select or import a playlist channel to play back DVR recordings.");
         return;
       }
+      pendingDvrSeekRef.current =
+        typeof startSec === "number" && Number.isFinite(startSec) && startSec > 0
+          ? startSec
+          : null;
       updateSettings({ selectedChannelId: targetChannelId });
       ui.setActiveEpisodePlayback(null);
       ui.setCatchupPlayback({
@@ -493,7 +526,11 @@ export default function IPTVScreen({
         title: `DVR: ${rec.title}`,
         url: rec.fileUri,
       });
-      ui.setNotice(`Playing DVR recording: ${rec.title}`);
+      ui.setNotice(
+        startSec && startSec > 0
+          ? `Playing DVR recording "${rec.title}" from ${Math.floor(startSec)}s`
+          : `Playing DVR recording: ${rec.title}`,
+      );
     },
     [selections.accessibleChannels, ui, updateSettings],
   );
@@ -520,6 +557,28 @@ export default function IPTVScreen({
       );
     }
   }, [ui]);
+
+  const handleLoadHlsSidecarSubtitles = useCallback(async () => {
+    const ch = selections.selectedChannel;
+    if (!ch) return;
+    const targetUrl = engine.activeStreamUrl ?? ch.url;
+    try {
+      const headers = resolveChannelHeaders(
+        ch,
+        sources.find((s) => s.id === ch.sourceId)?.customHeaders,
+        settingsRef.current.defaultUserAgent,
+      ).headers;
+      const loaded = await fetchHlsSidecarSubtitles(targetUrl, headers);
+      if (!loaded) {
+        ui.setNotice("No sidecar WebVTT subtitle tracks advertised in this HLS manifest.");
+        return;
+      }
+      ui.setExternalSubtitles(loaded);
+      ui.setNotice(`Loaded ${loaded.cues.length} HLS VTT cues (${loaded.label}).`);
+    } catch {
+      ui.setError("Could not fetch HLS VTT subtitles (blocked by CORS or stream error).");
+    }
+  }, [engine.activeStreamUrl, selections.selectedChannel, sources, ui]);
 
   const handleExportM3u = useCallback(
     async (excludeDead: boolean, liveOnly = false) => {
@@ -554,6 +613,30 @@ export default function IPTVScreen({
     },
     [selections.accessibleChannels, streamHealthByChannelId, ui, view.visibleChannels],
   );
+
+  const handleAutoMatchEpg = useCallback(() => {
+    const allGuideChannels = loadedGuides.flatMap((g) => g.channels);
+    if (allGuideChannels.length === 0) {
+      ui.setNotice("Add an XMLTV guide source first before auto-matching.");
+      return;
+    }
+    const existingOverrides = settingsRef.current.channelEpgOverrides ?? {};
+    const { nextOverrides, linkedCount } = autoLinkHighConfidenceEpgMatches(
+      selections.accessibleChannels,
+      allGuideChannels,
+      existingOverrides,
+      (ch) =>
+        findGuideChannelMatches(ch, allGuideChannels, existingOverrides).matchType !== "none",
+    );
+    if (linkedCount === 0) {
+      ui.setNotice("No new high-confidence EPG matches found.");
+      return;
+    }
+    updateSettings({ channelEpgOverrides: nextOverrides });
+    ui.setNotice(
+      `AI linked ${linkedCount} ${linkedCount === 1 ? "channel" : "channels"} to XMLTV guides.`,
+    );
+  }, [loadedGuides, selections.accessibleChannels, ui, updateSettings]);
 
   const handleToggleMultiView = useCallback(() => {
     ui.setMultiViewEnabled((prev) => {
@@ -636,7 +719,7 @@ export default function IPTVScreen({
             engine={engine}
             controls={controls}
             view={view}
-            selectedChannel={selections.selectedChannel}
+            selectedChannel={effectiveSelectedChannel}
             allChannels={selections.allChannels}
             accessibleChannels={selections.accessibleChannels}
             accessibleChannelsCount={selections.accessibleChannels.length}
@@ -660,6 +743,12 @@ export default function IPTVScreen({
             }}
             onScheduleDvr={handleScheduleDvr}
             onPickExternalSubtitle={() => void handlePickExternalSubtitle()}
+            onLoadHlsSidecarSubtitles={
+              selections.selectedChannel &&
+              /\.m3u8(?:\?|$)/i.test(engine.activeStreamUrl ?? selections.selectedChannel.url)
+                ? () => void handleLoadHlsSidecarSubtitles()
+                : undefined
+            }
             onClearExternalSubtitle={() => ui.setExternalSubtitles(null)}
             onPlayUpNext={() => {
               if (!ui.upNextPrompt) return;
@@ -726,6 +815,8 @@ export default function IPTVScreen({
         recordings={dvr.recordings}
         onDeleteRecording={dvr.deleteRecording}
         onPlayRecording={handlePlayRecording}
+        onAnalyzeRecording={(id) => void dvr.analyzeRecordingChapters(id)}
+        onAutoMatchEpg={handleAutoMatchEpg}
         onScheduleDvr={handleScheduleDvr}
         onExportM3u={(excludeDead) => void handleExportM3u(excludeDead, false)}
         onExportLiveOnlyM3u={() => void handleExportM3u(false, true)}
@@ -737,6 +828,7 @@ export default function IPTVScreen({
         onAddSource={addSource}
         filteredLiveProgrammes={view.filteredLiveProgrammes}
         scheduleSearchResults={view.scheduleSearchResults}
+        recommendedProgrammes={view.recommendedProgrammes}
         watchlistMatches={view.watchlistMatches}
         nowMs={view.nowMs}
         effectiveGroupFilter={view.effectiveGroupFilter}

@@ -65,8 +65,15 @@ export function DuplicateReviewModal({
               const groupKey = group.map((track) => track.id).join('|');
               const isResolving = resolvingGroupKeys.has(groupKey);
               const recommended = pickBestDuplicateKeeper(group);
+              const isAudioFingerprintMatch =
+                new Set(group.map((t) => t.sourceUri ?? t.title)).size > 1;
               return (
                 <View key={groupKey} style={styles.trackCard}>
+                  {isAudioFingerprintMatch && (
+                    <Text style={[styles.eyebrow, { marginBottom: 6 }]}>
+                      AI AUDIO FINGERPRINT MATCH
+                    </Text>
+                  )}
                   {group.map((track) => (
                     <View key={track.id} style={styles.trackRow}>
                       <View style={styles.trackInfo}>

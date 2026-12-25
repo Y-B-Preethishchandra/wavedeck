@@ -2,6 +2,25 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Platform } from "react-native";
 
 import type { ChannelFilterPicker, LoadedGuide } from "../../constants/iptv";
+import {
+  type AiChannelCategory,
+  buildAiChannelCategoryMap,
+} from "../../services/iptvAi/channelClassifierAi";
+import {
+  parseNaturalChannelQuery,
+  semanticSearchProgrammes,
+} from "../../services/iptvAi/epgSearchAi";
+import {
+  loadWatchHabits,
+  type RecommendedProgrammeEntry,
+  recordIptvWatchHabit,
+  recommendProgrammesForUser,
+  type WatchHabitEvent,
+} from "../../services/iptvAi/iptvHabitAi";
+import {
+  type ClusteredChannel,
+  clusterMirrorChannels,
+} from "../../services/iptvAi/streamReliabilityAi";
 import type { PlayerSettings } from "../../services/storage/iptvStorage";
 import type { ChannelSortOrder } from "../../utils/iptv/channelFilters";
 import {
@@ -59,7 +78,10 @@ export function useIptvChannelView({
   const [groupOptions, setGroupOptions] = useState<string[]>([]);
   const [countryOptions, setCountryOptions] = useState<string[]>([]);
   const [languageOptions, setLanguageOptions] = useState<string[]>([]);
-  const [visibleChannels, setVisibleChannels] = useState<Channel[]>([]);
+  const [visibleChannels, setVisibleChannels] = useState<ClusteredChannel[]>([]);
+  const [aiCategoryFilter, setAiCategoryFilter] = useState<AiChannelCategory | null>(null);
+  const [mirrorClusteringEnabled, setMirrorClusteringEnabled] = useState(false);
+  const [watchHabits, setWatchHabits] = useState<WatchHabitEvent[]>([]);
   const [channelNumberInput, setChannelNumberInput] = useState("");
   const [numericZapOsd, setNumericZapOsd] = useState("");
   const [nowMs, setNowMs] = useState(() => Date.now());
@@ -72,6 +94,16 @@ export function useIptvChannelView({
       setNowMs(Date.now());
     }, 30_000);
     return () => clearInterval(interval);
+  }, []);
+
+  useEffect(() => {
+    let mounted = true;
+    void loadWatchHabits().then((loaded) => {
+      if (mounted) setWatchHabits(loaded);
+    });
+    return () => {
+      mounted = false;
+    };
   }, []);
 
   const effectiveGroupFilter = useMemo(
@@ -112,17 +144,82 @@ export function useIptvChannelView({
   }, [accessibleChannels]);
 
   const mediaFilteredChannels = useMemo(() => {
-    if (mediaTypeFilter === "all") return accessibleChannels;
-    return accessibleChannels.filter(
-      (channel) => (channel.mediaType ?? "live") === mediaTypeFilter,
-    );
-  }, [accessibleChannels, mediaTypeFilter]);
+    const base =
+      mediaTypeFilter === "all"
+        ? accessibleChannels
+        : accessibleChannels.filter(
+            (channel) => (channel.mediaType ?? "live") === mediaTypeFilter,
+          );
+    return mirrorClusteringEnabled ? clusterMirrorChannels(base) : base;
+  }, [accessibleChannels, mediaTypeFilter, mirrorClusteringEnabled]);
+
+  const clusteredChannelById = useMemo(() => {
+    if (!mirrorClusteringEnabled) return null;
+    return new Map(mediaFilteredChannels.map((ch) => [ch.id, ch]));
+  }, [mediaFilteredChannels, mirrorClusteringEnabled]);
+
+  const liveProgrammesNow = useMemo<LiveProgrammeEntry[]>(
+    () =>
+      getLiveProgrammesNow(
+        loadedGuides,
+        accessibleChannels,
+        nowMs,
+        settings.channelEpgOverrides,
+      ),
+    [accessibleChannels, loadedGuides, nowMs, settings.channelEpgOverrides],
+  );
+
+  const liveProgrammeByChannelId = useMemo(() => {
+    const map = new Map<string, { title?: string; description?: string }>();
+    for (const entry of liveProgrammesNow) {
+      map.set(entry.channel.id, {
+        title: entry.programme.title,
+        description: entry.programme.description,
+      });
+    }
+    return map;
+  }, [liveProgrammesNow]);
+
+  const { byChannelId: aiCategoryByChannelId, categoryCounts: aiCategoryCounts } = useMemo(
+    () =>
+      settings.aiChannelCategorizeEnabled !== false
+        ? buildAiChannelCategoryMap(mediaFilteredChannels, liveProgrammeByChannelId)
+        : { byChannelId: new Map(), categoryCounts: [] },
+    [liveProgrammeByChannelId, mediaFilteredChannels, settings.aiChannelCategorizeEnabled],
+  );
+
+  const parsedChannelIntent = useMemo(
+    () =>
+      settings.aiChannelCategorizeEnabled !== false
+        ? parseNaturalChannelQuery(settings.search)
+        : { residualQuery: settings.search.trim(), hasIntent: false },
+    [settings.aiChannelCategorizeEnabled, settings.search],
+  );
+
+  const enrichedChannels = useMemo(() => {
+    if (settings.aiChannelCategorizeEnabled === false) return mediaFilteredChannels;
+    return mediaFilteredChannels.map((channel) => {
+      const cls = aiCategoryByChannelId.get(channel.id);
+      if (!cls) return channel;
+      const needsCountry = !channel.country && cls.inferredCountry;
+      const needsLanguage = !channel.language && cls.inferredLanguage;
+      if (!needsCountry && !needsLanguage) return channel;
+      return {
+        ...channel,
+        ...(needsCountry ? { country: cls.inferredCountry } : {}),
+        ...(needsLanguage ? { language: cls.inferredLanguage } : {}),
+      };
+    });
+  }, [aiCategoryByChannelId, mediaFilteredChannels, settings.aiChannelCategorizeEnabled]);
 
   useEffect(() => {
     let cancelled = false;
+    const effectiveQuery = parsedChannelIntent.hasIntent
+      ? parsedChannelIntent.residualQuery
+      : settings.search;
     const timeout = setTimeout(() => {
-      void processChannelView(mediaFilteredChannels, settings.activeSourceId, {
-        query: settings.search,
+      void processChannelView(enrichedChannels, settings.activeSourceId, {
+        query: effectiveQuery,
         group: effectiveGroupFilter,
         country: effectiveCountryFilter,
         language: effectiveLanguageFilter,
@@ -134,7 +231,37 @@ export function useIptvChannelView({
           setGroupOptions(view.groupOptions);
           setCountryOptions(view.countryOptions);
           setLanguageOptions(view.languageOptions);
-          setVisibleChannels(view.visibleChannels);
+          let nextVisible = view.visibleChannels;
+          if (parsedChannelIntent.hasIntent) {
+            nextVisible = nextVisible.filter((ch) => {
+              const cls = aiCategoryByChannelId.get(ch.id);
+              if (parsedChannelIntent.category && cls?.category !== parsedChannelIntent.category) {
+                return false;
+              }
+              if (parsedChannelIntent.language) {
+                const lang = (ch.language ?? cls?.inferredLanguage ?? "").toLocaleLowerCase();
+                if (!lang.includes(parsedChannelIntent.language.toLocaleLowerCase())) {
+                  return false;
+                }
+              }
+              if (parsedChannelIntent.country) {
+                const ctry = (ch.country ?? cls?.inferredCountry ?? "").toLocaleLowerCase();
+                if (!ctry.includes(parsedChannelIntent.country.toLocaleLowerCase())) {
+                  return false;
+                }
+              }
+              if (parsedChannelIntent.liveOnly && (ch.mediaType ?? "live") !== "live") {
+                return false;
+              }
+              return true;
+            });
+          }
+          if (aiCategoryFilter && settings.aiChannelCategorizeEnabled !== false) {
+            nextVisible = nextVisible.filter(
+              (ch) => aiCategoryByChannelId.get(ch.id)?.category === aiCategoryFilter,
+            );
+          }
+          setVisibleChannels(nextVisible);
         })
         .catch((processingError: unknown) => {
           if (cancelled) return;
@@ -150,13 +277,17 @@ export function useIptvChannelView({
       clearTimeout(timeout);
     };
   }, [
+    aiCategoryByChannelId,
+    aiCategoryFilter,
     channelSortOrder,
     effectiveCountryFilter,
     effectiveGroupFilter,
     effectiveLanguageFilter,
-    mediaFilteredChannels,
+    enrichedChannels,
+    parsedChannelIntent,
     setError,
     settings.activeSourceId,
+    settings.aiChannelCategorizeEnabled,
     settings.hiddenGroups,
     settings.search,
   ]);
@@ -184,37 +315,73 @@ export function useIptvChannelView({
       .slice(0, 4);
   }, [guideMatchResolution, loadedGuides, nowMs, selectedChannel]);
 
-  const liveProgrammesNow = useMemo<LiveProgrammeEntry[]>(
-    () =>
-      getLiveProgrammesNow(
-        loadedGuides,
-        accessibleChannels,
-        nowMs,
-        settings.channelEpgOverrides,
-      ),
-    [accessibleChannels, loadedGuides, nowMs, settings.channelEpgOverrides],
-  );
+  const currentProgrammeTitle = programmeGuide[0]?.title;
+  useEffect(() => {
+    if (!active || !selectedChannel || selectedChannel.streamError) return;
+    const timer = setTimeout(() => {
+      void recordIptvWatchHabit({
+        channelId: selectedChannel.id,
+        channelName: selectedChannel.name,
+        group: selectedChannel.group,
+        programmeTitle: currentProgrammeTitle,
+      }).then((next) => setWatchHabits(next));
+    }, 2_500);
+    return () => clearTimeout(timer);
+  }, [active, currentProgrammeTitle, selectedChannel]);
+
   const filteredLiveProgrammes = useMemo(() => {
     const query = whatsOnQuery.trim().toLocaleLowerCase();
     if (!query) return liveProgrammesNow;
-    return liveProgrammesNow.filter(
+    const exact = liveProgrammesNow.filter(
       ({ channel, programme }) =>
         programme.title.toLocaleLowerCase().includes(query) ||
         channel.name.toLocaleLowerCase().includes(query) ||
         (channel.group?.toLocaleLowerCase().includes(query) ?? false) ||
         (programme.description?.toLocaleLowerCase().includes(query) ?? false),
     );
+    if (exact.length > 0) return exact;
+    return semanticSearchProgrammes(query, liveProgrammesNow, 60);
   }, [liveProgrammesNow, whatsOnQuery]);
 
-  const scheduleSearchResults = useMemo<ScheduleSearchEntry[]>(
-    () =>
-      searchProgrammesSchedule(loadedGuides, accessibleChannels, {
-        query: whatsOnQuery,
-        channelEpgOverrides: settings.channelEpgOverrides,
-        now: nowMs,
-      }),
-    [accessibleChannels, loadedGuides, nowMs, settings.channelEpgOverrides, whatsOnQuery],
-  );
+  const scheduleSearchResults = useMemo<ScheduleSearchEntry[]>(() => {
+    const trimmed = whatsOnQuery.trim();
+    const base = searchProgrammesSchedule(loadedGuides, accessibleChannels, {
+      query: trimmed ? undefined : "",
+      channelEpgOverrides: settings.channelEpgOverrides,
+      now: nowMs,
+      limit: trimmed ? 250 : 60,
+    });
+    if (!trimmed) return base;
+    return semanticSearchProgrammes(trimmed, base, 60);
+  }, [accessibleChannels, loadedGuides, nowMs, settings.channelEpgOverrides, whatsOnQuery]);
+
+  const recommendedProgrammes = useMemo<RecommendedProgrammeEntry[]>(() => {
+    const upcoming = searchProgrammesSchedule(loadedGuides, accessibleChannels, {
+      channelEpgOverrides: settings.channelEpgOverrides,
+      now: nowMs,
+      limit: 250,
+    });
+    const combined = [...liveProgrammesNow, ...upcoming];
+    const deduped = new Map<string, ScheduleSearchEntry>();
+    for (const entry of combined) {
+      deduped.set(`${entry.channel.id}:${entry.programme.id}`, entry);
+    }
+    return recommendProgrammesForUser([...deduped.values()], watchHabits, {
+      recentChannelIds: settings.recentChannelIds,
+      watchlistKeywords: settings.epgWatchlistKeywords,
+      nowMs,
+      limit: 30,
+    });
+  }, [
+    accessibleChannels,
+    liveProgrammesNow,
+    loadedGuides,
+    nowMs,
+    settings.channelEpgOverrides,
+    settings.epgWatchlistKeywords,
+    settings.recentChannelIds,
+    watchHabits,
+  ]);
 
   const watchlistMatches = useMemo<ScheduleSearchEntry[]>(() => {
     const keywords = settings.epgWatchlistKeywords ?? [];
@@ -356,11 +523,19 @@ export function useIptvChannelView({
     effectiveCountryFilter,
     effectiveLanguageFilter,
     visibleChannels,
+    clusteredChannelById,
     mediaCounts,
+    aiCategoryCounts,
+    aiCategoryByChannelId,
+    aiCategoryFilter,
+    setAiCategoryFilter,
+    mirrorClusteringEnabled,
+    setMirrorClusteringEnabled,
     guideMatchResolution,
     programmeGuide,
     filteredLiveProgrammes,
     scheduleSearchResults,
+    recommendedProgrammes,
     watchlistMatches,
     surfChannels,
     previousRecentChannel,

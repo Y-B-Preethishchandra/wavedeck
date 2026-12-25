@@ -212,11 +212,17 @@ export function useIptvPlayerEngine({
     [],
   );
 
+  const isSmartFailoverEnabled = useCallback(
+    () => settingsRef.current.aiSmartFailoverEnabled !== false,
+    [settingsRef],
+  );
+
   const failover = useIptvRetryAndFailover({
     active,
     isOffline,
     isCasting,
     isUsingVlc,
+    isSmartFailoverEnabled,
     selectedChannel,
     status,
     playbackErrorMessage: playbackError?.message,
@@ -234,7 +240,13 @@ export function useIptvPlayerEngine({
     setRecoveryMessage,
     activateVlcCandidate,
   });
-  const { clearTimers, clearRetryTimer, resetRetryState } = failover;
+  const {
+    clearTimers,
+    clearRetryTimer,
+    resetRetryState,
+    getOrderedStreamUrls,
+    recordStreamSuccess,
+  } = failover;
 
   useEffect(() => {
     const activePlayer = playerRef.current;
@@ -322,8 +334,11 @@ export function useIptvPlayerEngine({
     loadedSourceKeyRef.current = selectedSourceKey;
     vlcDesiredPlayingRef.current = false;
 
-    if (!isNativePlayerUrl(selectedChannel.url)) {
-      resetRetryState(selectedChannel.url, false);
+    const orderedCandidates = getOrderedStreamUrls(selectedChannel);
+    const initialUrl = orderedCandidates[0] ?? selectedChannel.url;
+
+    if (!isNativePlayerUrl(initialUrl)) {
+      resetRetryState(initialUrl, false);
       queueMicrotask(() => {
         setPlayerMenu(null);
         setVlcAudioTracks([]);
@@ -333,7 +348,7 @@ export function useIptvPlayerEngine({
         setVlcCurrentTime(0);
         setVlcDuration(0);
         setLivePausedAtMs(null);
-        activateVlcCandidate(selectedChannel, selectedChannel.url, 0, "");
+        activateVlcCandidate(selectedChannel, initialUrl, 0, "");
       });
       return clearTimersAndInterval;
     }
@@ -372,11 +387,11 @@ export function useIptvPlayerEngine({
     }
     systemPausedNativeRef.current = false;
     nativeDesiredPlayingRef.current = true;
-    resetRetryState(selectedChannel.url, true);
+    resetRetryState(initialUrl, true);
     activePlayer.replace(
       buildVideoSource(
         selectedChannel,
-        selectedChannel.url,
+        initialUrl,
         sourceCustomHeaders,
         settingsRef.current.defaultUserAgent,
       ),
@@ -404,6 +419,7 @@ export function useIptvPlayerEngine({
     activeEpisodePlayback,
     clearRetryTimer,
     clearTimers,
+    getOrderedStreamUrls,
     isPlaybackActiveHere,
     isCasting,
     isUsingVlc,
@@ -469,10 +485,11 @@ export function useIptvPlayerEngine({
       setIsRetrying(false);
       setRecoveryMessage("");
       setLivePausedAtMs(null);
+      recordStreamSuccess(vlcStreamUrl ?? selectedChannel?.url);
     } else if (selectedChannel && (selectedChannel.mediaType ?? "live") === "live") {
       setLivePausedAtMs((prev) => prev ?? Date.now());
     }
-  }, [selectedChannel]);
+  }, [recordStreamSuccess, selectedChannel, vlcStreamUrl]);
 
   useEffect(() => {
     if (isUsingVlc || !selectedChannel || (selectedChannel.mediaType ?? "live") !== "live") return;
@@ -545,6 +562,55 @@ export function useIptvPlayerEngine({
       defaultUserAgent,
     );
   }, [defaultUserAgent, selectedChannel, sourceCustomHeaders]);
+
+  useEffect(() => {
+    if (Platform.OS !== "web" || !isPlaybackActiveHere || !selectedChannel) return;
+    if (!settingsRef.current.aiAutoLevelAudio) return;
+    if (typeof document === "undefined") return;
+    const g = globalThis as typeof globalThis & {
+      AudioContext?: typeof AudioContext;
+      webkitAudioContext?: typeof AudioContext;
+    };
+    const AudioCtx = g.AudioContext ?? g.webkitAudioContext;
+    if (!AudioCtx) return;
+
+    const isAudioRoutableVideo = (video: HTMLVideoElement): boolean => {
+      if (video.crossOrigin) return true;
+      const src = video.currentSrc || video.src;
+      if (!src) return false;
+      if (src.startsWith("blob:") || src.startsWith("data:")) return true;
+      try {
+        const pageOrigin = globalThis.location?.origin;
+        return Boolean(pageOrigin && new URL(src, pageOrigin).origin === pageOrigin);
+      } catch {
+        return false;
+      }
+    };
+
+    const routedVideos = new WeakSet<HTMLVideoElement>();
+    const timer = setTimeout(() => {
+      try {
+        const videos = document.querySelectorAll("video");
+        videos.forEach((video) => {
+          if (routedVideos.has(video) || !isAudioRoutableVideo(video)) return;
+          routedVideos.add(video);
+          const ctx = new AudioCtx();
+          const source = ctx.createMediaElementSource(video);
+          const compressor = ctx.createDynamicsCompressor();
+          compressor.threshold.value = -22;
+          compressor.knee.value = 18;
+          compressor.ratio.value = 6;
+          compressor.attack.value = 0.005;
+          compressor.release.value = 0.15;
+          source.connect(compressor);
+          compressor.connect(ctx.destination);
+        });
+      } catch {
+        // Cross-origin streams without CORS headers cannot be routed through Web Audio; fail silently.
+      }
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [isPlaybackActiveHere, selectedChannel, settingsRef]);
 
   return {
     player,

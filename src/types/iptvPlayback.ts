@@ -45,6 +45,7 @@ export interface UseIptvRetryAndFailoverParams {
   isOffline: boolean;
   isCasting: boolean;
   isUsingVlc: boolean;
+  isSmartFailoverEnabled?: () => boolean;
   selectedChannel: Channel | null;
   status: string;
   playbackErrorMessage?: string;

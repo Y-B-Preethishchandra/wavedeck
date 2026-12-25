@@ -1,6 +1,7 @@
 import { useCallback } from 'react';
 import { Platform } from 'react-native';
 import { AudioManager, type AudioContext, type AudioTagHandle } from 'react-native-audio-api';
+import { computeSmartCrossfadeParams } from '../../services/musicAi/musicAiRecommendations';
 import { type EqualizerSettings } from '../../types/equalizer';
 import { type Track } from '../../types/music';
 import { effectiveTrackVolume } from '../../utils/music/importHelpers';
@@ -171,6 +172,18 @@ export function useMusicAudioLoadAndError({
               getCurrentTrack(),
             );
           } else if (!isActiveSlot && crossfade.isCrossfadeIncomingActive()) {
+            const { incomingStartSec } = computeSmartCrossfadeParams(
+              getCurrentTrack(),
+              targetTrack,
+              1,
+            );
+            if (incomingStartSec > 0) {
+              try {
+                element.seekToTime(incomingStartSec);
+              } catch {
+                // Intro trim seek is best-effort.
+              }
+            }
             element.setVolume(0);
             element.play();
           }
@@ -214,6 +227,18 @@ export function useMusicAudioLoadAndError({
                     getCurrentTrack(),
                   );
                 } else if (crossfade.isCrossfadeIncomingActive()) {
+                  const { incomingStartSec } = computeSmartCrossfadeParams(
+                    getCurrentTrack(),
+                    crossfade.getIncomingTrackSnapshot(),
+                    1,
+                  );
+                  if (incomingStartSec > 0) {
+                    try {
+                      element.seekToTime(incomingStartSec);
+                    } catch {
+                      // Intro trim seek is best-effort.
+                    }
+                  }
                   element.setVolume(0);
                   element.play();
                 }

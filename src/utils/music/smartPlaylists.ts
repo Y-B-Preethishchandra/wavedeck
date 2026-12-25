@@ -17,6 +17,7 @@ export const SMART_PLAYLIST_SORT_OPTIONS: {
   { id: 'playCount', label: 'Play count' },
   { id: 'lastPlayedAt', label: 'Recently played' },
   { id: 'bpm', label: 'BPM' },
+  { id: 'energy', label: 'AI Energy' },
   { id: 'random', label: 'Random' },
 ];
 
@@ -29,15 +30,20 @@ export const SMART_PLAYLIST_FIELDS: {
   { field: 'favorite', label: 'Favorites only', kind: 'flag' },
   { field: 'unplayed', label: 'Unplayed songs', kind: 'flag' },
   { field: 'neverSkipped', label: 'Never skipped', kind: 'flag' },
+  { field: 'spokenWord', label: 'AI Spoken Word / Podcast', kind: 'flag' },
+  { field: 'instrumental', label: 'AI Instrumental', kind: 'flag' },
   { field: 'recentDays', label: 'Added within N days', kind: 'number', placeholder: '14' },
   { field: 'minBpm', label: 'Minimum BPM', kind: 'number', placeholder: '120' },
   { field: 'maxBpm', label: 'Maximum BPM', kind: 'number', placeholder: '100' },
+  { field: 'minEnergy', label: 'Min AI Energy (0–100)', kind: 'number', placeholder: '60' },
+  { field: 'maxEnergy', label: 'Max AI Energy (0–100)', kind: 'number', placeholder: '40' },
   { field: 'minPlays', label: 'Minimum plays', kind: 'number', placeholder: '5' },
   { field: 'genre', label: 'Genre contains', kind: 'text', placeholder: 'Rock / Electronic' },
   { field: 'artist', label: 'Artist contains', kind: 'text', placeholder: 'Artist name' },
   { field: 'album', label: 'Album contains', kind: 'text', placeholder: 'Album title' },
   { field: 'mood', label: 'AI mood contains', kind: 'text', placeholder: 'Chill / Energetic' },
   { field: 'theme', label: 'AI theme contains', kind: 'text', placeholder: 'Workout / Night' },
+  { field: 'key', label: 'AI musical key contains', kind: 'text', placeholder: 'C maj / A min' },
   { field: 'title', label: 'Title contains', kind: 'text', placeholder: 'Keyword' },
 ];
 
@@ -168,12 +174,36 @@ export function matchesSmartRule(track: Track, rule: SmartPlaylistRule, now: num
       const days = num !== undefined && num > 0 ? num : 14;
       return track.addedAt >= now - days * 86_400_000;
     }
-    case 'minBpm':
-      return typeof track.bpm === 'number' && num !== undefined && track.bpm >= num;
-    case 'maxBpm':
-      return typeof track.bpm === 'number' && num !== undefined && track.bpm <= num;
+    case 'minBpm': {
+      const bpm = track.bpm ?? track.aiProfile?.detectedBpm;
+      return typeof bpm === 'number' && num !== undefined && bpm >= num;
+    }
+    case 'maxBpm': {
+      const bpm = track.bpm ?? track.aiProfile?.detectedBpm;
+      return typeof bpm === 'number' && num !== undefined && bpm <= num;
+    }
     case 'minPlays':
       return (track.playCount ?? 0) >= (num ?? 1);
+    case 'key':
+      return Boolean(query) && normalizedText(track.aiProfile?.keyLabel).includes(query);
+    case 'spokenWord':
+      return rule.value === false
+        ? track.aiProfile?.isSpokenWord !== true
+        : track.aiProfile?.isSpokenWord === true;
+    case 'instrumental':
+      return rule.value === false
+        ? track.aiProfile?.isInstrumental !== true
+        : track.aiProfile?.isInstrumental === true;
+    case 'minEnergy': {
+      if (typeof track.aiProfile?.energy !== 'number' || num === undefined) return false;
+      const threshold = num > 1 ? num / 100 : num;
+      return track.aiProfile.energy >= threshold;
+    }
+    case 'maxEnergy': {
+      if (typeof track.aiProfile?.energy !== 'number' || num === undefined) return false;
+      const threshold = num > 1 ? num / 100 : num;
+      return track.aiProfile.energy <= threshold;
+    }
     default:
       return false;
   }
@@ -210,7 +240,13 @@ function sortSmartPlaylistTracks(
       case 'lastPlayedAt':
         return ((first.lastPlayedAt ?? 0) - (second.lastPlayedAt ?? 0)) * dir;
       case 'bpm':
-        return ((first.bpm ?? 0) - (second.bpm ?? 0)) * dir;
+        return (
+          ((first.bpm ?? first.aiProfile?.detectedBpm ?? 0) -
+            (second.bpm ?? second.aiProfile?.detectedBpm ?? 0)) *
+          dir
+        );
+      case 'energy':
+        return ((first.aiProfile?.energy ?? 0) - (second.aiProfile?.energy ?? 0)) * dir;
       default:
         return 0;
     }

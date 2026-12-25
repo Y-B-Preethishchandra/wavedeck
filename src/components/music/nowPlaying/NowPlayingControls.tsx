@@ -25,6 +25,9 @@ export function NowPlayingFeatureStrip({
   onToggleVisualizer,
   onToggleRememberPosition,
   onSkipIntervalChange,
+  onPlaySimilarRadio,
+  onPreviewHook,
+  onApplyAiEq,
 }: {
   track: Track | null;
   styles: NowPlayingStyles;
@@ -43,6 +46,9 @@ export function NowPlayingFeatureStrip({
   onToggleVisualizer?: () => void;
   onToggleRememberPosition?: () => void;
   onSkipIntervalChange?: (seconds: 15 | 30) => void;
+  onPlaySimilarRadio?: () => void;
+  onPreviewHook?: () => void;
+  onApplyAiEq?: () => void;
 }) {
   if (
     !onSetLoopA &&
@@ -50,7 +56,8 @@ export function NowPlayingFeatureStrip({
     !hasAnyLyrics &&
     !onToggleVisualizer &&
     !onToggleRememberPosition &&
-    !onSkipIntervalChange
+    !onSkipIntervalChange &&
+    !onPlaySimilarRadio
   ) {
     return null;
   }
@@ -180,6 +187,38 @@ export function NowPlayingFeatureStrip({
             ]}
           >
             + Bookmark
+          </Text>
+        </Pressable>
+      )}
+      {onPlaySimilarRadio && track && (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Play similar radio queue"
+          onPress={onPlaySimilarRadio}
+          style={styles.filterChip}
+        >
+          <Text style={styles.filterChipText}>Similar Radio</Text>
+        </Pressable>
+      )}
+      {onPreviewHook && track?.aiProfile?.highlightStartSec !== undefined && (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Jump to 20 second highlight hook"
+          onPress={onPreviewHook}
+          style={styles.filterChip}
+        >
+          <Text style={styles.filterChipText}>20s Hook</Text>
+        </Pressable>
+      )}
+      {onApplyAiEq && track?.aiProfile?.recommendedEqPreset && (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={`Apply recommended AI equalizer ${track.aiProfile.recommendedEqPreset}`}
+          onPress={onApplyAiEq}
+          style={styles.filterChip}
+        >
+          <Text style={styles.filterChipText}>
+            AI EQ: {track.aiProfile.recommendedEqPreset}
           </Text>
         </Pressable>
       )}

@@ -4,6 +4,7 @@ export function parseHlsMediaPlaylist(
 ): {
   isMaster: boolean;
   variantUrl?: string;
+  subtitleTracks: { name: string; language?: string; uri: string }[];
   segments: { uri: string; duration: number; sequence?: number }[];
   targetDurationSec: number;
 } {
@@ -14,10 +15,29 @@ export function parseHlsMediaPlaylist(
   let targetDurationSec = 4;
   let nextDuration = 4;
   let mediaSequence = 0;
+  const subtitleTracks: { name: string; language?: string; uri: string }[] = [];
   const segments: { uri: string; duration: number; sequence?: number }[] = [];
 
   for (let i = 0; i < lines.length; i += 1) {
     const line = lines[i];
+    if (line.startsWith("#EXT-X-MEDIA:") && /TYPE=SUBTITLES/i.test(line)) {
+      const uriMatch = line.match(/URI="([^"]+)"/i);
+      if (uriMatch) {
+        try {
+          const resolvedUri = new URL(uriMatch[1], manifestUrl).href;
+          const nameMatch = line.match(/NAME="([^"]+)"/i);
+          const langMatch = line.match(/LANGUAGE="([^"]+)"/i);
+          subtitleTracks.push({
+            name: nameMatch?.[1] ?? langMatch?.[1] ?? "Subtitles",
+            ...(langMatch?.[1] ? { language: langMatch[1] } : {}),
+            uri: resolvedUri,
+          });
+        } catch {
+          // ignore malformed subtitle URI
+        }
+      }
+      continue;
+    }
     if (line.startsWith("#EXT-X-STREAM-INF:")) {
       isMaster = true;
       const bwMatch = line.match(/BANDWIDTH=(\d+)/i);
@@ -63,5 +83,5 @@ export function parseHlsMediaPlaylist(
     }
   }
 
-  return { isMaster, variantUrl, segments, targetDurationSec };
+  return { isMaster, variantUrl, subtitleTracks, segments, targetDurationSec };
 }

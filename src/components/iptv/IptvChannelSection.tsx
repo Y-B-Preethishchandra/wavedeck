@@ -5,6 +5,7 @@ import type {
   IPTVColors,
   StreamHealthStatus,
 } from "../../constants/iptv";
+import type { AiChannelCategory } from "../../services/iptvAi/channelClassifierAi";
 import type { PlayerSettings } from "../../services/storage/iptvStorage";
 import type { IPTVStyles } from "../../styles/iptv/iptvStyles";
 import type { ChannelSortOrder } from "../../utils/iptv/channelFilters";
@@ -44,6 +45,11 @@ export function IptvChannelSection({
   onOpenVodInfo,
   continueWatchingItems,
   onClearContinueWatching,
+  aiCategoryCounts,
+  aiCategoryFilter,
+  onSelectAiCategory,
+  mirrorClusteringEnabled,
+  onToggleMirrorClustering,
 }: {
   colors: IPTVColors;
   styles: IPTVStyles;
@@ -75,6 +81,11 @@ export function IptvChannelSection({
   onOpenVodInfo?: (channel: Channel) => void;
   continueWatchingItems?: { key: string; channel: Channel; positionSec: number; episodeId?: string }[];
   onClearContinueWatching?: (key: string) => void;
+  aiCategoryCounts?: { category: AiChannelCategory; count: number }[];
+  aiCategoryFilter?: AiChannelCategory | null;
+  onSelectAiCategory?: (category: AiChannelCategory | null) => void;
+  mirrorClusteringEnabled?: boolean;
+  onToggleMirrorClustering?: () => void;
 }) {
   const renderRow = (item: Channel, index: number, isFavoriteList = false) => (
     <IptvChannelRow
@@ -238,6 +249,82 @@ export function IptvChannelSection({
           })}
         </ScrollView>
       )}
+
+      {((aiCategoryCounts && aiCategoryCounts.length > 0 && onSelectAiCategory) ||
+        onToggleMirrorClustering) ? (
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={styles.mediaTypeRow}
+        >
+          {onToggleMirrorClustering ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Group duplicate mirror channels"
+              accessibilityState={{ selected: mirrorClusteringEnabled === true }}
+              onPress={onToggleMirrorClustering}
+              style={[
+                styles.mediaTypeChip,
+                mirrorClusteringEnabled && styles.mediaTypeChipSelected,
+              ]}
+            >
+              <Text
+                style={[
+                  styles.mediaTypeChipText,
+                  mirrorClusteringEnabled && styles.mediaTypeChipTextSelected,
+                ]}
+              >
+                {mirrorClusteringEnabled ? "✓ Mirrors Grouped" : "Group Mirrors"}
+              </Text>
+            </Pressable>
+          ) : null}
+          {aiCategoryCounts && aiCategoryCounts.length > 0 && onSelectAiCategory ? (
+            <>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="All AI categories"
+                accessibilityState={{ selected: aiCategoryFilter === null }}
+                onPress={() => onSelectAiCategory(null)}
+                style={[
+                  styles.mediaTypeChip,
+                  aiCategoryFilter === null && styles.mediaTypeChipSelected,
+                ]}
+              >
+                <Text
+                  style={[
+                    styles.mediaTypeChipText,
+                    aiCategoryFilter === null && styles.mediaTypeChipTextSelected,
+                  ]}
+                >
+                  All Categories
+                </Text>
+              </Pressable>
+              {aiCategoryCounts.map(({ category, count }) => {
+                const selected = aiCategoryFilter === category;
+                return (
+                  <Pressable
+                    key={category}
+                    accessibilityRole="button"
+                    accessibilityLabel={`AI category ${category} (${count})`}
+                    accessibilityState={{ selected }}
+                    onPress={() => onSelectAiCategory(selected ? null : category)}
+                    style={[styles.mediaTypeChip, selected && styles.mediaTypeChipSelected]}
+                  >
+                    <Text
+                      style={[
+                        styles.mediaTypeChipText,
+                        selected && styles.mediaTypeChipTextSelected,
+                      ]}
+                    >
+                      {category} ({count})
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </>
+          ) : null}
+        </ScrollView>
+      ) : null}
 
       <View style={styles.searchRow}>
         <View style={[styles.searchBox, styles.searchBoxFlex]}>

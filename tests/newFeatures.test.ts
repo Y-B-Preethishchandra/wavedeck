@@ -378,3 +378,62 @@ test('Xtream skips missing IDs, gates catchup on tv_archive, and storage validat
     true,
   );
 });
+
+test('backup parser supports backward (v1/stringified) and forward (v3+) compatibility', () => {
+  const v1 = parseUnifiedBackupPayload(JSON.stringify({ version: 1, tracks: [{ id: 't1' }] }));
+  assert.equal(v1.version, 1);
+  assert.equal(v1.fromNewerVersion, undefined);
+
+  const stringV2 = parseUnifiedBackupPayload(JSON.stringify({ version: '2', playlists: [] }));
+  assert.equal(stringV2.version, 2);
+  assert.equal(stringV2.fromNewerVersion, undefined);
+
+  const futureBackup = parseUnifiedBackupPayload(
+    JSON.stringify({
+      version: 5,
+      futureTopLevelSection: { enabled: true },
+      appSettings: { themePreference: 'light', futureOption: 42 },
+      iptv: {
+        sources: [{ id: 's1', name: 'Live', url: 'https://example.com/live.m3u' }],
+        guides: [],
+        favoriteChannelIds: ['ch1'],
+        settings: { theme: 'dark', futureIptvSetting: 'xyz' },
+        reminders: [],
+      },
+    }),
+  );
+  assert.equal(futureBackup.version, 5);
+  assert.equal(futureBackup.fromNewerVersion, true);
+  assert.equal(futureBackup.appSettings?.themePreference, 'light');
+  assert.equal(futureBackup.iptv?.sources.length, 1);
+
+  assert.throws(
+    () => parseUnifiedBackupPayload(JSON.stringify({ version: 0 })),
+    /unsupported WaveDeck backup version/,
+  );
+  assert.throws(
+    () => parseUnifiedBackupPayload(JSON.stringify({ version: 'invalid' })),
+    /unsupported WaveDeck backup version/,
+  );
+});
+
+test('smart playlist validator and evaluator preserve forward compatibility for unknown future rule fields', () => {
+  const futureSmart = {
+    id: 'sp-future',
+    name: 'Future Rule Playlist',
+    matchAll: false,
+    rules: [
+      { field: 'favorite', value: true },
+      { field: 'futureTempoCategory', value: 'upbeat' },
+    ],
+    createdAt: 1,
+    updatedAt: 2,
+  };
+  assert.equal(isSmartPlaylist(futureSmart), true);
+  const tracks: Track[] = [makeTrack({ id: 'fav', favorite: true }), makeTrack({ id: 'plain' })];
+  const matched = evaluateSmartPlaylist(futureSmart as never, tracks);
+  assert.deepEqual(
+    matched.map((t) => t.id),
+    ['fav'],
+  );
+});

@@ -6,6 +6,7 @@ import {
   SOURCE_FETCH_TIMEOUT_MS,
 } from "../../constants/iptv";
 import { decompressGzipToText, isGzipBytes } from "../gzip";
+import { decodeUtf8Bytes } from "../platformCompat";
 import { type GuideSource, parseXmltv } from "./guide";
 import {
   type Channel,
@@ -88,7 +89,7 @@ export async function fetchText(url: string, name: string): Promise<string> {
       const bytes = new Uint8Array(buffer);
       return isGzipBytes(bytes)
         ? decompressGzipToText(bytes)
-        : new TextDecoder("utf-8", { fatal: false }).decode(bytes);
+        : decodeUtf8Bytes(bytes);
     }
     return await response.text();
   } catch (error) {

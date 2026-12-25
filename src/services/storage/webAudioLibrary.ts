@@ -5,7 +5,7 @@ const WEB_TRACK_PREFIX = 'web-audio:';
 const WEB_METADATA_PREFIX = 'web-meta:';
 
 export function describeIndexedDbError(error: unknown): Error {
-  if (error instanceof DOMException) {
+  if (typeof DOMException !== 'undefined' && error instanceof DOMException) {
     if (error.name === 'QuotaExceededError') {
       return new Error('Browser storage is full. Free some space or remove local music.');
     }
@@ -22,7 +22,9 @@ export async function getWebStorageEstimate(): Promise<{
   usage: number;
   quota: number;
 }> {
-  if (!navigator.storage?.estimate) return { usage: 0, quota: 0 };
+  if (typeof navigator === 'undefined' || !navigator.storage?.estimate) {
+    return { usage: 0, quota: 0 };
+  }
   try {
     const estimate = await navigator.storage.estimate();
     return {
@@ -35,10 +37,15 @@ export async function getWebStorageEstimate(): Promise<{
 }
 
 function openDatabase(): Promise<IDBDatabase> {
+  if (typeof indexedDB === 'undefined') {
+    return Promise.reject(new Error('IndexedDB browser music storage is unavailable.'));
+  }
   return new Promise((resolve, reject) => {
     const request = indexedDB.open(DATABASE_NAME, DATABASE_VERSION);
     request.onupgradeneeded = () => {
-      request.result.createObjectStore(STORE_NAME);
+      if (!request.result.objectStoreNames.contains(STORE_NAME)) {
+        request.result.createObjectStore(STORE_NAME);
+      }
     };
     request.onsuccess = () => {
       const database = request.result;

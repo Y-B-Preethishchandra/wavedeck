@@ -14,6 +14,7 @@ import {
 } from '../../types/music';
 import { parseUnifiedBackupPayload } from '../../utils/backup';
 import { errorMessage, isPickerCancelled } from '../../utils/music/musicUtils';
+import { readBlobAsText } from '../../utils/platformCompat';
 import {
   applyUnifiedBackupPayload,
   prepareUnifiedBackupExport,
@@ -208,7 +209,7 @@ export function useMusicBackupAndAnalytics({
       const asset = result.assets[0];
       const text =
         Platform.OS === 'web' && asset.file
-          ? await asset.file.text()
+          ? await readBlobAsText(asset.file)
           : await new File(asset.uri).text();
       const backup = parseUnifiedBackupPayload(text);
 
@@ -236,6 +237,10 @@ export function useMusicBackupAndAnalytics({
       setNotice(
         `Backup restored: updated ${matchedTracksCount} tracks, added ${restoredPlaylistsCount} playlists${
           iptvRestored ? ', and restored IPTV & app settings' : ''
+        }${
+          backup.fromNewerVersion
+            ? ' (created by a newer WaveDeck version; unsupported fields were skipped)'
+            : ''
         }.`,
       );
     } catch (error) {

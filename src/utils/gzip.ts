@@ -1,3 +1,5 @@
+import { decodeUtf8Bytes } from './platformCompat';
+
 const MAX_DECOMPRESSED_BYTES = 12 * 1024 * 1024;
 
 const FIXED_LIT_LENGTHS = (() => {
@@ -267,5 +269,5 @@ export function decompressGzipToText(bytes: Uint8Array): string {
   }
   const deflatedEnd = bytes.length >= 8 ? bytes.length - 8 : bytes.length;
   const decompressed = inflateRaw(bytes.subarray(0, deflatedEnd), offset);
-  return new TextDecoder('utf-8').decode(decompressed);
+  return decodeUtf8Bytes(decompressed);
 }

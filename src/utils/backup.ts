@@ -27,8 +27,9 @@ export type AppSettingsBackup = {
 };
 
 export type UnifiedAppBackup = {
-  version: 1 | 2;
+  version: number;
   exportedAt: number;
+  fromNewerVersion?: boolean;
   tracks?: unknown[];
   playlists?: unknown[];
   smartPlaylists?: SmartPlaylist[];
@@ -108,16 +109,23 @@ export function buildUnifiedBackupPayload({
 
 export function parseUnifiedBackupPayload(rawText: string): UnifiedAppBackup {
   const parsed: unknown = JSON.parse(rawText);
-  if (typeof parsed !== "object" || parsed === null) {
+  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
     throw new Error("Selected file is not a valid WaveDeck backup.");
   }
-  const candidate = parsed as Partial<UnifiedAppBackup>;
-  if (candidate.version !== 1 && candidate.version !== 2) {
+  const candidate = parsed as Record<string, unknown>;
+  const rawVersion = candidate.version;
+  const parsedVersion =
+    typeof rawVersion === "number"
+      ? rawVersion
+      : typeof rawVersion === "string" && /^\d+$/.test(rawVersion.trim())
+        ? Number(rawVersion.trim())
+        : Number.NaN;
+  if (!Number.isInteger(parsedVersion) || parsedVersion < 1) {
     throw new Error("Selected file has an unsupported WaveDeck backup version.");
   }
 
   let sanitizedIptv: UnifiedAppBackup["iptv"];
-  if (candidate.iptv && typeof candidate.iptv === "object") {
+  if (candidate.iptv && typeof candidate.iptv === "object" && !Array.isArray(candidate.iptv)) {
     const rawIptv = candidate.iptv as Record<string, unknown>;
     sanitizedIptv = {
       sources: Array.isArray(rawIptv.sources)
@@ -139,15 +147,19 @@ export function parseUnifiedBackupPayload(rawText: string): UnifiedAppBackup {
   }
 
   return {
-    version: candidate.version,
-    exportedAt: typeof candidate.exportedAt === "number" ? candidate.exportedAt : Date.now(),
+    version: parsedVersion,
+    exportedAt:
+      typeof candidate.exportedAt === "number" && Number.isFinite(candidate.exportedAt)
+        ? candidate.exportedAt
+        : Date.now(),
+    ...(parsedVersion > BACKUP_SCHEMA_VERSION ? { fromNewerVersion: true } : {}),
     tracks: Array.isArray(candidate.tracks) ? candidate.tracks : [],
     playlists: Array.isArray(candidate.playlists) ? candidate.playlists : [],
     smartPlaylists: Array.isArray(candidate.smartPlaylists) ? candidate.smartPlaylists : [],
     customEqPresets: Array.isArray(candidate.customEqPresets) ? candidate.customEqPresets : [],
     appSettings:
-      candidate.appSettings && typeof candidate.appSettings === "object"
-        ? candidate.appSettings
+      candidate.appSettings && typeof candidate.appSettings === "object" && !Array.isArray(candidate.appSettings)
+        ? (candidate.appSettings as AppSettingsBackup)
         : undefined,
     iptv: sanitizedIptv,
   };

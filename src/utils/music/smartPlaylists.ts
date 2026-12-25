@@ -64,8 +64,6 @@ export const DEFAULT_SMART_PLAYLISTS: SmartPlaylist[] = [
   },
 ];
 
-const VALID_FIELDS = new Set<string>(SMART_PLAYLIST_FIELDS.map((item) => item.field));
-
 export function isSmartPlaylist(value: unknown): value is SmartPlaylist {
   if (typeof value !== 'object' || value === null) return false;
   const candidate = value as Partial<SmartPlaylist>;
@@ -82,7 +80,7 @@ export function isSmartPlaylist(value: unknown): value is SmartPlaylist {
         typeof rule === 'object' &&
         rule !== null &&
         typeof rule.field === 'string' &&
-        VALID_FIELDS.has(rule.field) &&
+        rule.field.trim().length > 0 &&
         (rule.value === undefined ||
           typeof rule.value === 'string' ||
           typeof rule.value === 'number' ||

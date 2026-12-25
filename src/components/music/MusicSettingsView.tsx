@@ -4,6 +4,7 @@ import { type PlayerThemeId } from '../../constants/music';
 import { type ThemeColors, type ThemeMode } from '../../constants/theme';
 import { type MusicStyles } from '../../styles/music/musicStyles';
 import { type Track } from '../../types/music';
+import { supportsAndroidCommunicationDeviceRouting } from '../../utils/platformCompat';
 import GlassSurface from '../common/GlassSurface';
 import Pressable from '../common/TVFocusablePressable';
 import { IptvMiniPlayerBar, type IptvMiniState } from './IptvMiniPlayerBar';
@@ -362,38 +363,43 @@ export function MusicSettingsView({
             </View>
           </View>
         )}
-        {Platform.OS === 'android' && (
-          <ScrollView
-            accessibilityLabel="Android audio route"
-            contentContainerStyle={styles.filterChips}
-            horizontal
-            showsHorizontalScrollIndicator={false}
-          >
-            {([
-              ['systemDefault', 'System default'],
-              ['speaker', 'Speaker'],
-              ['earpiece', 'Earpiece'],
-            ] as const).map(([route, label]) => (
-              <Pressable
-                accessibilityRole="button"
-                accessibilityState={{ selected: audioRoutePreference === route }}
-                key={route}
-                onPress={() => onAudioRoutePreferenceChange(route)}
-                style={[
-                  styles.filterChip,
-                  audioRoutePreference === route && styles.filterChipSelected,
-                ]}
-              >
-                <Text style={[
-                  styles.filterChipText,
-                  audioRoutePreference === route && styles.filterChipTextSelected,
-                ]}>
-                  {label}
-                </Text>
-              </Pressable>
-            ))}
-          </ScrollView>
-        )}
+        {Platform.OS === 'android' &&
+          (supportsAndroidCommunicationDeviceRouting(Platform.OS, Platform.Version) ? (
+            <ScrollView
+              accessibilityLabel="Android audio route"
+              contentContainerStyle={styles.filterChips}
+              horizontal
+              showsHorizontalScrollIndicator={false}
+            >
+              {([
+                ['systemDefault', 'System default'],
+                ['speaker', 'Speaker'],
+                ['earpiece', 'Earpiece'],
+              ] as const).map(([route, label]) => (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: audioRoutePreference === route }}
+                  key={route}
+                  onPress={() => onAudioRoutePreferenceChange(route)}
+                  style={[
+                    styles.filterChip,
+                    audioRoutePreference === route && styles.filterChipSelected,
+                  ]}
+                >
+                  <Text style={[
+                    styles.filterChipText,
+                    audioRoutePreference === route && styles.filterChipTextSelected,
+                  ]}>
+                    {label}
+                  </Text>
+                </Pressable>
+              ))}
+            </ScrollView>
+          ) : (
+            <Text style={styles.settingsNote}>
+              Speaker / Earpiece routing requires Android 12 or later; using system default route.
+            </Text>
+          ))}
         <MusicSettingsAnalyticsSection
           tracks={tracks}
           analyticsTracks={analyticsTracks}

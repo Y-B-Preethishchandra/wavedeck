@@ -70,7 +70,7 @@ The video player includes fullscreen playback, 10-second rewind/forward for seek
 
 The IPTV player has separate, labeled AirPlay (iOS) and Chromecast (native iOS and Android) video-casting controls. Availability depends on nearby compatible receivers; Chromecast also requires the stream URL to be directly accessible to the receiver and supported by its media receiver. Web builds do not support these native casting controls. Bluetooth is an audio-only system output route, not a way to cast IPTV video; choose it from your device's media output controls. The music equalizer does not process IPTV audio.
 
-Expo Video playback is configured to continue after the app enters the background and automatically move to Picture-in-Picture on iOS and Android 12+ while a local stream is playing. PiP is disabled while casting. VLC playback does not currently support background playback or PiP. Background playback and PiP depend on device/stream support and require a native rebuild with the Expo Video config plugin enabled.
+Expo Video playback is configured to continue after the app enters the background and enter Picture-in-Picture on iOS (16.4+) and Android 8.0+ (automatic on Android 12+) while a local stream is playing. PiP is disabled while casting and on Android 7.x / Android TV. VLC playback does not currently support background playback or PiP. Background playback and PiP depend on device/stream support and require a native rebuild with the Expo Video config plugin enabled.
 
 ## Copy music into the app
 
@@ -106,4 +106,4 @@ Use **Shuffle** in the Songs tab or inside a playlist to create and start a rand
 
 In the iOS and Android apps, open the player and tap the equalizer control to choose Flat, Bass, Vocal, Treble, Rock, Jazz, Classical, or Electronic, or adjust the five frequency bands yourself. Choosing a preset enables the equalizer, and changes apply to the live audio output during playback and are saved on the device. Audio routes through the system-selected output, including connected Bluetooth media devices. The web player uses browser audio playback; equalizer processing is available in the native apps.
 
-The interface uses translucent glass panels with native blur on iOS and Android 12+. Older Android versions keep the same translucent styling without native blur.
+The interface uses translucent glass panels with native blur on iOS and Android 12+. Older Android versions (Android 7.0–11, API 24–30) keep the same translucent styling without native blur, and Android 7.0+ (API 24+) is supported across the app.

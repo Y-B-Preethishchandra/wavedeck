@@ -201,12 +201,23 @@ export function pickWebAudioFolder(): Promise<ImportAudioAsset[] | null> {
     }
 
     document.body.appendChild(input);
+    let settled = false;
+    let focusFallbackTimer: ReturnType<typeof setTimeout> | null = null;
     const cleanup = () => {
+      if (focusFallbackTimer !== null) {
+        clearTimeout(focusFallbackTimer);
+        focusFallbackTimer = null;
+      }
       input.removeEventListener('change', onChange);
       input.removeEventListener('cancel', onCancel);
+      if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
+        window.removeEventListener('focus', onWindowFocus);
+      }
       input.remove();
     };
     const onChange = () => {
+      if (settled) return;
+      settled = true;
       const assets = Array.from(input.files ?? [])
         .map((file) => ({
           name: file.name,
@@ -219,12 +230,27 @@ export function pickWebAudioFolder(): Promise<ImportAudioAsset[] | null> {
       resolve(assets);
     };
     const onCancel = () => {
+      if (settled) return;
+      settled = true;
       cleanup();
       resolve(null);
+    };
+    // Older browsers (Safari < 16.4, Chrome < 113) lack the input 'cancel' event;
+    // detect cancellation shortly after window regains focus without a 'change' event.
+    const onWindowFocus = () => {
+      if (focusFallbackTimer !== null) clearTimeout(focusFallbackTimer);
+      focusFallbackTimer = setTimeout(() => {
+        if (!settled && (!input.files || input.files.length === 0)) {
+          onCancel();
+        }
+      }, 400);
     };
 
     input.addEventListener('change', onChange, { once: true });
     input.addEventListener('cancel', onCancel, { once: true });
+    if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+      window.addEventListener('focus', onWindowFocus);
+    }
     input.click();
   });
 }

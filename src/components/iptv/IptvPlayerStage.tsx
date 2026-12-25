@@ -18,6 +18,7 @@ import type { Channel } from "../../utils/iptv/playlist";
 import { findActiveSubtitleCue, type SubtitleCue } from "../../utils/iptv/subtitles";
 import { formatPlaybackTime } from "../../utils/iptv/videoSource";
 import type { XtreamEpisodeItem } from "../../utils/iptv/xtream";
+import { supportsPictureInPicture } from "../../utils/platformCompat";
 import Pressable from "../common/TVFocusablePressable";
 import { IptvTvHud } from "./IptvTvHud";
 import VlcStreamPlayer from "./VlcStreamPlayer";
@@ -404,15 +405,13 @@ export function IptvPlayerStage({
               nativeControls={!isAndroidTv && !isPlayerFullscreen}
               fullscreenOptions={{ enable: !isAndroidTv }}
               allowsPictureInPicture={
-                Platform.OS !== "web" &&
-                !isTvDevice &&
+                supportsPictureInPicture(Platform.OS, Platform.Version, isTvDevice) &&
                 isPlaybackActiveHere &&
                 !isCasting &&
                 isPlaying
               }
               startsPictureInPictureAutomatically={
-                Platform.OS !== "web" &&
-                !isTvDevice &&
+                supportsPictureInPicture(Platform.OS, Platform.Version, isTvDevice) &&
                 active &&
                 !isCasting &&
                 isPlaying

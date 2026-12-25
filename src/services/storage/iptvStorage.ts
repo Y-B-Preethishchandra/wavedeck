@@ -529,24 +529,31 @@ export function migrateStoredData(
   const guides = readArray(values[GUIDES_KEY] ?? null, validGuide);
   const favorites = readStringArray(values[FAVORITES_KEY] ?? null);
   const settings = readSettings(values[SETTINGS_KEY] ?? null);
-  const oldVersion = Number(values[STORAGE_SCHEMA_KEY] ?? "");
-  const requiresMigration = oldVersion !== STORAGE_SCHEMA_VERSION;
+  const rawSchemaVersion = values[STORAGE_SCHEMA_KEY];
+  const oldVersion =
+    rawSchemaVersion !== null && rawSchemaVersion !== undefined && rawSchemaVersion.trim() !== ""
+      ? Number(rawSchemaVersion)
+      : 0;
+  const isNewerSchema = Number.isInteger(oldVersion) && oldVersion > STORAGE_SCHEMA_VERSION;
+  const requiresMigration = !isNewerSchema && oldVersion !== STORAGE_SCHEMA_VERSION;
   const writes: Record<string, string> = {};
 
-  if (playlists.changed || requiresMigration) {
-    writes[PLAYLISTS_KEY] = playlists.canonical;
-  }
-  if (guides.changed || requiresMigration) {
-    writes[GUIDES_KEY] = guides.canonical;
-  }
-  if (favorites.changed || requiresMigration) {
-    writes[FAVORITES_KEY] = favorites.canonical;
-  }
-  if (settings.changed || requiresMigration) {
-    writes[SETTINGS_KEY] = settings.canonical;
-  }
-  if (requiresMigration) {
-    writes[STORAGE_SCHEMA_KEY] = String(STORAGE_SCHEMA_VERSION);
+  if (!isNewerSchema) {
+    if (playlists.changed || requiresMigration) {
+      writes[PLAYLISTS_KEY] = playlists.canonical;
+    }
+    if (guides.changed || requiresMigration) {
+      writes[GUIDES_KEY] = guides.canonical;
+    }
+    if (favorites.changed || requiresMigration) {
+      writes[FAVORITES_KEY] = favorites.canonical;
+    }
+    if (settings.changed || requiresMigration) {
+      writes[SETTINGS_KEY] = settings.canonical;
+    }
+    if (requiresMigration) {
+      writes[STORAGE_SCHEMA_KEY] = String(STORAGE_SCHEMA_VERSION);
+    }
   }
 
   return {

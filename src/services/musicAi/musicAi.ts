@@ -2,6 +2,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Platform } from 'react-native';
 
 import { loadWebAudio } from '../storage/webAudioLibrary';
+import { readBlobAsArrayBuffer } from '../../utils/platformCompat';
 import { analyzeAudio } from './musicAiInference';
 import {
   MUSIC_AI_ANALYSIS_VERSION,
@@ -198,7 +199,7 @@ async function processPendingMusicAiTracksInternal(
       if (Platform.OS === 'web') {
         const audio = await loadWebAudio(track.id);
         if (!audio) throw new Error('The saved browser audio file is unavailable.');
-        input = await audio.arrayBuffer();
+        input = await readBlobAsArrayBuffer(audio);
       }
       track.aiTags = await analyzeAudio(input);
       delete track.aiError;

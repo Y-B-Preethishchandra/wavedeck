@@ -4,6 +4,7 @@ import { BlurView } from 'expo-blur';
 
 import GlassSurface from '../../common/GlassSurface';
 import { THEME_COLORS } from '../../../constants/theme';
+import { supportsNativeBlur } from '../../../utils/platformCompat';
 import {
   EQUALIZER_BANDS,
   isEqualizerSettings,
@@ -77,13 +78,15 @@ export default function EqualizerSheet({
       visible={visible}
     >
       <View style={styles.overlay}>
-        <BlurView
-          blurMethod={Platform.OS === 'android' ? 'dimezisBlurViewSdk31Plus' : undefined}
-          intensity={24}
-          pointerEvents="none"
-          style={StyleSheet.absoluteFill}
-          tint={light ? 'light' : 'dark'}
-        />
+        {supportsNativeBlur(Platform.OS, Platform.Version) && (
+          <BlurView
+            blurMethod={Platform.OS === 'android' ? 'dimezisBlurViewSdk31Plus' : undefined}
+            intensity={24}
+            pointerEvents="none"
+            style={StyleSheet.absoluteFill}
+            tint={light ? 'light' : 'dark'}
+          />
+        )}
         <Pressable
           accessibilityRole="button"
           accessibilityLabel="Close equalizer"

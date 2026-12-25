@@ -14,6 +14,7 @@ import {
 import { type EqualizerSettings } from '../../types/equalizer';
 import { type Track } from '../../types/music';
 import { errorMessage } from '../../utils/music/musicUtils';
+import { supportsAndroidCommunicationDeviceRouting } from '../../utils/platformCompat';
 import reviewHelpers from '../../utils/reviewHelpers.cjs';
 import { useMusicSleepAndEqPresets } from './useMusicSleepAndEqPresets';
 
@@ -152,6 +153,12 @@ export function useMusicPreferences({
       );
     }
     if (isInitialHydration && audioRoutePreference === 'systemDefault') {
+      return;
+    }
+    if (!supportsAndroidCommunicationDeviceRouting(Platform.OS, Platform.Version)) {
+      if (!isInitialHydration) {
+        setNotice('Audio output routing (Speaker / Earpiece) requires Android 12 or later.');
+      }
       return;
     }
     void AudioManager.setCommunicationDevice(audioRoutePreference)

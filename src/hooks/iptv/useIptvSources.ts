@@ -17,6 +17,7 @@ import {
 } from "../../services/storage/iptvStorage";
 import { writePersistentValue } from "../../services/storage/persistentStorage";
 import { decompressGzipToText, isGzipBytes } from "../../utils/gzip";
+import { decodeUtf8Bytes, readBlobAsArrayBuffer } from "../../utils/platformCompat";
 import type { GuideSource } from "../../utils/iptv/guide";
 import { type Channel, type PlaylistSource, validateHttpUrl } from "../../utils/iptv/playlist";
 import { serializePlaylistSources } from "../../utils/iptv/playlistProcessing";
@@ -499,11 +500,11 @@ export function useIptvSources({
         detectedType = "guide";
       }
       const bytes = Platform.OS === "web" && asset.file
-        ? new Uint8Array(await asset.file.arrayBuffer())
+        ? new Uint8Array(await readBlobAsArrayBuffer(asset.file))
         : await new File(asset.uri).bytes();
       const text = isGzipBytes(bytes)
         ? decompressGzipToText(bytes)
-        : new TextDecoder("utf-8", { fatal: false }).decode(bytes);
+        : decodeUtf8Bytes(bytes);
       onLoaded({
         ...(detectedType ? { sourceType: detectedType } : {}),
         ...(!currentSourceName.trim()

@@ -11,6 +11,7 @@ import {
   monotonicWallTime,
   parseLocalDayTimestamp,
 } from '../../utils/music/musicUtils';
+import { readBlobAsText, triggerWebBlobDownload } from '../../utils/platformCompat';
 
 interface UseMusicAnalyticsAndM3uParams {
   tracks: Track[];
@@ -121,12 +122,7 @@ export function useMusicAnalyticsAndM3u({
     try {
       if (Platform.OS === 'web') {
         const blob = new Blob([content], { type: 'application/json;charset=utf-8' });
-        const url = URL.createObjectURL(blob);
-        const anchor = document.createElement('a');
-        anchor.href = url;
-        anchor.download = `wavedeck-analytics-${analyticsRange}.json`;
-        anchor.click();
-        URL.revokeObjectURL(url);
+        triggerWebBlobDownload(blob, `wavedeck-analytics-${analyticsRange}.json`);
       } else {
         const file = new File(Paths.cache, `wavedeck-analytics-${analyticsRange}.json`);
         file.create({ overwrite: true, intermediates: true });
@@ -196,12 +192,8 @@ export function useMusicAnalyticsAndM3u({
       try {
         if (Platform.OS === 'web') {
           const blob = new Blob([content], { type: 'audio/x-mpegurl;charset=utf-8' });
-          const url = URL.createObjectURL(blob);
-          const anchor = document.createElement('a');
-          anchor.href = url;
-          anchor.download = `${exportedPlaylist.name.replace(/[^a-z0-9]+/gi, '-').replace(/^-|-$/g, '') || 'playlist'}.m3u8`;
-          anchor.click();
-          URL.revokeObjectURL(url);
+          const filename = `${exportedPlaylist.name.replace(/[^a-z0-9]+/gi, '-').replace(/^-|-$/g, '') || 'playlist'}.m3u8`;
+          triggerWebBlobDownload(blob, filename);
         } else {
           const file = new File(
             Paths.cache,
@@ -238,7 +230,7 @@ export function useMusicAnalyticsAndM3u({
       const content =
         Platform.OS === 'web'
           ? asset.file
-            ? await asset.file.text()
+            ? await readBlobAsText(asset.file)
             : ''
           : await new File(asset.uri).text();
       if (!content) throw new Error('The playlist file is empty.');

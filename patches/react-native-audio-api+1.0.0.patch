@@ -110,6 +110,30 @@ index a375169..77ec8f2 100644
      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && this.focusRequest != null) {
        audioManager.get()?.abandonAudioFocusRequest(focusRequest!!)
        focusRequest = null
+diff --git a/node_modules/react-native-audio-api/android/src/main/java/com/swmansion/audioapi/system/MediaSessionManager.kt b/node_modules/react-native-audio-api/android/src/main/java/com/swmansion/audioapi/system/MediaSessionManager.kt
+index f1b0a1c..9e1b2d0 100644
+--- a/node_modules/react-native-audio-api/android/src/main/java/com/swmansion/audioapi/system/MediaSessionManager.kt
++++ b/node_modules/react-native-audio-api/android/src/main/java/com/swmansion/audioapi/system/MediaSessionManager.kt
+@@ -373,12 +373,17 @@ object MediaSessionManager {
+   @RequiresApi(Build.VERSION_CODES.O)
+   private fun deviceName(device: AudioDeviceInfo): String {
+     val productName = device.productName.toString()
+ 
+-    if (device.type != AudioDeviceInfo.TYPE_BUILTIN_MIC || device.address.isEmpty()) {
++    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P || device.type != AudioDeviceInfo.TYPE_BUILTIN_MIC) {
+       return productName
+     }
+ 
+-    return "$productName (${device.address})"
++    val address = device.address
++    if (address.isEmpty()) {
++      return productName
++    }
++
++    return "$productName ($address)"
+   }
+ 
+   @RequiresApi(Build.VERSION_CODES.O)
 diff --git a/node_modules/react-native-audio-api/android/src/main/java/com/swmansion/audioapi/system/notification/PlaybackNotification.kt b/node_modules/react-native-audio-api/android/src/main/java/com/swmansion/audioapi/system/notification/PlaybackNotification.kt
 index 6a91c42..d769ce2 100644
 --- a/node_modules/react-native-audio-api/android/src/main/java/com/swmansion/audioapi/system/notification/PlaybackNotification.kt

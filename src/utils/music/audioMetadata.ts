@@ -7,6 +7,7 @@ import MediaFileReader from 'jsmediatags/build2/MediaFileReader';
 import type { Track, TrackMetadata } from '../../types/music';
 import { parseLrcLyrics, parseReplayGainDb } from './musicUtils';
 import { saveWebArtwork } from '../../services/storage/webAudioLibrary';
+import { readBlobAsArrayBuffer } from '../platformCompat';
 import { withTimeout } from '../withTimeout';
 
 export const TRACK_METADATA_VERSION = 6;
@@ -156,7 +157,7 @@ class ExpoFileReader extends MediaFileReader {
           );
           bytes = await read;
         } else {
-          bytes = new Uint8Array(await this.file.slice(start, end + 1).arrayBuffer());
+          bytes = new Uint8Array(await readBlobAsArrayBuffer(this.file.slice(start, end + 1)));
         }
         if (bytes.length !== length) {
           throw new Error('The audio file ended before its metadata could be read.');

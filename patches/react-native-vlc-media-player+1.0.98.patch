@@ -2,7 +2,27 @@ diff --git a/node_modules/react-native-vlc-media-player/android/build.gradle b/n
 index 0e5cc4f..fbc9260 100755
 --- a/node_modules/react-native-vlc-media-player/android/build.gradle
 +++ b/node_modules/react-native-vlc-media-player/android/build.gradle
-@@ -16,7 +16,7 @@ android {
+@@ -1,11 +1,16 @@
+ apply plugin: 'com.android.library'
++
++def safeExtGet(prop, fallback) {
++    rootProject.ext.has(prop) ? rootProject.ext.get(prop) : fallback
++}
++
+ android {
+     namespace 'com.yuanzhou.vlc'
+-    compileSdkVersion 35
++    compileSdkVersion safeExtGet('compileSdkVersion', 35)
+ 
+     defaultConfig {
+-        minSdkVersion 26
+-        targetSdkVersion 35
++        minSdkVersion safeExtGet('minSdkVersion', 24)
++        targetSdkVersion safeExtGet('targetSdkVersion', 35)
+         versionCode 1
+         versionName "1.0"
+         consumerProguardFiles("proguard-rules.pro")
+@@ -16,7 +21,7 @@ android {
      buildTypes {
          release {
              minifyEnabled false

@@ -41,6 +41,7 @@
     "plugins": [
       "expo-background-task",
       "./plugins/with-min-sdk",
+      "./plugins/with-ios-deployment-target",
       "./plugins/with-workmanager-proguard",
       "./plugins/with-android-tv",
       "./plugins/with-android-network",

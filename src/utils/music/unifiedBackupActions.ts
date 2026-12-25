@@ -1,6 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { File, Paths } from 'expo-file-system';
-import { Platform } from 'react-native';
+import { Appearance, Platform } from 'react-native';
+import { triggerWebBlobDownload } from '../platformCompat';
 import { EQUALIZER_BANDS, isEqualizerSettings } from '../../components/music/equalizer/EqualizerSheet';
 import { type PlayerThemeId } from '../../constants/music';
 import { type ThemeMode } from '../../constants/theme';
@@ -157,12 +158,7 @@ export async function prepareUnifiedBackupExport(
 export async function shareJsonBackupFile(content: string, fileName: string): Promise<void> {
   if (Platform.OS === 'web') {
     const blob = new Blob([content], { type: 'application/json;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const anchor = document.createElement('a');
-    anchor.href = url;
-    anchor.download = fileName;
-    anchor.click();
-    URL.revokeObjectURL(url);
+    triggerWebBlobDownload(blob, fileName);
     return;
   }
   const file = new File(Paths.cache, fileName);
@@ -403,6 +399,8 @@ export async function applyUnifiedBackupPayload(
     const app = backup.appSettings;
     if (app.themePreference === 'light' || app.themePreference === 'dark') {
       callbacks.setTheme(app.themePreference);
+    } else if (app.themePreference === 'system') {
+      callbacks.setTheme(Appearance.getColorScheme() === 'light' ? 'light' : 'dark');
     }
     if (
       app.playerTheme === 'lime' ||

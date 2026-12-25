@@ -143,7 +143,12 @@ export async function restoreMusicLibraryFromStorage({
         track.unavailableReason !== savedTrack.unavailableReason
       );
     }) || droppedTracksCount > 0;
-  const schemaNeedsMigration = Number(savedSchema ?? '') !== MUSIC_LIBRARY_SCHEMA_VERSION;
+  const parsedSchema =
+    savedSchema !== null && savedSchema.trim() !== '' ? Number(savedSchema) : 0;
+  const isNewerSchema =
+    Number.isInteger(parsedSchema) && parsedSchema > MUSIC_LIBRARY_SCHEMA_VERSION;
+  const schemaNeedsMigration =
+    !isNewerSchema && parsedSchema !== MUSIC_LIBRARY_SCHEMA_VERSION;
   if (libraryChanged || schemaNeedsMigration) {
     await withMusicStorageLock(async () => {
       if (libraryChanged) await saveLibrary(retainedTracks);

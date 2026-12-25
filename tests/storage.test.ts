@@ -221,3 +221,18 @@ test("mergeRefreshedMediaSources preserves concurrent edits, additions, deletion
     { id: "s4", name: "Added During Refresh", url: "https://example.com/s4.m3u" },
   ]);
 });
+
+test("storage migration maintains forward compatibility when reading newer schema versions", () => {
+  const restored = migrateStoredData({
+    [PLAYLISTS_KEY]: JSON.stringify([
+      { id: "p1", name: "Future Playlist", url: "https://example.com/list.m3u", futureField: true },
+    ]),
+    [GUIDES_KEY]: "[]",
+    [FAVORITES_KEY]: JSON.stringify(["ch1"]),
+    [SETTINGS_KEY]: JSON.stringify({ theme: "dark", futureSetting: "keep-me" }),
+    [STORAGE_SCHEMA_KEY]: String(STORAGE_SCHEMA_VERSION + 2),
+  });
+  assert.equal(restored.sources.length, 1);
+  assert.equal(restored.sources[0].id, "p1");
+  assert.deepEqual(restored.writes, {});
+});

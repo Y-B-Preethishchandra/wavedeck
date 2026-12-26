@@ -1,5 +1,5 @@
 import { useEffect, useRef, type ComponentRef } from 'react';
-import { ScrollView, Text, TextInput, View } from 'react-native';
+import { ScrollView, Text, TextInput, View, type ViewStyle } from 'react-native';
 
 import GlassSurface from '../../common/GlassSurface';
 import Pressable from '../../common/TVFocusablePressable';
@@ -7,6 +7,12 @@ import type { ThemeColors } from '../../../constants/theme';
 import type { LrcLine, Track } from '../../../types/music';
 import { formatTime } from '../../../utils/music/musicUtils';
 import { nowPlayingExtraStyles, type NowPlayingStyles } from './nowPlayingStyles';
+
+const BOOKMARK_STRIP_STYLE: ViewStyle = {
+  flexGrow: 0,
+  flexShrink: 0,
+  width: '100%',
+};
 
 export function NowPlayingLyricsAndBookmarks({
   track,
@@ -22,6 +28,8 @@ export function NowPlayingLyricsAndBookmarks({
   reduceMotion = false,
   bookmarkPromptOpen,
   bookmarkLabelDraft,
+  chipHeight,
+  lyricsMaxHeight,
   onBookmarkLabelDraftChange,
   onCloseBookmarkPrompt,
   onAddBookmark,
@@ -41,6 +49,8 @@ export function NowPlayingLyricsAndBookmarks({
   reduceMotion?: boolean;
   bookmarkPromptOpen: boolean;
   bookmarkLabelDraft: string;
+  chipHeight?: number;
+  lyricsMaxHeight?: number;
   onBookmarkLabelDraftChange: (draft: string) => void;
   onCloseBookmarkPrompt: () => void;
   onAddBookmark?: (label?: string) => void;
@@ -65,6 +75,10 @@ export function NowPlayingLyricsAndBookmarks({
       animated: !reduceMotion,
     });
   }, [activeLrcIndex, reduceMotion, showLyrics]);
+  const compactChipStyle: ViewStyle | undefined = chipHeight
+    ? { minHeight: chipHeight, paddingHorizontal: chipHeight < 30 ? 10 : 12 }
+    : undefined;
+
   return (
     <>
       {bookmarkPromptOpen && onAddBookmark && (
@@ -72,6 +86,7 @@ export function NowPlayingLyricsAndBookmarks({
           style={[
             nowPlayingExtraStyles.bookmarkInputRow,
             {
+              marginBottom: 0,
               backgroundColor: palette.controlSurface,
               borderColor: palette.controlBorder,
             },
@@ -120,9 +135,10 @@ export function NowPlayingLyricsAndBookmarks({
       {track?.bookmarks && track.bookmarks.length > 0 && (
         <ScrollView
           accessibilityLabel="Saved track bookmarks"
-          contentContainerStyle={styles.filterChips}
+          contentContainerStyle={[styles.filterChips, { paddingBottom: 0 }]}
           horizontal
           showsHorizontalScrollIndicator={false}
+          style={BOOKMARK_STRIP_STYLE}
         >
           {track.bookmarks.map((bm) => (
             <View key={bm.id} style={nowPlayingExtraStyles.bookmarkChipWrap}>
@@ -132,6 +148,7 @@ export function NowPlayingLyricsAndBookmarks({
                 onPress={() => onSeek(bm.position)}
                 style={[
                   styles.filterChip,
+                  compactChipStyle,
                   onDeleteBookmark && nowPlayingExtraStyles.bookmarkJumpChip,
                 ]}
               >
@@ -146,7 +163,11 @@ export function NowPlayingLyricsAndBookmarks({
                   accessibilityRole="button"
                   accessibilityLabel={`Remove bookmark ${bm.label}`}
                   onPress={() => onDeleteBookmark(bm.id)}
-                  style={[styles.filterChip, nowPlayingExtraStyles.bookmarkDeleteChip]}
+                  style={[
+                    styles.filterChip,
+                    compactChipStyle,
+                    nowPlayingExtraStyles.bookmarkDeleteChip,
+                  ]}
                 >
                   <Text style={styles.filterChipText}>×</Text>
                 </Pressable>
@@ -160,8 +181,14 @@ export function NowPlayingLyricsAndBookmarks({
         <GlassSurface
           light={isLight}
           intensity={28}
-          style={[nowPlayingExtraStyles.lyricsCard, { borderColor: palette.controlBorder }]}
-          contentStyle={nowPlayingExtraStyles.lyricsContent}
+          style={[
+            nowPlayingExtraStyles.lyricsCard,
+            { marginBottom: 0, borderColor: palette.controlBorder },
+          ]}
+          contentStyle={[
+            nowPlayingExtraStyles.lyricsContent,
+            lyricsMaxHeight !== undefined && lyricsMaxHeight < 110 ? { padding: 10, gap: 6 } : null,
+          ]}
         >
           <Text style={[nowPlayingExtraStyles.lyricsHeading, { color: palette.muted }]}>
             {lrcLines.length > 0 ? 'SYNCED LYRICS (TAP LINE TO SEEK)' : 'LYRICS'}
@@ -174,7 +201,10 @@ export function NowPlayingLyricsAndBookmarks({
                 lastManualScrollAtRef.current = Date.now();
               }}
               showsVerticalScrollIndicator={false}
-              style={nowPlayingExtraStyles.lyricsScroller}
+              style={[
+                nowPlayingExtraStyles.lyricsScroller,
+                lyricsMaxHeight !== undefined ? { maxHeight: lyricsMaxHeight } : null,
+              ]}
               contentContainerStyle={nowPlayingExtraStyles.lyricsLines}
             >
               {lrcLines.map((line, index) => {
@@ -217,9 +247,18 @@ export function NowPlayingLyricsAndBookmarks({
               })}
             </ScrollView>
           ) : (
-            <Text style={[nowPlayingExtraStyles.plainLyrics, { color: palette.secondaryText }]}>
-              {track?.lyrics?.trim()}
-            </Text>
+            <ScrollView
+              nestedScrollEnabled
+              showsVerticalScrollIndicator={false}
+              style={[
+                nowPlayingExtraStyles.lyricsScroller,
+                lyricsMaxHeight !== undefined ? { maxHeight: lyricsMaxHeight } : null,
+              ]}
+            >
+              <Text style={[nowPlayingExtraStyles.plainLyrics, { color: palette.secondaryText }]}>
+                {track?.lyrics?.trim()}
+              </Text>
+            </ScrollView>
           )}
         </GlassSurface>
       )}

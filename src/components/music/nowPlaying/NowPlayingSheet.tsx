@@ -1,7 +1,20 @@
 import Slider from '@react-native-community/slider';
 import { useEffect, useMemo, useState } from 'react';
-import { Modal, PanResponder, Platform, ScrollView, Text, View } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import {
+  Modal,
+  PanResponder,
+  Platform,
+  ScrollView,
+  Text,
+  useWindowDimensions,
+  View,
+  type ViewStyle,
+} from 'react-native';
+import {
+  SafeAreaProvider,
+  useSafeAreaInsets,
+  type EdgeInsets,
+} from 'react-native-safe-area-context';
 
 import GlassSurface from '../../common/GlassSurface';
 import Pressable from '../../common/TVFocusablePressable';
@@ -9,76 +22,24 @@ import { FINE_PLAYBACK_SPEEDS } from '../../../constants/music';
 import { THEME_COLORS, type ThemeMode } from '../../../constants/theme';
 import type { LrcLine, Track } from '../../../types/music';
 import { getTrackArtworkUri } from '../../../utils/music/musicUtils';
+import { computeNowPlayingLayout } from '../../../utils/music/nowPlayingLayout';
 import MusicCastControls from '../MusicCastControls';
 import { Artwork, ProgressBar } from '../PlaybackPrimitives';
-import { NowPlayingFeatureStrip, NowPlayingTransport } from './NowPlayingControls';
+import {
+  NowPlayingFeatureStrip,
+  NowPlayingStopButton,
+  NowPlayingTransport,
+} from './NowPlayingControls';
 import { NowPlayingLyricsAndBookmarks } from './NowPlayingLyricsAndBookmarks';
 import { nowPlayingExtraStyles, type NowPlayingStyles } from './nowPlayingStyles';
 
-export function NowPlayingSheet({
-  visible,
-  track,
-  isLight,
-  colors,
-  styles,
-  artworkSize,
-  playerTheme,
-  playback,
-  playbackSpeed,
-  preservesPitch = true,
-  playerVolume,
-  isShuffling,
-  isRepeating,
-  isRepeatAll,
-  sleepTimerEndsAt,
-  sleepTimerRemainingMinutes,
-  playbackQueueLength,
-  equalizerLoaded,
-  onClose,
-  onOpenSleepTimer,
-  onOpenQueue,
-  onOpenEqualizer,
-  onSeek,
-  onVolumeChange,
-  onPlaybackSpeedChange,
-  onTogglePreservesPitch,
-  onToggleShuffle,
-  onPrevious,
-  onPreviousPressIn,
-  onPreviousLongPress,
-  onNext,
-  onNextPressIn,
-  onNextLongPress,
-  onPressOut,
-  onTogglePlayback,
-  onStopPlayback,
-  onRepeatChange,
-  onToggleFavorite,
-  abLoop,
-  onSetLoopA,
-  onSetLoopB,
-  onClearAbLoop,
-  onAddBookmark,
-  onDeleteBookmark,
-  lrcLines = [],
-  activeLrcIndex = -1,
-  skipIntervalSeconds = 15,
-  onSkipIntervalChange,
-  onToggleRememberPosition,
-  visualizerEnabled = false,
-  onToggleVisualizer,
-  getSpectrumBins,
-  upNextTrack = null,
-  reduceMotion = false,
-  onGoToArtist,
-  onGoToAlbum,
-  onOpenTrackOptions,
-  onOpenDrivingMode,
-  onPlaySimilarRadio,
-  onPreviewHook,
-  onApplyAiEq,
-  onNotice,
-}: {
+const HORIZONTAL_STRIP_STYLE: ViewStyle = {
+  flexGrow: 0,
+  flexShrink: 0,
+  width: '100%',
+};
+
+type NowPlayingSheetProps = {
   visible: boolean;
   track: Track | null;
   theme: ThemeMode;
@@ -145,7 +106,94 @@ export function NowPlayingSheet({
   onPreviewHook?: () => void;
   onApplyAiEq?: () => void;
   onNotice?: (message: string) => void;
-}) {
+};
+
+export function NowPlayingSheet(props: NowPlayingSheetProps) {
+  const rootInsets = useSafeAreaInsets();
+  const { visible, track, onClose } = props;
+
+  return (
+    <Modal
+      animationType="slide"
+      onRequestClose={onClose}
+      presentationStyle="fullScreen"
+      visible={visible && track !== null}
+    >
+      <SafeAreaProvider>
+        <NowPlayingSheetContent {...props} rootInsets={rootInsets} />
+      </SafeAreaProvider>
+    </Modal>
+  );
+}
+
+function NowPlayingSheetContent({
+  visible,
+  track,
+  isLight,
+  colors,
+  styles,
+  artworkSize,
+  playerTheme,
+  playback,
+  playbackSpeed,
+  preservesPitch = true,
+  playerVolume,
+  isShuffling,
+  isRepeating,
+  isRepeatAll,
+  sleepTimerEndsAt,
+  sleepTimerRemainingMinutes,
+  playbackQueueLength,
+  equalizerLoaded,
+  onClose,
+  onOpenSleepTimer,
+  onOpenQueue,
+  onOpenEqualizer,
+  onSeek,
+  onVolumeChange,
+  onPlaybackSpeedChange,
+  onTogglePreservesPitch,
+  onToggleShuffle,
+  onPrevious,
+  onPreviousPressIn,
+  onPreviousLongPress,
+  onNext,
+  onNextPressIn,
+  onNextLongPress,
+  onPressOut,
+  onTogglePlayback,
+  onStopPlayback,
+  onRepeatChange,
+  onToggleFavorite,
+  abLoop,
+  onSetLoopA,
+  onSetLoopB,
+  onClearAbLoop,
+  onAddBookmark,
+  onDeleteBookmark,
+  lrcLines = [],
+  activeLrcIndex = -1,
+  skipIntervalSeconds = 15,
+  onSkipIntervalChange,
+  onToggleRememberPosition,
+  visualizerEnabled = false,
+  onToggleVisualizer,
+  getSpectrumBins,
+  upNextTrack = null,
+  reduceMotion = false,
+  onGoToArtist,
+  onGoToAlbum,
+  onOpenTrackOptions,
+  onOpenDrivingMode,
+  onPlaySimilarRadio,
+  onPreviewHook,
+  onApplyAiEq,
+  onNotice,
+  rootInsets,
+}: NowPlayingSheetProps & { rootInsets: EdgeInsets }) {
+  const modalInsets = useSafeAreaInsets();
+  const { width: windowWidth, height: windowHeight } = useWindowDimensions();
+  const [measuredBodyHeight, setMeasuredBodyHeight] = useState<number | null>(null);
   const [showLyrics, setShowLyrics] = useState(false);
   const [spectrumBins, setSpectrumBins] = useState<number[]>(() =>
     Array.from({ length: 16 }, () => 0.12),
@@ -216,6 +264,57 @@ export function NowPlayingSheet({
     [isLight],
   );
   const hasAnyLyrics = lrcLines.length > 0 || Boolean(track?.lyrics?.trim());
+  const topInset = Math.max(modalInsets.top, rootInsets.top);
+  const bottomInset = Math.max(modalInsets.bottom, rootInsets.bottom);
+  const leftInset = Math.max(modalInsets.left, rootInsets.left);
+  const rightInset = Math.max(modalInsets.right, rootInsets.right);
+  const hasFeatureStrip = Boolean(
+    onSetLoopA ||
+      onAddBookmark ||
+      hasAnyLyrics ||
+      onToggleVisualizer ||
+      onToggleRememberPosition ||
+      onSkipIntervalChange ||
+      onPlaySimilarRadio,
+  );
+  const fallbackBodyHeight = Math.max(240, windowHeight - topInset - bottomInset - 54);
+  const availableBodyHeight = measuredBodyHeight ?? fallbackBodyHeight;
+  const layout = useMemo(
+    () =>
+      computeNowPlayingLayout({
+        availableHeight: availableBodyHeight,
+        screenWidth: Math.max(240, windowWidth - leftInset - rightInset),
+        maxArtworkSize: artworkSize,
+        hasAlbumSubline: Boolean(track && (track.album || track.year)),
+        hasVisualizer: visualizerEnabled,
+        hasFeatureStrip,
+        hasBookmarks: Boolean(track?.bookmarks && track.bookmarks.length > 0),
+        hasBookmarkInput: bookmarkPromptOpen && Boolean(onAddBookmark),
+        hasLyricsOpen: showLyrics && hasAnyLyrics,
+        hasUpNext: Boolean(upNextTrack),
+        hasStopButton: Boolean(onStopPlayback),
+      }),
+    [
+      artworkSize,
+      availableBodyHeight,
+      bookmarkPromptOpen,
+      hasAnyLyrics,
+      hasFeatureStrip,
+      leftInset,
+      onAddBookmark,
+      onStopPlayback,
+      rightInset,
+      showLyrics,
+      track,
+      upNextTrack,
+      visualizerEnabled,
+      windowWidth,
+    ],
+  );
+  const speedChipStyle: ViewStyle = {
+    minHeight: layout.chipHeight,
+    paddingHorizontal: layout.chipHeight < 30 ? 10 : 12,
+  };
   const artworkPanResponder = useMemo(
     () =>
       PanResponder.create({
@@ -245,19 +344,28 @@ export function NowPlayingSheet({
   };
 
   return (
-    <Modal
-      animationType="slide"
-      onRequestClose={onClose}
-      presentationStyle="fullScreen"
-      visible={visible && track !== null}
+    <View
+      style={[
+        styles.playerScreen,
+        {
+          borderTopColor: playerThemes[playerTheme],
+          borderTopWidth: 2,
+          paddingTop: topInset,
+          paddingBottom: bottomInset,
+          paddingLeft: leftInset,
+          paddingRight: rightInset,
+        },
+      ]}
     >
-      <SafeAreaView
+      <View
         style={[
-          styles.playerScreen,
-          { borderTopColor: playerThemes[playerTheme], borderTopWidth: 2 },
+          styles.playerTopBar,
+          {
+            minHeight: layout.topBarMinHeight,
+            paddingHorizontal: layout.topBarHorizontalPadding,
+          },
         ]}
       >
-        <View style={styles.playerTopBar}>
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="Back to library"
@@ -359,29 +467,50 @@ export function NowPlayingSheet({
           </View>
         </View>
 
-        <ScrollView
-          contentContainerStyle={styles.playerContent}
-          showsVerticalScrollIndicator={false}
+        <View
+          onLayout={(event) => {
+            const nextHeight = Math.floor(event.nativeEvent.layout.height);
+            if (nextHeight > 0 && Math.abs(nextHeight - (measuredBodyHeight ?? 0)) > 1) {
+              setMeasuredBodyHeight(nextHeight);
+            }
+          }}
+          style={[
+            styles.playerContent,
+            {
+              flex: 1,
+              justifyContent: 'space-between',
+              paddingHorizontal: layout.horizontalPadding,
+              paddingTop: layout.verticalPaddingTop,
+              paddingBottom: layout.verticalPaddingBottom,
+              gap: layout.verticalGap,
+            },
+          ]}
         >
-          {track && (
+          {track && layout.showArtwork && (
             <View {...(Platform.isTV ? {} : artworkPanResponder.panHandlers)}>
               <GlassSurface
                 light={isLight}
                 contentStyle={styles.artworkFrameContent}
                 intensity={30}
-                style={styles.artworkFrame}
+                style={[styles.artworkFrame, { padding: layout.artworkFramePadding }]}
               >
                 <Artwork
                   seed={track.id}
-                  size={artworkSize - 18}
+                  size={Math.max(40, layout.artworkSize - layout.artworkFramePadding * 2)}
                   uri={getTrackArtworkUri(track)}
                   styles={styles}
                 />
               </GlassSurface>
             </View>
           )}
-          <View style={styles.nowPlayingInfo}>
-            <Text numberOfLines={2} style={styles.nowPlayingTitle}>
+          <View style={[styles.nowPlayingInfo, { marginTop: 0 }]}>
+            <Text
+              numberOfLines={layout.titleMaxLines}
+              style={[
+                styles.nowPlayingTitle,
+                { fontSize: layout.titleFontSize, lineHeight: layout.titleLineHeight },
+              ]}
+            >
               {track?.title}
             </Text>
             {track && onGoToArtist ? (
@@ -390,12 +519,28 @@ export function NowPlayingSheet({
                 accessibilityLabel={`Open artist ${track.artist}`}
                 onPress={() => onGoToArtist(track)}
               >
-                <Text numberOfLines={1} style={[styles.nowPlayingArtist, { textDecorationLine: 'underline' }]}>
+                <Text
+                  numberOfLines={1}
+                  style={[
+                    styles.nowPlayingArtist,
+                    {
+                      fontSize: layout.artistFontSize,
+                      marginTop: layout.artistMarginTop,
+                      textDecorationLine: 'underline',
+                    },
+                  ]}
+                >
                   {track.artist}
                 </Text>
               </Pressable>
             ) : (
-              <Text numberOfLines={1} style={styles.nowPlayingArtist}>
+              <Text
+                numberOfLines={1}
+                style={[
+                  styles.nowPlayingArtist,
+                  { fontSize: layout.artistFontSize, marginTop: layout.artistMarginTop },
+                ]}
+              >
                 {track?.artist}
               </Text>
             )}
@@ -409,7 +554,10 @@ export function NowPlayingSheet({
               >
                 <Text
                   numberOfLines={1}
-                  style={[nowPlayingExtraStyles.albumSubline, { color: palette.muted }]}
+                  style={[
+                    nowPlayingExtraStyles.albumSubline,
+                    { marginTop: layout.albumMarginTop, color: palette.muted },
+                  ]}
                 >
                   {[track.album, track.year].filter(Boolean).join(' · ')}
                 </Text>
@@ -417,44 +565,12 @@ export function NowPlayingSheet({
             )}
           </View>
 
-          {visualizerEnabled && (
-            <GlassSurface
-              light={isLight}
-              intensity={22}
-              style={[nowPlayingExtraStyles.spectrumCard, { borderColor: palette.controlBorder }]}
-              contentStyle={nowPlayingExtraStyles.spectrumContent}
-            >
-              {spectrumBins.map((level, index) => (
-                <View
-                  key={index}
-                  style={[
-                    nowPlayingExtraStyles.spectrumBar,
-                    {
-                      height: Math.max(4, Math.round((playback.playing ? level : 0.12) * 34)),
-                      backgroundColor: colors.accent,
-                      opacity: playback.playing ? 0.55 + level * 0.45 : 0.28,
-                    },
-                  ]}
-                />
-              ))}
-            </GlassSurface>
-          )}
-
-          <GlassSurface
-            light={isLight}
-            contentStyle={styles.playerProgress}
-            intensity={26}
-            style={styles.progressGlass}
+          <View
+            style={[
+              styles.volumeControl,
+              { marginTop: 0, marginBottom: 0, height: layout.volumeHeight },
+            ]}
           >
-            <ProgressBar
-              currentTime={playback.currentTime}
-              duration={playback.duration}
-              draggable
-              onSeek={onSeek}
-              styles={styles}
-            />
-          </GlassSurface>
-          <View style={styles.volumeControl}>
             <Text style={styles.volumeIcon}>−</Text>
             <Slider
               accessibilityLabel={
@@ -470,11 +586,84 @@ export function NowPlayingSheet({
             />
             <Text style={styles.volumeValue}>{Math.round(playerVolume * 100)}%</Text>
           </View>
+
+          <GlassSurface
+            light={isLight}
+            contentStyle={[styles.playerProgress, { padding: layout.progressPadding }]}
+            intensity={26}
+            style={[styles.progressGlass, { marginTop: 0 }]}
+          >
+            <ProgressBar
+              currentTime={playback.currentTime}
+              duration={playback.duration}
+              draggable
+              onSeek={onSeek}
+              styles={styles}
+            />
+          </GlassSurface>
+
+          <NowPlayingTransport
+            isLight={isLight}
+            palette={palette}
+            styles={styles}
+            playback={playback}
+            skipIntervalSeconds={skipIntervalSeconds}
+            isShuffling={isShuffling}
+            isRepeating={isRepeating}
+            isRepeatAll={isRepeatAll}
+            layout={layout}
+            showStopButton={false}
+            onToggleShuffle={onToggleShuffle}
+            onPrevious={onPrevious}
+            onPreviousPressIn={onPreviousPressIn}
+            onPreviousLongPress={onPreviousLongPress}
+            onNext={onNext}
+            onNextPressIn={onNextPressIn}
+            onNextLongPress={onNextLongPress}
+            onPressOut={onPressOut}
+            onSeek={onSeek}
+            onTogglePlayback={onTogglePlayback}
+            onRepeatChange={onRepeatChange}
+          />
+
+          {visualizerEnabled && (
+            <GlassSurface
+              light={isLight}
+              intensity={22}
+              style={[
+                nowPlayingExtraStyles.spectrumCard,
+                { marginBottom: 0, borderColor: palette.controlBorder },
+              ]}
+              contentStyle={[
+                nowPlayingExtraStyles.spectrumContent,
+                { height: layout.spectrumHeight },
+              ]}
+            >
+              {spectrumBins.map((level, index) => (
+                <View
+                  key={index}
+                  style={[
+                    nowPlayingExtraStyles.spectrumBar,
+                    {
+                      height: Math.max(
+                        4,
+                        Math.round((playback.playing ? level : 0.12) * (layout.spectrumHeight - 12)),
+                      ),
+                      backgroundColor: colors.accent,
+                      opacity: playback.playing ? 0.55 + level * 0.45 : 0.28,
+                    },
+                  ]}
+                />
+              ))}
+            </GlassSurface>
+          )}
+
           <ScrollView
             accessibilityLabel="Playback speed"
-            contentContainerStyle={styles.filterChips}
+            contentContainerStyle={[styles.filterChips, { paddingBottom: 0 }]}
             horizontal
             showsHorizontalScrollIndicator={false}
+            style={HORIZONTAL_STRIP_STYLE}
           >
             <Pressable
               accessibilityRole="button"
@@ -484,7 +673,7 @@ export function NowPlayingSheet({
                   Math.max(0.5, Math.round((playbackSpeed - 0.05) * 100) / 100),
                 )
               }
-              style={styles.filterChip}
+              style={[styles.filterChip, speedChipStyle]}
             >
               <Text style={styles.filterChipText}>−.05</Text>
             </Pressable>
@@ -496,6 +685,7 @@ export function NowPlayingSheet({
                 onPress={() => onPlaybackSpeedChange(speed)}
                 style={[
                   styles.filterChip,
+                  speedChipStyle,
                   Math.abs(playbackSpeed - speed) < 0.01 && styles.filterChipSelected,
                 ]}
               >
@@ -510,7 +700,7 @@ export function NowPlayingSheet({
               </Pressable>
             ))}
             {!FINE_PLAYBACK_SPEEDS.some((s) => Math.abs(s - playbackSpeed) < 0.01) && (
-              <View style={[styles.filterChip, styles.filterChipSelected]}>
+              <View style={[styles.filterChip, speedChipStyle, styles.filterChipSelected]}>
                 <Text style={[styles.filterChipText, styles.filterChipTextSelected]}>
                   {playbackSpeed.toFixed(2)}x
                 </Text>
@@ -524,7 +714,7 @@ export function NowPlayingSheet({
                   Math.min(2, Math.round((playbackSpeed + 0.05) * 100) / 100),
                 )
               }
-              style={styles.filterChip}
+              style={[styles.filterChip, speedChipStyle]}
             >
               <Text style={styles.filterChipText}>+.05</Text>
             </Pressable>
@@ -536,7 +726,11 @@ export function NowPlayingSheet({
                   preservesPitch ? 'Pitch lock enabled' : 'Varispeed pitch shift enabled'
                 }
                 onPress={onTogglePreservesPitch}
-                style={[styles.filterChip, !preservesPitch && styles.filterChipSelected]}
+                style={[
+                  styles.filterChip,
+                  speedChipStyle,
+                  !preservesPitch && styles.filterChipSelected,
+                ]}
               >
                 <Text
                   style={[
@@ -560,6 +754,7 @@ export function NowPlayingSheet({
             bookmarkPromptOpen={bookmarkPromptOpen}
             skipIntervalSeconds={skipIntervalSeconds}
             visualizerEnabled={visualizerEnabled}
+            chipHeight={layout.chipHeight}
             onSetLoopA={onSetLoopA}
             onSetLoopB={onSetLoopB}
             onClearAbLoop={onClearAbLoop}
@@ -594,6 +789,8 @@ export function NowPlayingSheet({
             reduceMotion={reduceMotion}
             bookmarkPromptOpen={bookmarkPromptOpen}
             bookmarkLabelDraft={bookmarkLabelDraft}
+            chipHeight={layout.chipHeight}
+            lyricsMaxHeight={layout.lyricsMaxHeight}
             onBookmarkLabelDraftChange={setBookmarkLabelDraft}
             onCloseBookmarkPrompt={() => setBookmarkPromptOpen(false)}
             onAddBookmark={onAddBookmark}
@@ -605,8 +802,14 @@ export function NowPlayingSheet({
             <GlassSurface
               light={isLight}
               intensity={22}
-              style={[nowPlayingExtraStyles.upNextCard, { borderColor: palette.controlBorder }]}
-              contentStyle={nowPlayingExtraStyles.upNextContent}
+              style={[
+                nowPlayingExtraStyles.upNextCard,
+                { marginBottom: 0, borderColor: palette.controlBorder },
+              ]}
+              contentStyle={[
+                nowPlayingExtraStyles.upNextContent,
+                { paddingVertical: layout.upNextPaddingVertical },
+              ]}
             >
               <Pressable
                 accessibilityRole="button"
@@ -627,35 +830,19 @@ export function NowPlayingSheet({
             </GlassSurface>
           )}
 
-          <NowPlayingTransport
-            isLight={isLight}
-            palette={palette}
-            styles={styles}
-            playback={playback}
-            skipIntervalSeconds={skipIntervalSeconds}
-            isShuffling={isShuffling}
-            isRepeating={isRepeating}
-            isRepeatAll={isRepeatAll}
-            onToggleShuffle={onToggleShuffle}
-            onPrevious={onPrevious}
-            onPreviousPressIn={onPreviousPressIn}
-            onPreviousLongPress={onPreviousLongPress}
-            onNext={onNext}
-            onNextPressIn={onNextPressIn}
-            onNextLongPress={onNextLongPress}
-            onPressOut={onPressOut}
-            onSeek={onSeek}
-            onTogglePlayback={onTogglePlayback}
-            onRepeatChange={onRepeatChange}
-            onStopPlayback={onStopPlayback}
-          />
+          {onStopPlayback && (
+            <NowPlayingStopButton
+              palette={palette}
+              onStopPlayback={onStopPlayback}
+              paddingVertical={layout.stopPaddingVertical}
+            />
+          )}
 
-          <View style={styles.playerFooter}>
+          <View style={[styles.playerFooter, { marginTop: 0 }]}>
             <Text style={styles.localFileGlyph}>▣</Text>
             <Text style={styles.localFileText}>PLAYING FROM THIS DEVICE</Text>
           </View>
-        </ScrollView>
-      </SafeAreaView>
-    </Modal>
+        </View>
+      </View>
   );
 }

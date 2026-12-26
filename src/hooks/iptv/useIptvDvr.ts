@@ -19,15 +19,19 @@ import {
   startHlsDvrRecording,
 } from "../../utils/iptv/dvrRecorder";
 import type { Programme } from "../../utils/iptv/guide";
-import type { Channel } from "../../utils/iptv/playlist";
-import { createIptvId } from "../../utils/iptv/videoSource";
+import type { Channel, PlaylistSource } from "../../utils/iptv/playlist";
+import { createIptvId, resolveChannelHeaders } from "../../utils/iptv/videoSource";
 
 export function useIptvDvr({
   accessibleChannels,
+  sources,
+  defaultUserAgent,
   setNotice,
   setError,
 }: {
   accessibleChannels: readonly Channel[];
+  sources: readonly PlaylistSource[];
+  defaultUserAgent?: string;
   setNotice: (msg: string) => void;
   setError: (msg: string) => void;
 }) {
@@ -35,6 +39,7 @@ export function useIptvDvr({
   const recordingsRef = useRef<DvrRecording[]>([]);
   const writeQueueRef = useRef(Promise.resolve());
   const activeRecordingIdRef = useRef<string | null>(null);
+  const lastVlcRecordingIdRef = useRef<string | null>(null);
   const activeRecorderRef = useRef<{
     mode: "hls" | "vlc";
     hlsHandle?: HlsRecorderHandle;
@@ -167,13 +172,14 @@ export function useIptvDvr({
           channelId: channel.id,
           channelName: channel.name,
           title: recTitle,
-          fileUri: dir.uri,
+          fileUri: "",
           startedAt,
           durationSeconds: 0,
           status: "recording",
           streamUrl,
         };
         activeRecordingIdRef.current = id;
+        lastVlcRecordingIdRef.current = id;
         setActiveRecordingId(id);
         setRecordingElapsedSec(0);
         persistRecordings([newRec, ...recordingsRef.current].slice(0, 50));
@@ -250,9 +256,11 @@ export function useIptvDvr({
       const normalizedUri = recordingPath.startsWith("file://")
         ? recordingPath
         : `file://${recordingPath}`;
+      const targetId = lastVlcRecordingIdRef.current;
       persistRecordings(
         recordingsRef.current.map((rec, idx) =>
-          idx === 0 && (rec.status === "recording" || rec.status === "completed")
+          (targetId ? rec.id === targetId : idx === 0) &&
+          (rec.status === "recording" || rec.status === "completed")
             ? { ...rec, fileUri: normalizedUri, status: "completed" }
             : rec,
         ),
@@ -296,7 +304,11 @@ export function useIptvDvr({
   const deleteRecording = useCallback(
     (recordingId: string) => {
       const target = recordingsRef.current.find((r) => r.id === recordingId);
-      if (target?.fileUri && Platform.OS !== "web" && target.fileUri.endsWith(".ts")) {
+      if (
+        target?.fileUri &&
+        Platform.OS !== "web" &&
+        /\.(ts|mp4|mkv)$/i.test(target.fileUri)
+      ) {
         try {
           const f = new File(target.fileUri);
           if (f.exists) f.delete();
@@ -329,11 +341,14 @@ export function useIptvDvr({
       const timer = setTimeout(() => {
         const channel = accessibleChannels.find((c) => c.id === rec.channelId);
         if (!channel) return;
+        const sourceHeaders = sources.find((s) => s.id === channel.sourceId)?.customHeaders;
+        const { headers } = resolveChannelHeaders(channel, sourceHeaders, defaultUserAgent);
         persistRecordings(recordingsRef.current.filter((r) => r.id !== rec.id));
         void startRecording({
           channel,
           streamUrl: rec.streamUrl || channel.url,
           title: rec.title,
+          headers,
           isUsingVlc: false,
           vlcRef: { current: null },
           autoStopAtMs: rec.scheduledStop,
@@ -344,7 +359,7 @@ export function useIptvDvr({
     return () => {
       for (const timer of timers) clearTimeout(timer);
     };
-  }, [accessibleChannels, persistRecordings, recordings, startRecording]);
+  }, [accessibleChannels, defaultUserAgent, persistRecordings, recordings, sources, startRecording]);
 
   useEffect(() => {
     if (!activeRecordingId) return;

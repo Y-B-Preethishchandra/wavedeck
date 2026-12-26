@@ -685,6 +685,31 @@ export function IptvToolsModal({
                 <>
                   <Pressable
                     accessibilityRole="checkbox"
+                    accessibilityLabel="Toggle AI smart EPG matching"
+                    accessibilityState={{ checked: settings.aiSmartEpgEnabled !== false }}
+                    onPress={() =>
+                      updateSettings({
+                        aiSmartEpgEnabled: settings.aiSmartEpgEnabled === false,
+                      })
+                    }
+                    style={[
+                      styles.toolChip,
+                      settings.aiSmartEpgEnabled !== false && styles.toolChipActive,
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.toolChipText,
+                        settings.aiSmartEpgEnabled !== false && styles.toolChipTextActive,
+                      ]}
+                    >
+                      {settings.aiSmartEpgEnabled !== false
+                        ? "✓ Smart EPG"
+                        : "Smart EPG Off"}
+                    </Text>
+                  </Pressable>
+                  <Pressable
+                    accessibilityRole="checkbox"
                     accessibilityLabel="Toggle AI channel categorization"
                     accessibilityState={{ checked: settings.aiChannelCategorizeEnabled !== false }}
                     onPress={() =>
@@ -759,7 +784,7 @@ export function IptvToolsModal({
                 </>
               ) : null}
             </View>
-            {settings.aiEnabled !== false && onAutoMatchEpg ? (
+            {settings.aiEnabled !== false && settings.aiSmartEpgEnabled !== false && onAutoMatchEpg ? (
               <Pressable
                 accessibilityRole="button"
                 accessibilityLabel="Auto-link unmatched channels to XMLTV EPG"

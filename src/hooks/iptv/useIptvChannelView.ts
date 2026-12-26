@@ -23,7 +23,7 @@ import {
   clusterMirrorChannelsAsync,
 } from "../../services/iptvAi/streamReliabilityAi";
 import type { PlayerSettings } from "../../services/storage/iptvStorage";
-import type { ChannelSortOrder } from "../../utils/iptv/channelFilters";
+import { canonicalMetadataKey, type ChannelSortOrder } from "../../utils/iptv/channelFilters";
 import {
   findGuideChannelMatches,
   getLiveProgrammesNow,
@@ -48,6 +48,7 @@ export function useIptvChannelView({
   languageFilter,
   whatsOnQuery,
   recentChannels,
+  favoriteChannelIds,
   sourceModalOpen,
   filterPicker,
   utilityModal,
@@ -68,6 +69,7 @@ export function useIptvChannelView({
   languageFilter: string | null;
   whatsOnQuery: string;
   recentChannels: Channel[];
+  favoriteChannelIds: readonly string[];
   sourceModalOpen: boolean;
   filterPicker: ChannelFilterPicker | null;
   utilityModal: string | null;
@@ -165,11 +167,9 @@ export function useIptvChannelView({
   }, [accessibleChannels, mediaTypeFilter]);
 
   useEffect(() => {
-    if (!mirrorClusteringEnabled || !aiMasterEnabled) {
-      queueMicrotask(() => setClusteredChannels(mediaFilteredChannels));
+    if (!mirrorClusteringEnabled || !aiMasterEnabled || !active) {
       return;
     }
-    if (!active) return;
     const controller = new AbortController();
     void clusterMirrorChannelsAsync(mediaFilteredChannels, { signal: controller.signal }).then(
       ({ clustered, aborted }) => {
@@ -260,22 +260,30 @@ export function useIptvChannelView({
           setLanguageOptions(view.languageOptions);
           let nextVisible = view.visibleChannels;
           if (parsedChannelIntent.hasIntent) {
+            const wantLangKey = parsedChannelIntent.language
+              ? canonicalMetadataKey("language", parsedChannelIntent.language)
+              : "";
+            const wantCountryKey = parsedChannelIntent.country
+              ? canonicalMetadataKey("country", parsedChannelIntent.country)
+              : "";
             nextVisible = nextVisible.filter((ch) => {
               const cls = aiCategoryByChannelId.get(ch.id);
               if (parsedChannelIntent.category && cls?.category !== parsedChannelIntent.category) {
                 return false;
               }
-              if (parsedChannelIntent.language) {
-                const lang = (ch.language ?? cls?.inferredLanguage ?? "").toLocaleLowerCase();
-                if (!lang.includes(parsedChannelIntent.language.toLocaleLowerCase())) {
-                  return false;
-                }
+              if (wantLangKey) {
+                const rawLang = ch.language ?? cls?.inferredLanguage ?? "";
+                const matchesLang = rawLang
+                  .split(/[,;|/]/)
+                  .some((part) => canonicalMetadataKey("language", part) === wantLangKey);
+                if (!matchesLang) return false;
               }
-              if (parsedChannelIntent.country) {
-                const ctry = (ch.country ?? cls?.inferredCountry ?? "").toLocaleLowerCase();
-                if (!ctry.includes(parsedChannelIntent.country.toLocaleLowerCase())) {
-                  return false;
-                }
+              if (wantCountryKey) {
+                const rawCountry = ch.country ?? cls?.inferredCountry ?? "";
+                const matchesCountry = rawCountry
+                  .split(/[,;|/]/)
+                  .some((part) => canonicalMetadataKey("country", part) === wantCountryKey);
+                if (!matchesCountry) return false;
               }
               if (parsedChannelIntent.liveOnly && (ch.mediaType ?? "live") !== "live") {
                 return false;
@@ -428,7 +436,7 @@ export function useIptvChannelView({
       query: undefined,
       channelEpgOverrides: settings.channelEpgOverrides,
       now: nowMs,
-      limit: 400,
+      limit: 15_000,
     });
     const controller = new AbortController();
     void semanticSearchProgrammesAsync(trimmed, base, {
@@ -457,7 +465,7 @@ export function useIptvChannelView({
     const upcoming = searchProgrammesSchedule(loadedGuides, accessibleChannels, {
       channelEpgOverrides: settings.channelEpgOverrides,
       now: nowMs,
-      limit: 250,
+      limit: 3_000,
     });
     const combined = [...liveProgrammesNow, ...upcoming];
     const deduped = new Map<string, ScheduleSearchEntry>();
@@ -466,6 +474,7 @@ export function useIptvChannelView({
     }
     return recommendProgrammesForUser([...deduped.values()], watchHabits, {
       recentChannelIds: settings.recentChannelIds,
+      favoriteChannelIds,
       watchlistKeywords: settings.epgWatchlistKeywords,
       nowMs,
       limit: 30,
@@ -473,6 +482,7 @@ export function useIptvChannelView({
   }, [
     accessibleChannels,
     aiMasterEnabled,
+    favoriteChannelIds,
     liveProgrammesNow,
     loadedGuides,
     nowMs,

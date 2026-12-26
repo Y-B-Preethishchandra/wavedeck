@@ -371,6 +371,7 @@ export function useMusicPlaybackEngine(params: UseMusicPlaybackEngineParams) {
     hideNotification,
     updateNotification,
     isNotificationActive,
+    isVolumeRampActive: transport.isVolumeRampActive,
     crossfade,
     listening,
     playTrack: transport.playTrack,

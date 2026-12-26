@@ -38,9 +38,13 @@ function MultiViewPane({
     p.staysActiveInBackground = false;
   });
   const playerRef = useRef(player);
+  const isAudioActiveRef = useRef(isAudioActive);
   useEffect(() => {
     playerRef.current = player;
   }, [player]);
+  useEffect(() => {
+    isAudioActiveRef.current = isAudioActive;
+  }, [isAudioActive]);
 
   useEffect(() => {
     const activePlayer = playerRef.current;
@@ -49,12 +53,12 @@ function MultiViewPane({
       activePlayer.replace(null);
       return;
     }
-    activePlayer.muted = !isAudioActive;
+    activePlayer.muted = !isAudioActiveRef.current;
     activePlayer.replace(
       buildVideoSource(channel, channel.url, source?.customHeaders, defaultUserAgent),
     );
     activePlayer.play();
-  }, [canPlayNative, channel, defaultUserAgent, isAudioActive, source?.customHeaders]);
+  }, [canPlayNative, channel, defaultUserAgent, source?.customHeaders]);
 
   useEffect(() => {
     playerRef.current.muted = !isAudioActive;

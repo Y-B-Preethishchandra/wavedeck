@@ -331,7 +331,6 @@ export function useMusicPreferences({
     const activeTrack = getCurrentTrack();
     if (Platform.OS === 'web') {
       onSyncWebVolume(playerVolume, activeTrack, replayGainEnabled);
-      return;
     }
     onSyncPreampGain(activeTrack, replayGainEnabled, equalizerSettings);
   }, [equalizerSettings, getCurrentTrack, onSyncPreampGain, onSyncWebVolume, playerVolume, replayGainEnabled]);

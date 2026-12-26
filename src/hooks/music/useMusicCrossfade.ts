@@ -298,6 +298,7 @@ export function useMusicCrossfade({
                   callbacksRef.current.getPlayerVolume(),
                   callbacksRef.current.getCurrentTrack(),
                   callbacksRef.current.getReplayGainEnabled(),
+                  callbacksRef.current.getWebGraphConnected(),
                 ),
               );
             } catch {
@@ -351,7 +352,7 @@ export function useMusicCrossfade({
                 ? callbacksRef.current.getSlotHandle('b')
                 : callbacksRef.current.getSlotHandle('a');
             incomingSlotHandle?.setVolume(
-              effectiveTrackVolume(liveVolume, nextTrack, replayGainEnabled),
+              effectiveTrackVolume(liveVolume, nextTrack, replayGainEnabled, webGraph),
             );
           } catch {
             // Volume fading is best-effort if the platform handle rejects it.
@@ -360,7 +361,6 @@ export function useMusicCrossfade({
           const incomingSlot = currentSlot === 'a' ? 'b' : 'a';
           const incomingHandle = callbacksRef.current.getSlotHandle(incomingSlot);
           const outgoingHandle = callbacksRef.current.getSlotHandle(currentSlot);
-          outgoingHandle?.pause();
           callbacksRef.current.flushPendingListeningSeconds();
           crossfadeIncomingRef.current = false;
           crossfadeTriggeredRef.current = false;
@@ -377,6 +377,7 @@ export function useMusicCrossfade({
           );
           setIncomingTrack(null);
           callbacksRef.current.onCrossfadeComplete({ nextTrack, incomingHandle });
+          outgoingHandle?.pause();
         }
       }, 100);
     },

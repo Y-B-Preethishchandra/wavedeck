@@ -304,9 +304,16 @@ export function resolveAudioContextLatencyHint(
   return platformOs === 'android' ? 'balanced' : 'playback';
 }
 
+const pendingContextResumes = new WeakMap<
+  ResumableAudioContextLike,
+  Promise<unknown>
+>();
+
 /**
  * Ensures a native AudioContext is resumed before starting playback, returning
  * false if the context is closed or the playback request was superseded while resuming.
+ * Coalesces concurrent resume() calls on the same AudioContext so native drivers do
+ * not tear down an in-flight stream startup.
  */
 export async function ensureAudioContextReady(
   audioContext: ResumableAudioContextLike | null | undefined,
@@ -318,7 +325,16 @@ export async function ensureAudioContextReady(
   if (audioContext.state === 'closed') {
     return false;
   }
-  await audioContext.resume();
+  let resumePromise = pendingContextResumes.get(audioContext);
+  if (!resumePromise) {
+    resumePromise = Promise.resolve(audioContext.resume()).finally(() => {
+      if (pendingContextResumes.get(audioContext) === resumePromise) {
+        pendingContextResumes.delete(audioContext);
+      }
+    });
+    pendingContextResumes.set(audioContext, resumePromise);
+  }
+  await resumePromise;
   return !(shouldCancel?.() ?? false);
 }
 

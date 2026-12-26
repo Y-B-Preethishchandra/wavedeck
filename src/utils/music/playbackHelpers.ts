@@ -118,9 +118,12 @@ export function applySafeTrackVolume(
   playerVolume: number,
   track: Track | null | undefined,
   replayGainEnabled: boolean,
+  webGraphConnected = false,
 ): void {
   try {
-    handle?.setVolume(effectiveTrackVolume(playerVolume, track, replayGainEnabled));
+    handle?.setVolume(
+      effectiveTrackVolume(playerVolume, track, replayGainEnabled, webGraphConnected),
+    );
   } catch {
     // Active-slot volume restoration is best-effort.
   }

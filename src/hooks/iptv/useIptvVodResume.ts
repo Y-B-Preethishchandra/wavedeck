@@ -1,5 +1,6 @@
 import type { VideoPlayer } from 'expo-video';
 import { type MutableRefObject, useCallback, useEffect, useMemo, useRef } from 'react';
+import type { VlcStreamPlayerHandle } from '../../components/iptv/VlcStreamPlayer.types';
 import type { PlayerSettings } from '../../services/storage/iptvStorage';
 import type { Channel } from '../../utils/iptv/playlist';
 
@@ -15,6 +16,10 @@ interface UseIptvVodResumeParams {
   status: string;
   nativeIsPlaying: boolean;
   currentTime: number;
+  vlcIsPlaying?: boolean;
+  vlcCurrentTime?: number;
+  vlcDuration?: number;
+  vlcPlayerRef?: MutableRefObject<VlcStreamPlayerHandle | null>;
   playerRef: MutableRefObject<VideoPlayer>;
   settingsRef: MutableRefObject<PlayerSettings>;
   updateSettings: (patch: Partial<PlayerSettings>) => void;
@@ -27,6 +32,10 @@ export function useIptvVodResume({
   status,
   nativeIsPlaying,
   currentTime,
+  vlcIsPlaying = false,
+  vlcCurrentTime = 0,
+  vlcDuration = 0,
+  vlcPlayerRef,
   playerRef,
   settingsRef,
   updateSettings,
@@ -55,16 +64,31 @@ export function useIptvVodResume({
       prevVodKeyRef.current = vodResumeKey;
       restoredVodChannelRef.current = null;
       lastVodSaveSecondRef.current = 0;
-      awaitingFreshLoadRef.current = statusRef.current === 'readyToPlay';
+      awaitingFreshLoadRef.current = !isUsingVlc && statusRef.current === 'readyToPlay';
     }
-  }, [vodResumeKey]);
+  }, [isUsingVlc, vodResumeKey]);
 
   useEffect(() => {
+    if (isUsingVlc) {
+      if (!selectedChannel || !vodResumeKey || vlcDuration <= 5) return;
+      if (restoredVodChannelRef.current !== vodResumeKey) {
+        restoredVodChannelRef.current = vodResumeKey;
+        const savedPos = settingsRef.current.vodResumePositions?.[vodResumeKey];
+        if (typeof savedPos === 'number' && savedPos > 5 && savedPos < vlcDuration - 10) {
+          try {
+            vlcPlayerRef?.current?.seekToFraction(savedPos / vlcDuration);
+          } catch {
+            // Best-effort VLC seek restore.
+          }
+        }
+      }
+      return;
+    }
     if (status !== 'readyToPlay') {
       awaitingFreshLoadRef.current = false;
       return;
     }
-    if (!selectedChannel || isUsingVlc || !vodResumeKey) return;
+    if (!selectedChannel || !vodResumeKey) return;
     if (!awaitingFreshLoadRef.current && restoredVodChannelRef.current !== vodResumeKey) {
       restoredVodChannelRef.current = vodResumeKey;
       const savedPos = settingsRef.current.vodResumePositions?.[vodResumeKey];
@@ -76,28 +100,30 @@ export function useIptvVodResume({
         }
       }
     }
-  }, [isUsingVlc, playerRef, selectedChannel, settingsRef, status, vodResumeKey]);
+  }, [isUsingVlc, playerRef, selectedChannel, settingsRef, status, vlcDuration, vlcPlayerRef, vodResumeKey]);
 
   useEffect(() => {
-    if (!selectedChannel || isUsingVlc || !nativeIsPlaying || !vodResumeKey) return;
-    const duration = playerRef.current.duration;
+    const activePlaying = isUsingVlc ? vlcIsPlaying : nativeIsPlaying;
+    const activeTime = isUsingVlc ? vlcCurrentTime : currentTime;
+    const activeDuration = isUsingVlc ? vlcDuration : playerRef.current.duration;
+    if (!selectedChannel || !activePlaying || !vodResumeKey) return;
     if (
-      typeof duration === 'number' &&
-      Number.isFinite(duration) &&
-      duration > 30 &&
-      currentTime >= duration - 15
+      typeof activeDuration === 'number' &&
+      Number.isFinite(activeDuration) &&
+      activeDuration > 30 &&
+      activeTime >= activeDuration - 15
     ) {
       const existing = settingsRef.current.vodResumePositions;
       if (existing && vodResumeKey in existing) {
         const nextMap = { ...existing };
         delete nextMap[vodResumeKey];
-        lastVodSaveSecondRef.current = Math.floor(currentTime);
+        lastVodSaveSecondRef.current = Math.floor(activeTime);
         updateSettings({ vodResumePositions: nextMap });
       }
       return;
     }
-    if (currentTime < 5) return;
-    const rounded = Math.floor(currentTime);
+    if (activeTime < 5) return;
+    const rounded = Math.floor(activeTime);
     if (Math.abs(rounded - lastVodSaveSecondRef.current) < 10) return;
     lastVodSaveSecondRef.current = rounded;
     const nextMap = {
@@ -113,6 +139,9 @@ export function useIptvVodResume({
     selectedChannel,
     settingsRef,
     updateSettings,
+    vlcCurrentTime,
+    vlcDuration,
+    vlcIsPlaying,
     vodResumeKey,
   ]);
 

@@ -111,7 +111,7 @@ const LANGUAGE_ALIAS_KEYS: Record<string, string> = {
   korean: "lang:ko",
 };
 
-function canonicalMetadataKey(field: ChannelMetadataField, value: string): string {
+export function canonicalMetadataKey(field: ChannelMetadataField, value: string): string {
   const normalized = normalizeText(value);
   if (!normalized) return "";
   if (field === "country") return COUNTRY_ALIAS_KEYS[normalized] ?? normalized;

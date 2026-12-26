@@ -26,6 +26,7 @@ import {
   resolveAudioContextLatencyHint,
   shouldCreateMediaElementSource,
 } from '../../utils/music/playbackState';
+import { computeSpectrumBars } from '../../utils/music/nowPlayingLayout';
 
 type SlotFileSource = { routedThroughMediaElement?: boolean } | null;
 type MaybeInternalAudioTagHandle = AudioTagHandle &
@@ -88,6 +89,7 @@ export function useMusicAudioGraph({ setNotice }: UseMusicAudioGraphParams) {
   const stereoPannerRef = useRef<StereoPannerNode | null>(null);
   const analyserNodeRef = useRef<AnalyserNode | null>(null);
   const analyserDataRef = useRef<Uint8Array<ArrayBuffer> | null>(null);
+  const spectrumPeakRef = useRef(0);
 
   const [equalizerSettings, setEqualizerSettings] =
     useState<EqualizerSettings>(DEFAULT_EQUALIZER);
@@ -296,7 +298,10 @@ export function useMusicAudioGraph({ setNotice }: UseMusicAudioGraphParams) {
               nextFilters.push(filter);
             });
             const nextAnalyser = audioContext.createAnalyser();
-            nextAnalyser.fftSize = 64;
+            nextAnalyser.fftSize = 512;
+            nextAnalyser.minDecibels = -115;
+            nextAnalyser.maxDecibels = -20;
+            nextAnalyser.smoothingTimeConstant = 0.68;
 
             nextPreamp.connect(nextFilters[0]);
             for (let index = 0; index < nextFilters.length - 1; index += 1) {
@@ -447,14 +452,13 @@ export function useMusicAudioGraph({ setNotice }: UseMusicAudioGraphParams) {
     if (!analyser || !buffer) return [];
     try {
       analyser.getByteFrequencyData(buffer);
-      const bars = 16;
-      const step = Math.max(1, Math.floor(buffer.length / bars));
-      const result: number[] = [];
-      for (let i = 0; i < bars; i += 1) {
-        const idx = Math.min(buffer.length - 1, i * step);
-        result.push(Math.min(1, Math.max(0.06, buffer[idx] / 255)));
-      }
-      return result;
+      const { bars, nextPeak } = computeSpectrumBars(
+        buffer,
+        16,
+        spectrumPeakRef.current,
+      );
+      spectrumPeakRef.current = nextPeak;
+      return bars;
     } catch {
       return [];
     }

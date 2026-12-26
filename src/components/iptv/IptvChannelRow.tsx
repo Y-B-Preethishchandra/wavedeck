@@ -50,26 +50,6 @@ export function IptvChannelRow({
 
   return (
     <View style={[styles.channelRow, isActive && styles.channelRowActive]}>
-      {item.mediaType === "vod" && onOpenVodInfo ? (
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={`Details for ${item.name}`}
-          onPress={() => onOpenVodInfo(item)}
-          style={({ pressed }) => [styles.favoriteReorderButton, pressed && styles.pressed]}
-        >
-          <Text style={styles.favoriteReorderText}>ⓘ</Text>
-        </Pressable>
-      ) : null}
-      {onEditChannel ? (
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={`Customize ${item.name}`}
-          onPress={() => onEditChannel(item)}
-          style={({ pressed }) => [styles.favoriteReorderButton, pressed && styles.pressed]}
-        >
-          <Text style={styles.favoriteReorderText}>✎</Text>
-        </Pressable>
-      ) : null}
       <Pressable
         accessibilityRole="button"
         accessibilityLabel={rowAccessibilityLabel}

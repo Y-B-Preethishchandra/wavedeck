@@ -141,6 +141,43 @@ export function findGuideChannelMatches(
   return { matches: [], matchType: "none", ambiguous: false };
 }
 
+/** Pre-indexes guide channels for O(1) exact/normalized match checks across large playlists. */
+export function buildGuideExactMatchChecker(
+  guideChannels: readonly GuideChannel[],
+  channelEpgOverrides?: Readonly<Record<string, string>>,
+): (channel: { id?: string; name: string; tvgId?: string }) => boolean {
+  if (guideChannels.length === 0) return () => false;
+  const exactIds = new Set<string>();
+  const variantIds = new Set<string>();
+  const variantNames = new Set<string>();
+  const overrideKeys = new Set<string>();
+
+  for (let i = 0; i < guideChannels.length; i += 1) {
+    const gc = guideChannels[i];
+    overrideKeys.add(`${gc.sourceId}:${gc.id}`);
+    const normId = normalizeIdentity(gc.id);
+    if (normId) exactIds.add(normId);
+    for (const v of identityVariants(gc.id)) variantIds.add(v);
+    for (const v of identityVariants(gc.name)) variantNames.add(v);
+  }
+
+  return (channel) => {
+    const overrideKey = channel.id && channelEpgOverrides ? channelEpgOverrides[channel.id] : undefined;
+    if (overrideKey && overrideKeys.has(overrideKey)) return true;
+    if (channel.tvgId) {
+      const pid = normalizeIdentity(channel.tvgId);
+      if (pid && exactIds.has(pid)) return true;
+      for (const pv of identityVariants(channel.tvgId)) {
+        if (variantIds.has(pv)) return true;
+      }
+    }
+    for (const pn of identityVariants(channel.name)) {
+      if (variantNames.has(pn)) return true;
+    }
+    return false;
+  };
+}
+
 export function guideChannelMatches(
   playlistChannel: { name: string; tvgId?: string },
   guideChannel: GuideChannel,

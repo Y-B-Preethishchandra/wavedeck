@@ -1,8 +1,16 @@
 diff --git a/node_modules/react-native-audio-api/android/src/main/cpp/audioapi/android/core/AndroidAudioPlayer.cpp b/node_modules/react-native-audio-api/android/src/main/cpp/audioapi/android/core/AndroidAudioPlayer.cpp
-index 7680f1f..0703783 100644
+index 7680f1f..4481e41 100644
 --- a/node_modules/react-native-audio-api/android/src/main/cpp/audioapi/android/core/AndroidAudioPlayer.cpp
 +++ b/node_modules/react-native-audio-api/android/src/main/cpp/audioapi/android/core/AndroidAudioPlayer.cpp
-@@ -54,7 +54,14 @@ AndroidAudioPlayer::AndroidAudioPlayer(
+@@ -9,6 +9,7 @@
+ #include <jni.h>
+ 
+ #include <algorithm>
++#include <chrono>
+ #include <cstddef>
+ #include <memory>
+ #include <mutex>
+@@ -54,7 +55,14 @@ AndroidAudioPlayer::AndroidAudioPlayer(
  bool AndroidAudioPlayer::openAudioStreamLocked() {
    AudioStreamBuilder builder;
  
@@ -18,7 +26,7 @@ index 7680f1f..0703783 100644
        ->setFormat(AudioFormat::Float)
        ->setFormatConversionAllowed(true)
        ->setPerformanceMode(performanceModeFor(latencyHint_))
-@@ -67,6 +74,8 @@ bool AndroidAudioPlayer::openAudioStreamLocked() {
+@@ -67,6 +75,8 @@ bool AndroidAudioPlayer::openAudioStreamLocked() {
  
    if (outputProfile_ == AndroidOutputProfile::VoiceCommunication) {
      builder.setUsage(Usage::VoiceCommunication)->setContentType(ContentType::Speech);
@@ -27,6 +35,92 @@ index 7680f1f..0703783 100644
    }
  
    auto result = builder.openStream(mStream_);
+@@ -88,12 +98,71 @@ bool AndroidAudioPlayer::rebuildStreamLocked() {
+   return openAudioStreamLocked();
+ }
+ 
+-bool AndroidAudioPlayer::startStreamLocked() {
+-  const bool started = mStream_ != nullptr && mStream_->requestStart() == oboe::Result::OK;
++bool AndroidAudioPlayer::waitForStreamStartedLocked(int64_t timeoutNanos) {
++  if (mStream_ == nullptr) {
++    isRunning_.store(false, std::memory_order_release);
++    return false;
++  }
++
++  oboe::StreamState state = mStream_->getState();
++  const auto deadline = std::chrono::steady_clock::now() + std::chrono::nanoseconds(timeoutNanos);
++  while (state == oboe::StreamState::Starting || state == oboe::StreamState::Open ||
++         state == oboe::StreamState::Pausing || state == oboe::StreamState::Paused) {
++    const auto now = std::chrono::steady_clock::now();
++    if (now >= deadline) {
++      break;
++    }
++    const int64_t remainingNanos =
++        std::chrono::duration_cast<std::chrono::nanoseconds>(deadline - now).count();
++    oboe::StreamState nextState = state;
++    const oboe::Result waitResult = mStream_->waitForStateChange(state, &nextState, remainingNanos);
++    state = nextState;
++    if (waitResult != oboe::Result::OK) {
++      break;
++    }
++  }
++
++  const bool started = state == oboe::StreamState::Started;
+   isRunning_.store(started, std::memory_order_release);
+   return started;
+ }
+ 
++bool AndroidAudioPlayer::startStreamLocked() {
++  if (mStream_ == nullptr) {
++    isRunning_.store(false, std::memory_order_release);
++    return false;
++  }
++
++  constexpr int64_t kStartTimeoutNanos = 1000 * oboe::kNanosPerMillisecond;
++  oboe::StreamState currentState = mStream_->getState();
++
++  if (currentState == oboe::StreamState::Pausing) {
++    oboe::StreamState nextState = currentState;
++    mStream_->waitForStateChange(
++        oboe::StreamState::Pausing, &nextState, 500 * oboe::kNanosPerMillisecond);
++    currentState = nextState;
++  }
++
++  if (currentState == oboe::StreamState::Started) {
++    isRunning_.store(true, std::memory_order_release);
++    return true;
++  }
++
++  if (currentState == oboe::StreamState::Starting) {
++    isRunning_.store(true, std::memory_order_release);
++    return waitForStreamStartedLocked(kStartTimeoutNanos);
++  }
++
++  if (mStream_->requestStart() != oboe::Result::OK) {
++    isRunning_.store(false, std::memory_order_release);
++    return false;
++  }
++
++  // Publish running before waiting so early callbacks render audio instead of zeros.
++  isRunning_.store(true, std::memory_order_release);
++  return waitForStreamStartedLocked(kStartTimeoutNanos);
++}
++
+ bool AndroidAudioPlayer::start() {
+   std::scoped_lock lock(streamMutex_);
+ 
+diff --git a/node_modules/react-native-audio-api/android/src/main/cpp/audioapi/android/core/AndroidAudioPlayer.h b/node_modules/react-native-audio-api/android/src/main/cpp/audioapi/android/core/AndroidAudioPlayer.h
+index 2142735..d1b65d6 100644
+--- a/node_modules/react-native-audio-api/android/src/main/cpp/audioapi/android/core/AndroidAudioPlayer.h
++++ b/node_modules/react-native-audio-api/android/src/main/cpp/audioapi/android/core/AndroidAudioPlayer.h
+@@ -65,6 +65,7 @@ class AndroidAudioPlayer : public AudioPlayer,
+   bool openAudioStreamLocked();
+   bool rebuildStreamLocked();
+   bool startStreamLocked();
++  bool waitForStreamStartedLocked(int64_t timeoutNanos);
+   void cleanupLocked();
+   [[nodiscard]] bool isRunningLocked() const;
+ };
 diff --git a/node_modules/react-native-audio-api/android/src/main/java/com/swmansion/audioapi/system/AudioFocusListener.kt b/node_modules/react-native-audio-api/android/src/main/java/com/swmansion/audioapi/system/AudioFocusListener.kt
 index a375169..77ec8f2 100644
 --- a/node_modules/react-native-audio-api/android/src/main/java/com/swmansion/audioapi/system/AudioFocusListener.kt
@@ -111,11 +205,10 @@ index a375169..77ec8f2 100644
        audioManager.get()?.abandonAudioFocusRequest(focusRequest!!)
        focusRequest = null
 diff --git a/node_modules/react-native-audio-api/android/src/main/java/com/swmansion/audioapi/system/MediaSessionManager.kt b/node_modules/react-native-audio-api/android/src/main/java/com/swmansion/audioapi/system/MediaSessionManager.kt
-index f1b0a1c..9e1b2d0 100644
+index 81b5d55..cc4683c 100644
 --- a/node_modules/react-native-audio-api/android/src/main/java/com/swmansion/audioapi/system/MediaSessionManager.kt
 +++ b/node_modules/react-native-audio-api/android/src/main/java/com/swmansion/audioapi/system/MediaSessionManager.kt
-@@ -373,12 +373,17 @@ object MediaSessionManager {
-   @RequiresApi(Build.VERSION_CODES.O)
+@@ -374,11 +374,16 @@ object MediaSessionManager {
    private fun deviceName(device: AudioDeviceInfo): String {
      val productName = device.productName.toString()
  

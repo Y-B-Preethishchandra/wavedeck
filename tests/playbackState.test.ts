@@ -18,6 +18,10 @@ import {
   shouldCreateMediaElementSource,
   shouldDeferZeroStatusDuringRestore,
 } from '../src/utils/music/playbackState';
+import {
+  computeNowPlayingLayout,
+  computeSpectrumBars,
+} from '../src/utils/music/nowPlayingLayout';
 import type { Track } from '../src/types/music';
 
 const makeTrack = (
@@ -389,4 +393,111 @@ test('resumeAndPlayWithAudioContext awaits audioContext.resume before play and c
     true,
   );
   assert.deepEqual(webEvents, ['play']);
+});
+
+test('ensureAudioContextReady coalesces concurrent resume calls and clears cache after settle', async () => {
+  let resumeCalls = 0;
+  let resolveFirst: (() => void) | undefined;
+  let rejectSecond: ((err: Error) => void) | undefined;
+  const ctx = {
+    state: 'suspended',
+    resume: () => {
+      resumeCalls += 1;
+      if (resumeCalls === 1) {
+        return new Promise<void>((resolve) => {
+          resolveFirst = resolve;
+        });
+      }
+      if (resumeCalls === 2) {
+        return new Promise<void>((_resolve, reject) => {
+          rejectSecond = reject;
+        });
+      }
+      return Promise.resolve();
+    },
+  };
+
+  const p1 = ensureAudioContextReady(ctx);
+  const p2 = ensureAudioContextReady(ctx);
+  assert.equal(resumeCalls, 1);
+  resolveFirst?.();
+  assert.deepEqual(await Promise.all([p1, p2]), [true, true]);
+
+  // Rejected resume must clear the in-flight entry so subsequent retries work.
+  const p3 = ensureAudioContextReady(ctx);
+  const p4 = ensureAudioContextReady(ctx);
+  assert.equal(resumeCalls, 2);
+  rejectSecond?.(new Error('transient focus loss'));
+  await assert.rejects(p3, /transient focus loss/);
+  await assert.rejects(p4, /transient focus loss/);
+
+  assert.equal(await ensureAudioContextReady(ctx), true);
+  assert.equal(resumeCalls, 3);
+});
+
+test('computeNowPlayingLayout shrinks album art and switches to compact sizing on short screens', () => {
+  const tall = computeNowPlayingLayout({
+    availableHeight: 760,
+    screenWidth: 412,
+    maxArtworkSize: 340,
+    hasAlbumSubline: true,
+    hasFeatureStrip: true,
+    hasUpNext: true,
+    hasStopButton: true,
+  });
+  assert.equal(tall.tier, 'regular');
+  assert.equal(tall.showArtwork, true);
+  assert.ok(tall.artworkSize >= 220 && tall.artworkSize <= 340);
+
+  const shortScreen = computeNowPlayingLayout({
+    availableHeight: 520,
+    screenWidth: 360,
+    maxArtworkSize: 300,
+    hasAlbumSubline: true,
+    hasFeatureStrip: true,
+    hasUpNext: true,
+    hasStopButton: true,
+  });
+  assert.equal(shortScreen.tier, 'compact');
+  assert.equal(shortScreen.showArtwork, true);
+  assert.ok(
+    shortScreen.artworkSize < tall.artworkSize && shortScreen.artworkSize >= 56,
+    `expected shrunk artwork on short screen, got ${shortScreen.artworkSize}`,
+  );
+  assert.ok(shortScreen.verticalGap <= tall.verticalGap);
+  assert.ok(shortScreen.controlButtonSize < tall.controlButtonSize);
+
+  const withExtras = computeNowPlayingLayout({
+    availableHeight: 620,
+    screenWidth: 390,
+    maxArtworkSize: 330,
+    hasAlbumSubline: true,
+    hasVisualizer: true,
+    hasFeatureStrip: true,
+    hasBookmarks: true,
+    hasLyricsOpen: true,
+    hasUpNext: true,
+    hasStopButton: true,
+  });
+  assert.ok(withExtras.artworkSize < tall.artworkSize);
+  assert.ok(withExtras.lyricsMaxHeight >= 72);
+});
+
+test('computeSpectrumBars maps quiet musical FFT bins responsively and stays flat on silence', () => {
+  const silent = new Uint8Array(256);
+  const silentResult = computeSpectrumBars(silent, 16, 120);
+  assert.equal(silentResult.bars.length, 16);
+  assert.ok(silentResult.bars.every((bar) => bar === 0.06));
+
+  // Simulate quiet music at lower system volume where upper FFT bins are low bytes.
+  const quietMusic = new Uint8Array(256);
+  for (let i = 1; i < 160; i += 1) {
+    quietMusic[i] = Math.max(0, Math.round(70 * Math.exp(-i / 36)));
+  }
+  const activeResult = computeSpectrumBars(quietMusic, 16, 0);
+  assert.equal(activeResult.bars.length, 16);
+  const maxBar = Math.max(...activeResult.bars);
+  const minBar = Math.min(...activeResult.bars);
+  assert.ok(maxBar >= 0.8, `expected vibrant peak bar, got ${maxBar}`);
+  assert.ok(maxBar - minBar >= 0.4, 'expected dynamic range across frequency bands');
 });

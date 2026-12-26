@@ -47,6 +47,7 @@ interface UseMusicPlaybackCallbacksParams {
     durationOverride?: number,
   ) => void;
   isNotificationActive: () => boolean;
+  isVolumeRampActive: () => boolean;
   crossfade: ReturnType<typeof useMusicCrossfade>;
   listening: ReturnType<typeof useMusicListeningTracker>;
   playTrack: (
@@ -99,6 +100,7 @@ export function useMusicPlaybackCallbacks({
   hideNotification,
   updateNotification,
   isNotificationActive,
+  isVolumeRampActive,
   crossfade,
   listening,
   playTrack,
@@ -241,12 +243,13 @@ export function useMusicPlaybackCallbacks({
   const onAudioPlay = useCallback(
     (trackId: string) => {
       if (getCurrentTrackId() !== trackId) return;
-      if (!crossfade.hasActiveCrossfadeTimer()) {
+      if (!crossfade.hasActiveCrossfadeTimer() && !isVolumeRampActive()) {
         applySafeTrackVolume(
           getActiveHandle(),
           getPlayerVolume(),
           getCurrentTrack(),
           getReplayGainEnabled(),
+          getWebGraphConnected(),
         );
       }
       setPlaybackPlayingState(true);
@@ -266,6 +269,8 @@ export function useMusicPlaybackCallbacks({
       getPlaybackSnapshot,
       getPlayerVolume,
       getReplayGainEnabled,
+      getWebGraphConnected,
+      isVolumeRampActive,
       onRecordPlayHistory,
       setLastRecordedPlayTrack,
       setNotice,

@@ -10,6 +10,7 @@ import {
 } from '../src/services/musicAi/audioDspAnalysis';
 import {
   buildUserTasteProfile,
+  clearTrackAiAnalysisFields,
   computeSmartCrossfadeParams,
   createGeneratedPlaylists,
   createGeneratedPlaylistsAsync,
@@ -27,6 +28,8 @@ import {
   runYamnetTflitePatchAsync,
 } from '../src/services/musicAi/tfliteYamnetWeb';
 import { parseHlsMediaPlaylist } from '../src/utils/iptv/hlsParser';
+import { canonicalMetadataKey } from '../src/utils/iptv/channelFilters';
+import { buildGuideExactMatchChecker } from '../src/utils/iptv/guide';
 import {
   buildAiChannelCategoryMap,
   buildAiChannelCategoryMapAsync,
@@ -611,4 +614,81 @@ test('Music AI handles 12,000+ songs asynchronously with LSH dedupe, windowed or
   assert.equal(smoothRes.aborted, false);
   assert.equal(smoothRes.ordered.length, 2_500);
   assert.equal(smoothRes.ordered[0].id, largeLibrary[0].id);
+});
+
+test('clearTrackAiAnalysisFields strips tags, profile, version, timestamp, and errors while preserving track metadata', () => {
+  const analyzed = makeTrack({
+    id: 'reanalyze-1',
+    title: 'Sample Song',
+    artist: 'Artist A',
+    bpm: 124,
+    aiTags: [{ category: 'genre', label: 'Electronic', score: 0.9 }],
+    aiProfile: {
+      detectedBpm: 124,
+      energy: 0.8,
+      brightness: 0.6,
+      speechScore: 0.1,
+      keyIndex: 2,
+      recommendedEqPreset: 'Electronic',
+    },
+    aiAnalyzedAt: 1_700_000_000_000,
+    aiAnalysisVersion: 2,
+    aiError: 'previous transient error',
+  });
+
+  const cleared = clearTrackAiAnalysisFields(analyzed);
+  assert.equal(cleared.aiTags, undefined);
+  assert.equal(cleared.aiProfile, undefined);
+  assert.equal(cleared.aiAnalyzedAt, undefined);
+  assert.equal(cleared.aiAnalysisVersion, undefined);
+  assert.equal(cleared.aiError, undefined);
+  assert.equal(cleared.title, 'Sample Song');
+  assert.equal(cleared.bpm, 124);
+  // Original object stays immutable.
+  assert.equal(analyzed.aiAnalysisVersion, 2);
+});
+
+test('IPTV wiring helpers: O(1) guide exact-match checker, canonical language/country aliases, and favorite-driven recommendations', () => {
+  const guideChannels = [
+    { id: 'bbc1.uk', sourceId: 'g1', name: 'BBC One' },
+    { id: 'cnn.us', sourceId: 'g1', name: 'CNN' },
+  ];
+  const checker = buildGuideExactMatchChecker(guideChannels, { 'ch-manual': 'g1:cnn.us' });
+  assert.equal(checker({ id: 'ch-1', name: 'BBC One', tvgId: 'other' }), true);
+  assert.equal(checker({ id: 'ch-2', name: 'Random', tvgId: 'bbc1.uk' }), true);
+  assert.equal(checker({ id: 'ch-manual', name: 'Unrelated Name' }), true);
+  assert.equal(checker({ id: 'ch-3', name: 'US | ESPN HD', tvgId: 'espn.us' }), false);
+
+  const intent = parseNaturalChannelQuery('uk spanish news');
+  assert.equal(intent.country, 'UK');
+  assert.equal(intent.language, 'Spanish');
+  assert.equal(
+    canonicalMetadataKey('country', 'GB'),
+    canonicalMetadataKey('country', intent.country!),
+  );
+  assert.equal(
+    canonicalMetadataKey('language', 'es'),
+    canonicalMetadataKey('language', intent.language!),
+  );
+
+  const now = Date.now();
+  const favRecs = recommendProgrammesForUser(
+    [
+      {
+        channel: { id: 'fav-1', sourceId: 's1', name: 'Fav Channel' },
+        programme: {
+          id: 'p-fav',
+          sourceId: 'g1',
+          channelId: 'fav-1',
+          start: now + 60_000,
+          stop: now + 3_600_000,
+          title: 'Evening News',
+        },
+      },
+    ],
+    [],
+    { favoriteChannelIds: ['fav-1'], nowMs: now },
+  );
+  assert.equal(favRecs.length, 1);
+  assert.equal(favRecs[0].reason, 'Favorite channel');
 });

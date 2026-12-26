@@ -374,19 +374,14 @@ export function MusicSettingsAnalyticsSection({
         <Pressable
           accessibilityRole="button"
           accessibilityLabel="Reanalyze all songs"
-          accessibilityState={{
-            disabled: isAiAnalyzing || isAiReanalyzingAll,
-          }}
-          disabled={isAiAnalyzing || isAiReanalyzingAll}
           onPress={onReanalyzeAllTracks}
           style={({ pressed }) => [
             styles.aiRetryButton,
             pressed && styles.buttonPressed,
-            (isAiAnalyzing || isAiReanalyzingAll) && styles.buttonDisabled,
           ]}
         >
           <Text style={styles.aiRetryButtonText}>
-            {isAiReanalyzingAll ? 'Analyzing all songs…' : 'Reanalyze all songs'}
+            {isAiReanalyzingAll ? 'Restarting all songs…' : 'Reanalyze all songs'}
           </Text>
         </Pressable>
       )}

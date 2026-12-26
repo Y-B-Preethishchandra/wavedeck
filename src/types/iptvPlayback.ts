@@ -32,6 +32,8 @@ export interface UseIptvPlayerEngineParams {
   setIsCasting: (casting: boolean) => void;
   stopCastRef: MutableRefObject<(() => void) | null>;
   settingsRef: MutableRefObject<PlayerSettings>;
+  aiEnabled?: boolean;
+  aiAutoLevelAudio?: boolean;
   updateSettings: (patch: Partial<PlayerSettings>) => void;
   selectChannel: (channelId: string | null) => void;
   setNotice: (message: string) => void;

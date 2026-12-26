@@ -35,6 +35,25 @@ function tagKey(tag: Pick<MusicAiTag, 'category' | 'label'>): string {
   return `${tag.category}:${tag.label.trim().toLocaleLowerCase()}`;
 }
 
+/** Strips stored AI analysis metadata so a track is immediately re-queued. */
+export function clearTrackAiAnalysisFields<
+  T extends {
+    aiTags?: MusicAiTag[];
+    aiProfile?: MusicAiProfile;
+    aiAnalyzedAt?: number;
+    aiAnalysisVersion?: number;
+    aiError?: string;
+  },
+>(track: T): T {
+  const cleared = { ...track };
+  delete cleared.aiError;
+  delete cleared.aiTags;
+  delete cleared.aiProfile;
+  delete cleared.aiAnalyzedAt;
+  delete cleared.aiAnalysisVersion;
+  return cleared;
+}
+
 /** Builds an on-device taste vector from completed plays, favorites, and skips. */
 export function buildUserTasteProfile(
   tracks: readonly RecommendationCandidate[],

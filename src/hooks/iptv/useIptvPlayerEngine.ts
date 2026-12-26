@@ -31,6 +31,8 @@ export function useIptvPlayerEngine({
   setIsCasting,
   stopCastRef,
   settingsRef,
+  aiEnabled = true,
+  aiAutoLevelAudio = false,
   updateSettings,
   selectChannel,
   setNotice,
@@ -413,7 +415,16 @@ export function useIptvPlayerEngine({
       setVlcError("");
       setVlcIsPlaying(false);
       setVlcIsLoading(false);
-      setPlaybackOverride(null);
+      setPlaybackOverride(
+        !isNativePlayerUrl(selectedChannel.url)
+          ? {
+              channelId: selectedChannel.id,
+              mode: "native",
+              url: initialUrl,
+              candidateIndex: 0,
+            }
+          : null,
+      );
     });
     return clearTimersAndInterval;
   }, [
@@ -440,6 +451,10 @@ export function useIptvPlayerEngine({
     status,
     nativeIsPlaying,
     currentTime,
+    vlcIsPlaying,
+    vlcCurrentTime,
+    vlcDuration,
+    vlcPlayerRef,
     playerRef,
     settingsRef,
     updateSettings,
@@ -510,6 +525,7 @@ export function useIptvPlayerEngine({
   const jumpToLive = useCallback(() => {
     setLivePausedAtMs(null);
     if (!selectedChannel) return;
+    const liveTargetUrl = failover.diagnostics.activeStreamUrl ?? selectedChannel.url;
     if (isUsingVlc) {
       vlcDesiredPlayingRef.current = true;
       setVlcIsPlaying(true);
@@ -520,7 +536,7 @@ export function useIptvPlayerEngine({
       playerRef.current.replace(
         buildVideoSource(
           selectedChannel,
-          selectedChannel.url,
+          liveTargetUrl,
           sourceCustomHeaders,
           settingsRef.current.defaultUserAgent,
         ),
@@ -531,7 +547,7 @@ export function useIptvPlayerEngine({
     } catch {
       playerRef.current.play();
     }
-  }, [isUsingVlc, selectedChannel, settingsRef, sourceCustomHeaders]);
+  }, [failover.diagnostics.activeStreamUrl, isUsingVlc, selectedChannel, settingsRef, sourceCustomHeaders]);
 
   const seekBy = useCallback((seconds: number) => {
     if (isUsingVlc && vlcPlayerRef.current && vlcDuration > 0) {
@@ -542,6 +558,21 @@ export function useIptvPlayerEngine({
     }
     playerRef.current.seekBy(seconds);
   }, [isUsingVlc, vlcCurrentTime, vlcDuration]);
+
+  const seekTo = useCallback((seconds: number) => {
+    const clamped = Math.max(0, seconds);
+    if (isUsingVlc && vlcPlayerRef.current && vlcDuration > 0) {
+      const bounded = Math.min(vlcDuration, clamped);
+      vlcPlayerRef.current.seekToFraction(bounded / vlcDuration);
+      setVlcCurrentTime(bounded);
+      return;
+    }
+    try {
+      playerRef.current.currentTime = clamped;
+    } catch {
+      // Best-effort absolute seek.
+    }
+  }, [isUsingVlc, vlcDuration]);
 
   const setPlaybackRate = useCallback((rate: number) => {
     setVlcRate(rate);
@@ -565,9 +596,21 @@ export function useIptvPlayerEngine({
     );
   }, [defaultUserAgent, selectedChannel, sourceCustomHeaders]);
 
+  const webAudioGraphRef = useRef(
+    new WeakMap<
+      HTMLVideoElement,
+      {
+        ctx: AudioContext;
+        source: MediaElementAudioSourceNode;
+        compressor: DynamicsCompressorNode;
+        compressed: boolean;
+      }
+    >(),
+  );
+
   useEffect(() => {
     if (Platform.OS !== "web" || !isPlaybackActiveHere || !selectedChannel) return;
-    if (settingsRef.current.aiEnabled === false || !settingsRef.current.aiAutoLevelAudio) return;
+    const shouldCompress = aiEnabled && aiAutoLevelAudio;
     if (typeof document === "undefined") return;
     const g = globalThis as typeof globalThis & {
       AudioContext?: typeof AudioContext;
@@ -589,13 +632,29 @@ export function useIptvPlayerEngine({
       }
     };
 
-    const routedVideos = new WeakSet<HTMLVideoElement>();
     const timer = setTimeout(() => {
       try {
         const videos = document.querySelectorAll("video");
         videos.forEach((video) => {
-          if (routedVideos.has(video) || !isAudioRoutableVideo(video)) return;
-          routedVideos.add(video);
+          const existing = webAudioGraphRef.current.get(video);
+          if (existing) {
+            if (existing.compressed !== shouldCompress) {
+              existing.source.disconnect();
+              existing.compressor.disconnect();
+              if (shouldCompress) {
+                existing.source.connect(existing.compressor);
+                existing.compressor.connect(existing.ctx.destination);
+              } else {
+                existing.source.connect(existing.ctx.destination);
+              }
+              existing.compressed = shouldCompress;
+            }
+            if (existing.ctx.state === "suspended") {
+              void existing.ctx.resume().catch(() => undefined);
+            }
+            return;
+          }
+          if (!shouldCompress || !isAudioRoutableVideo(video)) return;
           const ctx = new AudioCtx();
           const source = ctx.createMediaElementSource(video);
           const compressor = ctx.createDynamicsCompressor();
@@ -606,13 +665,22 @@ export function useIptvPlayerEngine({
           compressor.release.value = 0.15;
           source.connect(compressor);
           compressor.connect(ctx.destination);
+          if (ctx.state === "suspended") {
+            void ctx.resume().catch(() => undefined);
+          }
+          webAudioGraphRef.current.set(video, {
+            ctx,
+            source,
+            compressor,
+            compressed: true,
+          });
         });
       } catch {
         // Cross-origin streams without CORS headers cannot be routed through Web Audio; fail silently.
       }
     }, 300);
     return () => clearTimeout(timer);
-  }, [isPlaybackActiveHere, selectedChannel, settingsRef]);
+  }, [aiAutoLevelAudio, aiEnabled, isPlaybackActiveHere, selectedChannel]);
 
   return {
     player,
@@ -665,6 +733,7 @@ export function useIptvPlayerEngine({
     onVlcEnd: onPlaybackEnded,
     resetVodResume,
     seekBy,
+    seekTo,
     setPlaybackRate,
     setSubtitleTrack,
     setAudioTrack,

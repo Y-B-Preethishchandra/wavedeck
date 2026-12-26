@@ -61,6 +61,9 @@ export function useMusicSleepAndEqPresets({
     onSleepExpireRef.current = onSleepTimerExpire;
     onSleepFadeScaleRef.current = onApplySleepFadeScale;
     sleepTimerFadeOutRef.current = sleepTimerFadeOut;
+    if (!sleepTimerFadeOut) {
+      onApplySleepFadeScale?.(1);
+    }
   }, [onApplyEqualizerSettings, onApplySleepFadeScale, onSleepTimerExpire, sleepTimerFadeOut]);
 
   useEffect(() => {
@@ -99,7 +102,7 @@ export function useMusicSleepAndEqPresets({
       );
       if (sleepTimerFadeOutRef.current && remainingMs > 0 && remainingMs <= 10_000) {
         onSleepFadeScaleRef.current?.(Math.max(0.05, remainingMs / 10_000));
-      } else if (remainingMs > 10_000) {
+      } else if (remainingMs > 0) {
         onSleepFadeScaleRef.current?.(1);
       }
       if (remainingMs <= 0) clearInterval(remainingTimer);

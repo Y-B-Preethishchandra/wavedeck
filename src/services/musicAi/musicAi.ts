@@ -5,6 +5,7 @@ import { loadWebAudio } from '../storage/webAudioLibrary';
 import { readBlobAsArrayBuffer } from '../../utils/platformCompat';
 import { analyzeAudio } from './musicAiInference';
 import {
+  clearTrackAiAnalysisFields,
   createGeneratedPlaylists,
   createGeneratedPlaylistsAsync,
 } from './musicAiRecommendations';
@@ -58,7 +59,22 @@ export type MusicAiProcessingResult = {
 };
 
 let processingPromise: Promise<MusicAiProcessingResult> | null = null;
+let activeRunController: AbortController | null = null;
+let activeQueueGeneration = 0;
 let musicStorageQueue: Promise<void> = Promise.resolve();
+
+export { clearTrackAiAnalysisFields };
+
+/**
+ * Immediately aborts any in-flight AI analysis batch and invalidates pending
+ * storage writes so a subsequent reanalyze starts cleanly from an empty queue.
+ */
+export function cancelPendingMusicAiProcessing(): void {
+  activeQueueGeneration += 1;
+  activeRunController?.abort();
+  activeRunController = null;
+  processingPromise = null;
+}
 
 export function withMusicStorageLock<T>(operation: () => Promise<T>): Promise<T> {
   const pendingOperation = musicStorageQueue
@@ -144,10 +160,28 @@ export async function processPendingMusicAiTracks(
       }
     }
   }
-  const currentRun = processPendingMusicAiTracksInternal(
-    maximumTracks,
-    options,
-  ).finally(() => {
+  const runGeneration = activeQueueGeneration;
+  const internalController = new AbortController();
+  const externalSignal = options?.signal;
+  const forwardAbort = () => internalController.abort();
+  if (externalSignal) {
+    if (externalSignal.aborted) {
+      internalController.abort();
+      return { tracks: [], playlists: [], processedCount: 0, failedCount: 0 };
+    }
+    externalSignal.addEventListener('abort', forwardAbort, { once: true });
+  }
+  activeRunController = internalController;
+
+  const currentRun = processPendingMusicAiTracksInternal(maximumTracks, {
+    ...options,
+    signal: internalController.signal,
+    runGeneration,
+  }).finally(() => {
+    externalSignal?.removeEventListener('abort', forwardAbort);
+    if (activeRunController === internalController) {
+      activeRunController = null;
+    }
     if (processingPromise === currentRun) {
       processingPromise = null;
     }
@@ -184,11 +218,14 @@ async function waitAnalysisCooldown(ms: number, signal?: AbortSignal): Promise<v
 
 async function processPendingMusicAiTracksInternal(
   maximumTracks: number,
-  options?: ProcessPendingMusicAiOptions,
+  options?: ProcessPendingMusicAiOptions & { runGeneration?: number },
 ): Promise<MusicAiProcessingResult> {
   const signal = options?.signal;
+  const runGeneration = options?.runGeneration ?? activeQueueGeneration;
+  const isCanceled = () =>
+    Boolean(signal?.aborted) || runGeneration !== activeQueueGeneration;
   const cooldownMs = Math.max(0, options?.cooldownMs ?? (maximumTracks > 1 ? 35 : 0));
-  if (signal?.aborted || (await AsyncStorage.getItem(MUSIC_AI_ENABLED_KEY)) !== 'true') {
+  if (isCanceled() || (await AsyncStorage.getItem(MUSIC_AI_ENABLED_KEY)) !== 'true') {
     return { tracks: [], playlists: [], processedCount: 0, failedCount: 0 };
   }
 
@@ -208,7 +245,7 @@ async function processPendingMusicAiTracksInternal(
   let processedCount = 0;
   let failedCount = 0;
   for (let index = 0; index < tracks.length && processedCount < maximumTracks; index += 1) {
-    if (signal?.aborted) break;
+    if (isCanceled()) break;
     const track = tracks[index];
     if (
       !track ||
@@ -221,7 +258,7 @@ async function processPendingMusicAiTracksInternal(
     }
     if (processedCount > 0 && maximumTracks > 1) {
       await waitAnalysisCooldown(cooldownMs, signal);
-      if (signal?.aborted) break;
+      if (isCanceled()) break;
     }
     if (await AsyncStorage.getItem(MUSIC_AI_ENABLED_KEY) !== 'true') break;
 
@@ -232,9 +269,9 @@ async function processPendingMusicAiTracksInternal(
         if (!audio) throw new Error('The saved browser audio file is unavailable.');
         input = await readBlobAsArrayBuffer(audio);
       }
-      if (signal?.aborted) break;
+      if (isCanceled()) break;
       const analysis = await analyzeAudio(input);
-      if (signal?.aborted) break;
+      if (isCanceled()) break;
       track.aiTags = analysis.tags;
       track.aiProfile = analysis.profile;
       if (track.bpm === undefined && analysis.profile.detectedBpm !== undefined) {
@@ -245,27 +282,36 @@ async function processPendingMusicAiTracksInternal(
       }
       delete track.aiError;
     } catch (error) {
+      if (isCanceled()) break;
       track.aiTags = [];
       delete track.aiProfile;
       track.aiError = error instanceof Error ? error.message : String(error);
       failedCount += 1;
     }
-    if (signal?.aborted || (await AsyncStorage.getItem(MUSIC_AI_ENABLED_KEY)) !== 'true') break;
+    if (isCanceled() || (await AsyncStorage.getItem(MUSIC_AI_ENABLED_KEY)) !== 'true') break;
     track.aiAnalysisVersion = MUSIC_AI_ANALYSIS_VERSION;
     track.aiAnalyzedAt = Date.now();
     processedCount += 1;
   }
 
-  if (processedCount === 0) {
+  if (isCanceled() || processedCount === 0) {
     return {
       tracks: parsedLibrary,
       playlists: parsedPlaylists,
-      processedCount,
-      failedCount,
+      processedCount: isCanceled() ? 0 : processedCount,
+      failedCount: isCanceled() ? 0 : failedCount,
     };
   }
 
   return withMusicStorageLock(async () => {
+    if (isCanceled()) {
+      return {
+        tracks: parsedLibrary,
+        playlists: parsedPlaylists,
+        processedCount: 0,
+        failedCount: 0,
+      };
+    }
     const latestLibrary = await AsyncStorage.getItem(MUSIC_LIBRARY_KEY);
     const latestParsedLibrary: unknown = latestLibrary ? JSON.parse(latestLibrary) : [];
     if (!Array.isArray(latestParsedLibrary) || !latestParsedLibrary.every(isMusicAiTrack)) {

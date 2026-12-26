@@ -205,9 +205,16 @@ export function useMusicAudioLoadAndError({
           eqSettings: getEqualizerSettings(),
         });
 
+        if (isActiveSlot && (!shouldStartPlayback || getCurrentTrackId() !== trackId)) {
+          return;
+        }
+        if (!isActiveSlot && !crossfade.isCrossfadeIncomingActive()) {
+          return;
+        }
+
         void (async () => {
-          if (isActiveSlot && getCurrentTrackId() !== trackId) return;
-          if (!shouldStartPlayback && isActiveSlot) return;
+          if (isActiveSlot && (!shouldStartPlayback || getCurrentTrackId() !== trackId)) return;
+          if (!isActiveSlot && !crossfade.isCrossfadeIncomingActive()) return;
           try {
             if (Platform.OS === 'android') {
               AudioManager.observeAudioInterruptions(true);

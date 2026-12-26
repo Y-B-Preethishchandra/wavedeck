@@ -111,6 +111,11 @@ export function useMusicTransportControls({
     }
   }, []);
 
+  const isVolumeRampActive = useCallback(
+    () => volumeRampIntervalRef.current !== null,
+    [],
+  );
+
   useEffect(() => clearVolumeRamp, [clearVolumeRamp]);
 
   const rampHandleVolume = useCallback(
@@ -264,9 +269,6 @@ export function useMusicTransportControls({
       if (Platform.OS === 'android') {
         AudioManager.observeAudioInterruptions(true);
       }
-      if (Platform.OS !== 'web' && audioContext && audioContext.state !== 'closed') {
-        void audioContext.resume().catch(() => undefined);
-      }
       try {
         getSlotHandle('b')?.pause();
         getSlotHandle('b')?.setVolume(0);
@@ -354,9 +356,8 @@ export function useMusicTransportControls({
           );
           if (!crossfade.hasActiveCrossfadeTimer()) {
             if (getFadeOnPlayPause() && targetVol > 0.02) {
-              handle?.setVolume(0);
-              handle?.play();
               rampHandleVolume(handle, 0, targetVol, 160);
+              handle?.play();
             } else {
               handle?.setVolume(targetVol);
               handle?.play();
@@ -542,5 +543,6 @@ export function useMusicTransportControls({
     pauseActivePlayback,
     togglePlayback,
     seekTo,
+    isVolumeRampActive,
   };
 }

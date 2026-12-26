@@ -66,6 +66,7 @@ export function WhatsOnModal({
 
   if (!visible) return null;
 
+  const effectiveTab = !aiEnabled && tab === "forYou" ? "now" : tab;
   const channelById = new Map((channels ?? []).map((c) => [c.id, c]));
   const reminderSet = new Set((reminders ?? []).map((r) => r.programmeId));
   const currentNowMs = nowMs ?? 0;
@@ -164,11 +165,11 @@ export function WhatsOnModal({
             <View>
               <Text style={styles.sectionEyebrow}>EPG GUIDE & WATCHLIST</Text>
               <Text style={styles.modalTitle}>
-                {tab === "now"
+                {effectiveTab === "now"
                   ? "What's On Now"
-                  : tab === "forYou"
+                  : effectiveTab === "forYou"
                     ? "For You (On-Device AI)"
-                    : tab === "schedule"
+                    : effectiveTab === "schedule"
                       ? "Full Schedule"
                       : "Keyword Watchlist"}
               </Text>
@@ -200,19 +201,19 @@ export function WhatsOnModal({
                 key={key}
                 accessibilityRole="tab"
                 accessibilityLabel={label}
-                accessibilityState={{ selected: tab === key }}
+                accessibilityState={{ selected: effectiveTab === key }}
                 onPress={() => setTab(key)}
                 style={[
                   styles.sourceTypeTab,
                   { paddingHorizontal: 12, minWidth: 88 },
-                  tab === key && styles.sourceTypeTabActive,
+                  effectiveTab === key && styles.sourceTypeTabActive,
                 ]}
               >
                 <Text
                   numberOfLines={1}
                   style={[
                     styles.sourceTypeTabText,
-                    tab === key && styles.sourceTypeTabTextActive,
+                    effectiveTab === key && styles.sourceTypeTabTextActive,
                   ]}
                 >
                   {label}
@@ -222,7 +223,7 @@ export function WhatsOnModal({
           </ScrollView>
 
           <ScrollView style={styles.filterOptionList} keyboardShouldPersistTaps="handled">
-            {tab !== "watchlist" ? (
+            {effectiveTab !== "watchlist" ? (
               <View style={[styles.searchBox, styles.whatsOnSearchBox]}>
                 <Text style={styles.searchIcon}>⌕</Text>
                 <TextInput
@@ -302,7 +303,7 @@ export function WhatsOnModal({
               </>
             )}
 
-            {tab === "forYou" ? (
+            {effectiveTab === "forYou" ? (
               (recommendedProgrammes ?? []).length > 0 ? (
                 (recommendedProgrammes ?? []).map((entry) =>
                   renderScheduleRow({
@@ -315,7 +316,7 @@ export function WhatsOnModal({
                   Watch channels, mark favorites, or add watchlist keywords with an XMLTV guide to see personalized recommendations.
                 </Text>
               )
-            ) : tab === "now" ? (
+            ) : effectiveTab === "now" ? (
               filteredLiveProgrammes.length > 0 ? (
                 filteredLiveProgrammes.map(({ channel, programme }) => (
                   <Pressable
@@ -354,7 +355,7 @@ export function WhatsOnModal({
                       : "No programmes are currently airing in your loaded guides."}
                 </Text>
               )
-            ) : tab === "schedule" ? (
+            ) : effectiveTab === "schedule" ? (
               (scheduleSearchResults ?? []).length > 0 ? (
                 (scheduleSearchResults ?? []).map(renderScheduleRow)
               ) : (

@@ -438,18 +438,20 @@ export function useIptvRetryAndFailover({
   const retryPlayback = useCallback(() => {
     if (!selectedChannel || isCasting) return;
     clearTimers();
+    const initialUrl = getOrderedStreamUrls(selectedChannel)[0] ?? selectedChannel.url;
     retryAttemptRef.current = 0;
     streamIndexRef.current = 0;
     qualityLimitIndexRef.current = 0;
-    activeStreamUrlRef.current = selectedChannel.url;
+    activeStreamUrlRef.current = initialUrl;
+    attemptStartedAtRef.current = Date.now();
     sourceLoadingRef.current = false;
 
-    if (!isNativePlayerUrl(selectedChannel.url)) {
+    if (!isNativePlayerUrl(initialUrl)) {
       syncDiagnostics();
       if (
         activateVlcCandidate(
           selectedChannel,
-          selectedChannel.url,
+          initialUrl,
           0,
           'Retrying the primary stream with VLC…',
           { bumpRetryKey: true },
@@ -465,12 +467,21 @@ export function useIptvRetryAndFailover({
     setVlcIsLoading(false);
     const result = switchToNativeUrl(
       selectedChannel,
-      selectedChannel.url,
+      initialUrl,
       0,
       'Retrying the primary stream…',
       { resetVlc: true, retrying: true, syncSourceLoadingFromStatus: true },
     );
-    setPlaybackOverride(null);
+    if (result.supported && !isNativePlayerUrl(selectedChannel.url)) {
+      setPlaybackOverride({
+        channelId: selectedChannel.id,
+        mode: 'native',
+        url: initialUrl,
+        candidateIndex: 0,
+      });
+    } else if (initialUrl === selectedChannel.url) {
+      setPlaybackOverride(null);
+    }
     if (!result.supported && result.error) {
       vlcDesiredPlayingRef.current = false;
       setVlcError(result.error);
@@ -481,6 +492,7 @@ export function useIptvRetryAndFailover({
   }, [
     activateVlcCandidate,
     clearTimers,
+    getOrderedStreamUrls,
     isCasting,
     selectedChannel,
     setIsRetrying,

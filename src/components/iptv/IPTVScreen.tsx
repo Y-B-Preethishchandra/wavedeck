@@ -27,7 +27,7 @@ import {
 } from "../../services/storage/iptvStorage";
 import { createIptvStyles } from "../../styles/iptv/iptvStyles";
 import { saveTextExportFile } from "../../utils/iptv/dvrRecorder";
-import { findGuideChannelMatches, type Programme } from "../../utils/iptv/guide";
+import { buildGuideExactMatchChecker, type Programme } from "../../utils/iptv/guide";
 import type { Channel, PlaylistSource } from "../../utils/iptv/playlist";
 import { exportChannelsToM3u } from "../../utils/iptv/playlistExport";
 import { fetchHlsSidecarSubtitles, parseSubtitleText } from "../../utils/iptv/subtitles";
@@ -230,6 +230,7 @@ export default function IPTVScreen({
     languageFilter: ui.languageFilter,
     whatsOnQuery: ui.whatsOnQuery,
     recentChannels: selections.recentChannels,
+    favoriteChannelIds,
     sourceModalOpen: ui.sourceModalOpen,
     filterPicker: ui.filterPicker,
     utilityModal: ui.utilityModal,
@@ -267,6 +268,8 @@ export default function IPTVScreen({
 
   const dvr = useIptvDvr({
     accessibleChannels: selections.accessibleChannels,
+    sources,
+    defaultUserAgent: settings.defaultUserAgent,
     setNotice: ui.setNotice,
     setError: ui.setError,
   });
@@ -377,7 +380,7 @@ export default function IPTVScreen({
     ? JSON.stringify([
         effectiveSelectedChannel.id,
         effectiveSelectedChannel.url,
-        effectiveSelectedChannel.fallbackUrls ?? [],
+        selections.selectedChannel?.fallbackUrls ?? [],
       ])
     : null;
 
@@ -394,6 +397,8 @@ export default function IPTVScreen({
     setIsCasting: ui.setIsCasting,
     stopCastRef,
     settingsRef,
+    aiEnabled: settings.aiEnabled !== false,
+    aiAutoLevelAudio: settings.aiAutoLevelAudio === true,
     updateSettings,
     selectChannel: selectChannelBridge,
     setNotice: ui.setNotice,
@@ -493,7 +498,7 @@ export default function IPTVScreen({
   );
 
   const pendingDvrSeekRef = useRef<number | null>(null);
-  const { seekBy } = engine;
+  const { seekTo } = engine;
   useEffect(() => {
     const targetSec = pendingDvrSeekRef.current;
     if (targetSec === null || !ui.catchupPlayback) return;
@@ -502,8 +507,8 @@ export default function IPTVScreen({
       : engine.status === "readyToPlay";
     if (!ready) return;
     pendingDvrSeekRef.current = null;
-    if (targetSec > 0) seekBy(targetSec);
-  }, [engine.isUsingVlc, engine.status, engine.vlcDuration, seekBy, ui.catchupPlayback]);
+    if (targetSec >= 0) seekTo(targetSec);
+  }, [engine.isUsingVlc, engine.status, engine.vlcDuration, seekTo, ui.catchupPlayback]);
 
   const handlePlayRecording = useCallback(
     (rec: DvrRecording, startSec?: number) => {
@@ -516,7 +521,7 @@ export default function IPTVScreen({
         return;
       }
       pendingDvrSeekRef.current =
-        typeof startSec === "number" && Number.isFinite(startSec) && startSec > 0
+        typeof startSec === "number" && Number.isFinite(startSec) && startSec >= 0
           ? startSec
           : null;
       updateSettings({ selectedChannelId: targetChannelId });
@@ -623,8 +628,8 @@ export default function IPTVScreen({
   );
 
   const handleAutoMatchEpg = useCallback(async () => {
-    if (settingsRef.current.aiEnabled === false) {
-      ui.setNotice("IPTV AI features are currently turned off.");
+    if (settingsRef.current.aiEnabled === false || settingsRef.current.aiSmartEpgEnabled === false) {
+      ui.setNotice("Smart EPG AI matching is currently turned off.");
       return;
     }
     const allGuideChannels = loadedGuides.flatMap((g) => g.channels);
@@ -637,13 +642,16 @@ export default function IPTVScreen({
     autoMatchAbortRef.current = controller;
     ui.setNotice("Matching channels to XMLTV guides on-device…");
     const existingOverrides = settingsRef.current.channelEpgOverrides ?? {};
+    const hasExactOrNormalMatch = buildGuideExactMatchChecker(
+      allGuideChannels,
+      existingOverrides,
+    );
     const { nextOverrides, linkedCount, aborted } =
       await autoLinkHighConfidenceEpgMatchesAsync(
         selections.accessibleChannels,
         allGuideChannels,
         existingOverrides,
-        (ch) =>
-          findGuideChannelMatches(ch, allGuideChannels, existingOverrides).matchType !== "none",
+        hasExactOrNormalMatch,
         { signal: controller.signal },
       );
     if (aborted || controller.signal.aborted) return;

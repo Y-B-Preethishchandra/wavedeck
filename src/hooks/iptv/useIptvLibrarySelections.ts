@@ -115,6 +115,7 @@ export function useIptvLibrarySelections({
       }
       if (target?.stalkerCmd) {
         const source = sourcesRefBridge.current.find((s) => s.id === target.sourceId);
+        const isPlaceholderUrl = target.url.includes("?stalker_");
         if (source?.stalker) {
           setNotice(`Resolving Stalker stream for "${target.name}"…`);
           void resolveStalkerStreamUrl(
@@ -126,6 +127,20 @@ export function useIptvLibrarySelections({
             .then((resolvedUrl) => {
               setNotice("");
               setResolvedStalkerUrls((prev) => ({ ...prev, [target.id]: resolvedUrl }));
+              if (isPlaceholderUrl) {
+                setCatchupPlayback(null);
+                setActiveEpisodePlayback(null);
+                resetVodResumeRef.current();
+                const existingRecent = settingsRef.current.recentChannelIds ?? [];
+                const nextRecent = [
+                  channelId,
+                  ...existingRecent.filter((id) => id !== channelId),
+                ].slice(0, 12);
+                updateSettings({
+                  selectedChannelId: channelId,
+                  recentChannelIds: nextRecent,
+                });
+              }
             })
             .catch((stalkerErr: unknown) => {
               setError(
@@ -134,6 +149,7 @@ export function useIptvLibrarySelections({
                   : `Could not resolve stream for "${target.name}".`,
               );
             });
+          if (isPlaceholderUrl) return;
         }
       }
       setCatchupPlayback(null);

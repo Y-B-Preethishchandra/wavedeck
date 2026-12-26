@@ -1,11 +1,18 @@
-import { ScrollView, Text } from 'react-native';
+import { ScrollView, Text, type ViewStyle } from 'react-native';
 
 import GlassSurface from '../../common/GlassSurface';
 import Pressable from '../../common/TVFocusablePressable';
 import type { ThemeColors } from '../../../constants/theme';
 import type { Track } from '../../../types/music';
 import { formatTime } from '../../../utils/music/musicUtils';
+import type { NowPlayingLayoutMetrics } from '../../../utils/music/nowPlayingLayout';
 import { nowPlayingExtraStyles, type NowPlayingStyles } from './nowPlayingStyles';
+
+const HORIZONTAL_STRIP_STYLE: ViewStyle = {
+  flexGrow: 0,
+  flexShrink: 0,
+  width: '100%',
+};
 
 export function NowPlayingFeatureStrip({
   track,
@@ -17,6 +24,7 @@ export function NowPlayingFeatureStrip({
   bookmarkPromptOpen,
   skipIntervalSeconds,
   visualizerEnabled,
+  chipHeight,
   onSetLoopA,
   onSetLoopB,
   onClearAbLoop,
@@ -38,6 +46,7 @@ export function NowPlayingFeatureStrip({
   bookmarkPromptOpen: boolean;
   skipIntervalSeconds: 15 | 30;
   visualizerEnabled: boolean;
+  chipHeight?: number;
   onSetLoopA?: () => void;
   onSetLoopB?: () => void;
   onClearAbLoop?: () => void;
@@ -62,12 +71,17 @@ export function NowPlayingFeatureStrip({
     return null;
   }
 
+  const compactChipStyle: ViewStyle | undefined = chipHeight
+    ? { minHeight: chipHeight, paddingHorizontal: chipHeight < 30 ? 10 : 12 }
+    : undefined;
+
   return (
     <ScrollView
       accessibilityLabel="Loop, bookmarks, visualizer, long-form, and lyrics controls"
-      contentContainerStyle={styles.filterChips}
+      contentContainerStyle={[styles.filterChips, { paddingBottom: 0 }]}
       horizontal
       showsHorizontalScrollIndicator={false}
+      style={HORIZONTAL_STRIP_STYLE}
     >
       {onToggleVisualizer && (
         <Pressable
@@ -75,7 +89,11 @@ export function NowPlayingFeatureStrip({
           accessibilityLabel={visualizerEnabled ? 'Hide audio spectrum visualizer' : 'Show audio spectrum visualizer'}
           accessibilityState={{ selected: visualizerEnabled }}
           onPress={onToggleVisualizer}
-          style={[styles.filterChip, visualizerEnabled && styles.filterChipSelected]}
+          style={[
+            styles.filterChip,
+            compactChipStyle,
+            visualizerEnabled && styles.filterChipSelected,
+          ]}
         >
           <Text style={[styles.filterChipText, visualizerEnabled && styles.filterChipTextSelected]}>
             Spectrum
@@ -92,7 +110,11 @@ export function NowPlayingFeatureStrip({
           }
           accessibilityState={{ selected: track?.rememberPosition === true }}
           onPress={onToggleRememberPosition}
-          style={[styles.filterChip, track?.rememberPosition && styles.filterChipSelected]}
+          style={[
+            styles.filterChip,
+            compactChipStyle,
+            track?.rememberPosition && styles.filterChipSelected,
+          ]}
         >
           <Text
             style={[
@@ -109,7 +131,7 @@ export function NowPlayingFeatureStrip({
           accessibilityRole="button"
           accessibilityLabel={`Skip interval ${skipIntervalSeconds} seconds. Tap to switch.`}
           onPress={() => onSkipIntervalChange(skipIntervalSeconds === 15 ? 30 : 15)}
-          style={styles.filterChip}
+          style={[styles.filterChip, compactChipStyle]}
         >
           <Text style={styles.filterChipText}>±{skipIntervalSeconds}s</Text>
         </Pressable>
@@ -121,6 +143,7 @@ export function NowPlayingFeatureStrip({
           onPress={onSetLoopA}
           style={[
             styles.filterChip,
+            compactChipStyle,
             abLoop?.a !== null && abLoop?.a !== undefined && styles.filterChipSelected,
           ]}
         >
@@ -145,6 +168,7 @@ export function NowPlayingFeatureStrip({
           onPress={onSetLoopB}
           style={[
             styles.filterChip,
+            compactChipStyle,
             abLoop?.b !== null && abLoop?.b !== undefined && styles.filterChipSelected,
           ]}
         >
@@ -167,7 +191,7 @@ export function NowPlayingFeatureStrip({
           accessibilityRole="button"
           accessibilityLabel="Clear A-B loop"
           onPress={onClearAbLoop}
-          style={styles.filterChip}
+          style={[styles.filterChip, compactChipStyle]}
         >
           <Text style={styles.filterChipText}>Clear A-B</Text>
         </Pressable>
@@ -178,7 +202,11 @@ export function NowPlayingFeatureStrip({
           accessibilityLabel="Bookmark current timestamp"
           accessibilityState={{ expanded: bookmarkPromptOpen }}
           onPress={onToggleBookmarkPrompt}
-          style={[styles.filterChip, bookmarkPromptOpen && styles.filterChipSelected]}
+          style={[
+            styles.filterChip,
+            compactChipStyle,
+            bookmarkPromptOpen && styles.filterChipSelected,
+          ]}
         >
           <Text
             style={[
@@ -195,7 +223,7 @@ export function NowPlayingFeatureStrip({
           accessibilityRole="button"
           accessibilityLabel="Play similar radio queue"
           onPress={onPlaySimilarRadio}
-          style={styles.filterChip}
+          style={[styles.filterChip, compactChipStyle]}
         >
           <Text style={styles.filterChipText}>Similar Radio</Text>
         </Pressable>
@@ -205,7 +233,7 @@ export function NowPlayingFeatureStrip({
           accessibilityRole="button"
           accessibilityLabel="Jump to 20 second highlight hook"
           onPress={onPreviewHook}
-          style={styles.filterChip}
+          style={[styles.filterChip, compactChipStyle]}
         >
           <Text style={styles.filterChipText}>20s Hook</Text>
         </Pressable>
@@ -215,7 +243,7 @@ export function NowPlayingFeatureStrip({
           accessibilityRole="button"
           accessibilityLabel={`Apply recommended AI equalizer ${track.aiProfile.recommendedEqPreset}`}
           onPress={onApplyAiEq}
-          style={styles.filterChip}
+          style={[styles.filterChip, compactChipStyle]}
         >
           <Text style={styles.filterChipText}>
             AI EQ: {track.aiProfile.recommendedEqPreset}
@@ -227,7 +255,7 @@ export function NowPlayingFeatureStrip({
           accessibilityRole="button"
           accessibilityState={{ selected: showLyrics }}
           onPress={onToggleLyrics}
-          style={[styles.filterChip, showLyrics && styles.filterChipSelected]}
+          style={[styles.filterChip, compactChipStyle, showLyrics && styles.filterChipSelected]}
         >
           <Text
             style={[
@@ -243,6 +271,38 @@ export function NowPlayingFeatureStrip({
   );
 }
 
+export function NowPlayingStopButton({
+  palette,
+  onStopPlayback,
+  paddingVertical,
+}: {
+  palette: ThemeColors;
+  onStopPlayback: () => void;
+  paddingVertical?: number;
+}) {
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel="Stop playback"
+      accessibilityHint="Stops playback and dismisses playback notifications."
+      onPress={onStopPlayback}
+      style={[
+        nowPlayingExtraStyles.stopButton,
+        {
+          marginTop: 0,
+          ...(paddingVertical !== undefined ? { paddingVertical } : null),
+          backgroundColor: palette.controlSurface,
+          borderColor: palette.controlBorder,
+        },
+      ]}
+    >
+      <Text style={[nowPlayingExtraStyles.stopButtonText, { color: palette.primaryText }]}>
+        ■ Stop playback
+      </Text>
+    </Pressable>
+  );
+}
+
 export function NowPlayingTransport({
   isLight,
   palette,
@@ -252,6 +312,8 @@ export function NowPlayingTransport({
   isShuffling,
   isRepeating,
   isRepeatAll,
+  layout,
+  showStopButton = true,
   onToggleShuffle,
   onPrevious,
   onPreviousPressIn,
@@ -273,6 +335,11 @@ export function NowPlayingTransport({
   isShuffling: boolean;
   isRepeating: boolean;
   isRepeatAll: boolean;
+  layout?: Pick<
+    NowPlayingLayoutMetrics,
+    'controlsPaddingVertical' | 'controlButtonSize' | 'mainPlayButtonSize' | 'stopPaddingVertical'
+  >;
+  showStopButton?: boolean;
   onToggleShuffle: () => void;
   onPrevious: () => void;
   onPreviousPressIn: () => void;
@@ -286,20 +353,37 @@ export function NowPlayingTransport({
   onRepeatChange: () => void;
   onStopPlayback?: () => void;
 }) {
+  const buttonStyle: ViewStyle | undefined = layout
+    ? { width: layout.controlButtonSize, height: layout.controlButtonSize }
+    : undefined;
+  const mainButtonStyle: ViewStyle | undefined = layout
+    ? {
+        width: layout.mainPlayButtonSize,
+        height: layout.mainPlayButtonSize,
+        borderRadius: Math.round(layout.mainPlayButtonSize * 0.35),
+      }
+    : undefined;
+  const jumpButtonStyle: ViewStyle | undefined = layout
+    ? { height: Math.min(36, layout.controlButtonSize) }
+    : undefined;
+
   return (
     <>
       <GlassSurface
         light={isLight}
-        contentStyle={styles.controls}
+        contentStyle={[
+          styles.controls,
+          layout ? { paddingVertical: layout.controlsPaddingVertical } : null,
+        ]}
         intensity={30}
-        style={styles.controlsGlass}
+        style={[styles.controlsGlass, layout ? { marginTop: 0 } : null]}
       >
         <Pressable
           accessibilityRole="button"
           accessibilityLabel="Toggle shuffle"
           accessibilityState={{ checked: isShuffling }}
           onPress={onToggleShuffle}
-          style={styles.sideControl}
+          style={[styles.sideControl, buttonStyle]}
         >
           <Text style={[styles.controlGlyph, isShuffling && styles.selectedControl]}>
             ⤨
@@ -313,7 +397,7 @@ export function NowPlayingTransport({
           onLongPress={onPreviousLongPress}
           onPressOut={onPressOut}
           onPress={onPrevious}
-          style={styles.skipButton}
+          style={[styles.skipButton, buttonStyle]}
         >
           <Text style={styles.skipGlyph}>|◀</Text>
         </Pressable>
@@ -321,7 +405,7 @@ export function NowPlayingTransport({
           accessibilityRole="button"
           accessibilityLabel={`Rewind ${skipIntervalSeconds} seconds`}
           onPress={() => onSeek(Math.max(0, playback.currentTime - skipIntervalSeconds))}
-          style={nowPlayingExtraStyles.jumpButton}
+          style={[nowPlayingExtraStyles.jumpButton, jumpButtonStyle]}
         >
           <Text style={[nowPlayingExtraStyles.jumpGlyph, { color: palette.primaryText }]}>
             −{skipIntervalSeconds}
@@ -331,7 +415,7 @@ export function NowPlayingTransport({
           accessibilityRole="button"
           accessibilityLabel={playback.playing ? 'Pause' : 'Play'}
           onPress={onTogglePlayback}
-          style={styles.mainPlayButton}
+          style={[styles.mainPlayButton, mainButtonStyle]}
         >
           <Text style={styles.mainPlayGlyph}>
             {playback.playing ? 'Ⅱ' : '▶'}
@@ -347,7 +431,7 @@ export function NowPlayingTransport({
                 : playback.currentTime + skipIntervalSeconds,
             )
           }
-          style={nowPlayingExtraStyles.jumpButton}
+          style={[nowPlayingExtraStyles.jumpButton, jumpButtonStyle]}
         >
           <Text style={[nowPlayingExtraStyles.jumpGlyph, { color: palette.primaryText }]}>
             +{skipIntervalSeconds}
@@ -361,7 +445,7 @@ export function NowPlayingTransport({
           onLongPress={onNextLongPress}
           onPressOut={onPressOut}
           onPress={onNext}
-          style={styles.skipButton}
+          style={[styles.skipButton, buttonStyle]}
         >
           <Text style={styles.skipGlyph}>▶|</Text>
         </Pressable>
@@ -375,7 +459,7 @@ export function NowPlayingTransport({
                 : 'Repeat off; press for repeat one'
           }
           onPress={onRepeatChange}
-          style={styles.sideControl}
+          style={[styles.sideControl, buttonStyle]}
         >
           <Text
             style={[
@@ -388,24 +472,12 @@ export function NowPlayingTransport({
         </Pressable>
       </GlassSurface>
 
-      {onStopPlayback && (
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="Stop playback"
-          accessibilityHint="Stops playback and dismisses playback notifications."
-          onPress={onStopPlayback}
-          style={[
-            nowPlayingExtraStyles.stopButton,
-            {
-              backgroundColor: palette.controlSurface,
-              borderColor: palette.controlBorder,
-            },
-          ]}
-        >
-          <Text style={[nowPlayingExtraStyles.stopButtonText, { color: palette.primaryText }]}>
-            ■ Stop playback
-          </Text>
-        </Pressable>
+      {showStopButton && onStopPlayback && (
+        <NowPlayingStopButton
+          palette={palette}
+          onStopPlayback={onStopPlayback}
+          paddingVertical={layout?.stopPaddingVertical}
+        />
       )}
     </>
   );

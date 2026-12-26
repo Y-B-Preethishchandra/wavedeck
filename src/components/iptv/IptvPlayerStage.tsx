@@ -198,7 +198,6 @@ export function IptvPlayerStage({
   const [gestureOsd, setGestureOsd] = useState("");
   const [stageWidth, setStageWidth] = useState(360);
   const gestureTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const lastTapRef = useRef<{ time: number; side: "left" | "right" } | null>(null);
   const gestureStartBrightnessRef = useRef(settings.playerBrightness ?? 1);
   const lastSwipeDeltaRef = useRef(0);
 
@@ -298,28 +297,6 @@ export function IptvPlayerStage({
             ctx.onAdjustVolume(diff * 0.1);
             showGestureOsd(`🔊 ${Math.max(0, Math.min(100, ctx.volumePercent + diff * 10))}%`);
           }
-        }
-      },
-      onPanResponderRelease: (evt, gs) => {
-        const ctx = gestureCtxRef.current;
-        if (Math.abs(gs.dx) < 8 && Math.abs(gs.dy) < 8 && ctx.isPlayerFullscreen) {
-          const now = Date.now();
-          const side = evt.nativeEvent.locationX < ctx.stageWidth / 2 ? "left" : "right";
-          if (
-            ctx.canSeek &&
-            ctx.onSeekBy &&
-            lastTapRef.current &&
-            now - lastTapRef.current.time < 280 &&
-            lastTapRef.current.side === side
-          ) {
-            lastTapRef.current = null;
-            const delta = side === "left" ? -10 : 10;
-            ctx.onSeekBy(delta);
-            showGestureOsd(delta < 0 ? "↶ 10s" : "10s ↷");
-            return;
-          }
-          lastTapRef.current = { time: now, side };
-          ctx.setShowTvOverlayControls(!ctx.showTvOverlayControls);
         }
       },
     });

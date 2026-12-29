@@ -1,8 +1,8 @@
 diff --git a/node_modules/react-native-audio-api/android/src/main/cpp/audioapi/android/core/AndroidAudioPlayer.cpp b/node_modules/react-native-audio-api/android/src/main/cpp/audioapi/android/core/AndroidAudioPlayer.cpp
-index 7680f1f..4481e41 100644
+index 7680f1f..f36f7e2 100644
 --- a/node_modules/react-native-audio-api/android/src/main/cpp/audioapi/android/core/AndroidAudioPlayer.cpp
 +++ b/node_modules/react-native-audio-api/android/src/main/cpp/audioapi/android/core/AndroidAudioPlayer.cpp
-@@ -9,6 +9,7 @@
+@@ -9,9 +9,11 @@
  #include <jni.h>
  
  #include <algorithm>
@@ -10,8 +10,16 @@ index 7680f1f..4481e41 100644
  #include <cstddef>
  #include <memory>
  #include <mutex>
-@@ -54,7 +55,14 @@ AndroidAudioPlayer::AndroidAudioPlayer(
- bool AndroidAudioPlayer::openAudioStreamLocked() {
++#include <thread>
+ #include <utility>
+ 
+ namespace audioapi {
+@@ -51,10 +53,21 @@ AndroidAudioPlayer::AndroidAudioPlayer(
+           latencyHint),
+       outputProfile_(outputProfile) {}
+ 
+-bool AndroidAudioPlayer::openAudioStreamLocked() {
++bool AndroidAudioPlayer::openAudioStreamLocked(oboe::AudioApi audioApi) {
    AudioStreamBuilder builder;
  
 -  builder.setSharingMode(SharingMode::Exclusive)
@@ -22,11 +30,15 @@ index 7680f1f..4481e41 100644
 +      ? SharingMode::Exclusive
 +      : SharingMode::Shared;
 +
++  if (audioApi != oboe::AudioApi::Unspecified) {
++    builder.setAudioApi(audioApi);
++  }
++
 +  builder.setSharingMode(sharingMode)
        ->setFormat(AudioFormat::Float)
        ->setFormatConversionAllowed(true)
        ->setPerformanceMode(performanceModeFor(latencyHint_))
-@@ -67,6 +75,8 @@ bool AndroidAudioPlayer::openAudioStreamLocked() {
+@@ -67,6 +80,8 @@ bool AndroidAudioPlayer::openAudioStreamLocked() {
  
    if (outputProfile_ == AndroidOutputProfile::VoiceCommunication) {
      builder.setUsage(Usage::VoiceCommunication)->setContentType(ContentType::Speech);
@@ -35,12 +47,38 @@ index 7680f1f..4481e41 100644
    }
  
    auto result = builder.openStream(mStream_);
-@@ -88,12 +98,71 @@ bool AndroidAudioPlayer::rebuildStreamLocked() {
-   return openAudioStreamLocked();
+@@ -83,17 +98,128 @@ bool AndroidAudioPlayer::openAudioStreamLocked() {
+   return true;
+ }
+ 
+-bool AndroidAudioPlayer::rebuildStreamLocked() {
++bool AndroidAudioPlayer::rebuildStreamLocked(oboe::AudioApi audioApi) {
+   cleanupLocked();
+-  return openAudioStreamLocked();
++  return openAudioStreamLocked(audioApi);
  }
  
 -bool AndroidAudioPlayer::startStreamLocked() {
 -  const bool started = mStream_ != nullptr && mStream_->requestStart() == oboe::Result::OK;
++bool AndroidAudioPlayer::waitForFirstCallbackLocked(int64_t timeoutMillis) {
++  if (mStream_ == nullptr) {
++    return false;
++  }
++
++  const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeoutMillis);
++  while (std::chrono::steady_clock::now() < deadline) {
++    if (lastCallbackFrameCount_.load(std::memory_order_acquire) > 0) {
++      return true;
++    }
++    if (mStream_->getState() != oboe::StreamState::Started) {
++      return false;
++    }
++    std::this_thread::sleep_for(std::chrono::milliseconds(5));
++  }
++
++  return lastCallbackFrameCount_.load(std::memory_order_acquire) > 0;
++}
++
 +bool AndroidAudioPlayer::waitForStreamStartedLocked(int64_t timeoutNanos) {
 +  if (mStream_ == nullptr) {
 +    isRunning_.store(false, std::memory_order_release);
@@ -88,13 +126,24 @@ index 7680f1f..4481e41 100644
 +
 +  if (currentState == oboe::StreamState::Started) {
 +    isRunning_.store(true, std::memory_order_release);
-+    return true;
++    if (lastCallbackFrameCount_.load(std::memory_order_acquire) > 0 ||
++        waitForFirstCallbackLocked(250)) {
++      return true;
++    }
++    isRunning_.store(false, std::memory_order_release);
++    return false;
 +  }
 +
 +  if (currentState == oboe::StreamState::Starting) {
 +    isRunning_.store(true, std::memory_order_release);
-+    return waitForStreamStartedLocked(kStartTimeoutNanos);
++    if (waitForStreamStartedLocked(kStartTimeoutNanos) && waitForFirstCallbackLocked(250)) {
++      return true;
++    }
++    isRunning_.store(false, std::memory_order_release);
++    return false;
 +  }
++
++  lastCallbackFrameCount_.store(0, std::memory_order_release);
 +
 +  if (mStream_->requestStart() != oboe::Result::OK) {
 +    isRunning_.store(false, std::memory_order_release);
@@ -103,21 +152,75 @@ index 7680f1f..4481e41 100644
 +
 +  // Publish running before waiting so early callbacks render audio instead of zeros.
 +  isRunning_.store(true, std::memory_order_release);
-+  return waitForStreamStartedLocked(kStartTimeoutNanos);
++  if (!waitForStreamStartedLocked(kStartTimeoutNanos) || !waitForFirstCallbackLocked(250)) {
++    isRunning_.store(false, std::memory_order_release);
++    return false;
++  }
++  return true;
++}
++
++bool AndroidAudioPlayer::startWithRecoveryLocked() {
++  if (startStreamLocked()) {
++    return true;
++  }
++
++  const bool wasAAudio =
++      mStream_ != nullptr && mStream_->getAudioApi() == oboe::AudioApi::AAudio;
++  if (rebuildStreamLocked(oboe::AudioApi::Unspecified) && startStreamLocked()) {
++    return true;
++  }
++
++  if (wasAAudio && rebuildStreamLocked(oboe::AudioApi::OpenSLES) && startStreamLocked()) {
++    return true;
++  }
++
++  return false;
 +}
 +
  bool AndroidAudioPlayer::start() {
    std::scoped_lock lock(streamMutex_);
  
+@@ -101,7 +227,7 @@ bool AndroidAudioPlayer::start() {
+     return false;
+   }
+ 
+-  return startStreamLocked();
++  return startWithRecoveryLocked();
+ }
+ 
+ void AndroidAudioPlayer::stop() {
+@@ -124,14 +250,7 @@ bool AndroidAudioPlayer::resume() {
+     return false;
+   }
+ 
+-  if (startStreamLocked()) {
+-    return true;
+-  }
+-
+-  // Oboe reports a disconnect only through the callback thread, which a paused
+-  // stream does not have. Thus it is impossible to observe, such a change.
+-  // Because of that we attempt to rebuild the stream and start it again, and if that fails, we return false.
+-  return rebuildStreamLocked() && startStreamLocked();
++  return startWithRecoveryLocked();
+ }
+ 
+ void AndroidAudioPlayer::suspend() {
 diff --git a/node_modules/react-native-audio-api/android/src/main/cpp/audioapi/android/core/AndroidAudioPlayer.h b/node_modules/react-native-audio-api/android/src/main/cpp/audioapi/android/core/AndroidAudioPlayer.h
-index 2142735..d1b65d6 100644
+index 2142735..f7bf2eb 100644
 --- a/node_modules/react-native-audio-api/android/src/main/cpp/audioapi/android/core/AndroidAudioPlayer.h
 +++ b/node_modules/react-native-audio-api/android/src/main/cpp/audioapi/android/core/AndroidAudioPlayer.h
-@@ -65,6 +65,7 @@ class AndroidAudioPlayer : public AudioPlayer,
-   bool openAudioStreamLocked();
-   bool rebuildStreamLocked();
+@@ -62,9 +62,12 @@ class AndroidAudioPlayer : public AudioPlayer,
+   std::atomic<int32_t> lastCallbackFrameCount_{0};
+   AndroidOutputProfile outputProfile_;
+ 
+-  bool openAudioStreamLocked();
+-  bool rebuildStreamLocked();
++  bool openAudioStreamLocked(oboe::AudioApi audioApi = oboe::AudioApi::Unspecified);
++  bool rebuildStreamLocked(oboe::AudioApi audioApi = oboe::AudioApi::Unspecified);
    bool startStreamLocked();
++  bool startWithRecoveryLocked();
 +  bool waitForStreamStartedLocked(int64_t timeoutNanos);
++  bool waitForFirstCallbackLocked(int64_t timeoutMillis);
    void cleanupLocked();
    [[nodiscard]] bool isRunningLocked() const;
  };

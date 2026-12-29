@@ -192,25 +192,41 @@ export function useMusicAudioLoadAndError({
         if (!audioContext) {
           throw new Error('The audio processing context is unavailable.');
         }
+
+        const wireNativeSlotGraph = (
+          activeSpeed: number,
+          activeVolume: number,
+          activeReplayGain: boolean,
+          activeEq: EqualizerSettings,
+        ) => {
+          element.setPlaybackRate(activeSpeed);
+          element.setVolume(isActiveSlot ? activeVolume : 0);
+          try {
+            connectSlotToAudioGraph({
+              element,
+              slot,
+              isActiveSlot,
+              activeTrack: getCurrentTrack(),
+              incomingTrack: crossfade.getIncomingTrackSnapshot(),
+              replayGainEnabled: activeReplayGain,
+              eqSettings: activeEq,
+            });
+          } catch (eqError) {
+            setNotice(`Could not apply the equalizer: ${errorMessage(eqError)}`);
+          }
+        };
+
+        const shouldStartNow = isActiveSlot
+          ? shouldStartPlayback && getCurrentTrackId() === trackId
+          : crossfade.isCrossfadeIncomingActive();
+
+        if (!shouldStartNow) {
+          wireNativeSlotGraph(speed, volume, replayGain, getEqualizerSettings());
+          return;
+        }
+
         element.setPlaybackRate(speed);
         element.setVolume(isActiveSlot ? volume : 0);
-
-        connectSlotToAudioGraph({
-          element,
-          slot,
-          isActiveSlot,
-          activeTrack: getCurrentTrack(),
-          incomingTrack: crossfade.getIncomingTrackSnapshot(),
-          replayGainEnabled: replayGain,
-          eqSettings: getEqualizerSettings(),
-        });
-
-        if (isActiveSlot && (!shouldStartPlayback || getCurrentTrackId() !== trackId)) {
-          return;
-        }
-        if (!isActiveSlot && !crossfade.isCrossfadeIncomingActive()) {
-          return;
-        }
 
         void (async () => {
           if (isActiveSlot && (!shouldStartPlayback || getCurrentTrackId() !== trackId)) return;
@@ -226,6 +242,14 @@ export function useMusicAudioLoadAndError({
                 (isActiveSlot && getCurrentTrackId() !== trackId) ||
                 (!isActiveSlot && !crossfade.isCrossfadeIncomingActive()),
               startPlayback: () => {
+                // Wire the MediaElementAudioSourceNode and EQ graph only after AudioContext
+                // has started its native driver so cold-launch playback matches warm slots.
+                wireNativeSlotGraph(
+                  getPlaybackSpeed(),
+                  getPlayerVolume(),
+                  getReplayGainEnabled(),
+                  getEqualizerSettings(),
+                );
                 if (isActiveSlot) {
                   element.play();
                   updateNotification(

@@ -8,6 +8,7 @@ import { createMusicStyles } from '../../styles/music/musicStyles';
 import { EQUALIZER_PRESETS, type EqualizerSettings } from '../../types/equalizer';
 import { type Track } from '../../types/music';
 import { effectiveTrackVolume } from '../../utils/music/importHelpers';
+import { useAppUpdate } from '../useAppUpdate';
 import { useMusicAiSync } from './useMusicAiSync';
 import { useMusicAudioGraph } from './useMusicAudioGraph';
 import { useMusicBackHandler } from './useMusicBackHandler';
@@ -445,6 +446,8 @@ export function useMusicAppController() {
     setNotice,
   });
 
+  const appUpdate = useAppUpdate({ setNotice });
+
   useEffect(() => {
     reconcileQueueBridgeRef.current = engine.reconcileQueueIds;
     sleepExpireBridgeRef.current = engine.handleSleepTimerExpirePlayback;
@@ -694,6 +697,7 @@ export function useMusicAppController() {
     trackCrud,
     playlistsAndBatch,
     backupAndAnalytics,
+    appUpdate,
     changeEqualizerSettings,
     applyRecommendedAiEq,
     playSimilarRadio,

@@ -2,6 +2,7 @@ import React from 'react';
 import { Platform, ScrollView, Text, View } from 'react-native';
 import { type PlayerThemeId } from '../../constants/music';
 import { type ThemeColors, type ThemeMode } from '../../constants/theme';
+import { type UseAppUpdateResult } from '../../hooks/useAppUpdate';
 import { type MusicStyles } from '../../styles/music/musicStyles';
 import { type Track } from '../../types/music';
 import { supportsAndroidCommunicationDeviceRouting } from '../../utils/platformCompat';
@@ -10,6 +11,7 @@ import Pressable from '../common/TVFocusablePressable';
 import { IptvMiniPlayerBar, type IptvMiniState } from './IptvMiniPlayerBar';
 import { MusicSettingsAnalyticsSection } from './MusicSettingsAnalyticsSection';
 import { MusicSettingsImportCard } from './MusicSettingsImportCard';
+import { MusicSettingsUpdateCard } from './MusicSettingsUpdateCard';
 
 interface MusicSettingsViewProps {
   theme: ThemeMode;
@@ -92,6 +94,7 @@ interface MusicSettingsViewProps {
   onChooseDropFolder: () => void;
   onTriggerManualDropFolderScan: () => void;
   onResetIgnoredDropSources: () => void;
+  appUpdate: UseAppUpdateResult;
 }
 
 export function MusicSettingsView({
@@ -175,6 +178,7 @@ export function MusicSettingsView({
   onChooseDropFolder,
   onTriggerManualDropFolderScan,
   onResetIgnoredDropSources,
+  appUpdate,
 }: MusicSettingsViewProps) {
   return (
     <ScrollView
@@ -618,6 +622,12 @@ export function MusicSettingsView({
         onChooseDropFolder={onChooseDropFolder}
         onTriggerManualDropFolderScan={onTriggerManualDropFolderScan}
         onResetIgnoredDropSources={onResetIgnoredDropSources}
+      />
+      <MusicSettingsUpdateCard
+        isLightTheme={isLightTheme}
+        colors={colors}
+        styles={styles}
+        appUpdate={appUpdate}
       />
     </ScrollView>
   );

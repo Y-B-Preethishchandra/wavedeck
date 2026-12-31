@@ -55,6 +55,7 @@ export function MusicWorkspace({ c }: MusicWorkspaceProps) {
     trackCrud,
     playlistsAndBatch,
     backupAndAnalytics,
+    appUpdate,
     openPlayer,
   } = c;
 
@@ -233,6 +234,7 @@ export function MusicWorkspace({ c }: MusicWorkspaceProps) {
               onChooseDropFolder={() => void dropFolder.chooseDropFolder()}
               onTriggerManualDropFolderScan={dropFolder.triggerManualDropFolderScan}
               onResetIgnoredDropSources={dropFolder.resetIgnoredDropSources}
+              appUpdate={appUpdate}
             />
           ) : (
             <LibraryView

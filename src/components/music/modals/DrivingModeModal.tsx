@@ -1,11 +1,13 @@
 import React, { useEffect, useRef, useState, type ComponentRef } from 'react';
 import { Modal, Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { type ThemeColors } from '../../../constants/theme';
+import { THEME_COLORS, type ThemeColors } from '../../../constants/theme';
 import { type MusicStyles } from '../../../styles/music/musicStyles';
 import { type Playlist, type Track } from '../../../types/music';
 import { formatTime } from '../../../utils/music/musicUtils';
+import { inferNotificationTone } from '../../../utils/notificationTone';
 import GlassSurface, { GlassAmbientBackdrop } from '../../common/GlassSurface';
+import { InAppNotificationHost } from '../../common/InAppNotification';
 import Pressable from '../../common/TVFocusablePressable';
 
 interface DrivingModeModalProps {
@@ -24,6 +26,9 @@ interface DrivingModeModalProps {
   onToggleFavorite: () => void;
   onShuffleLibrary: () => void;
   onPlayPlaylist: (playlist: Playlist) => void;
+  notice?: string;
+  onClearNotice?: () => void;
+  reduceMotion?: boolean;
 }
 
 export function DrivingModeModal({
@@ -42,6 +47,9 @@ export function DrivingModeModal({
   onToggleFavorite,
   onShuffleLibrary,
   onPlayPlaylist,
+  notice = '',
+  onClearNotice,
+  reduceMotion = false,
 }: DrivingModeModalProps) {
   const [wakeLockActive, setWakeLockActive] = useState(false);
   const drivingBackdropRef = useRef<ComponentRef<typeof View> | null>(null);
@@ -267,6 +275,32 @@ export function DrivingModeModal({
             ))}
           </ScrollView>
         </View>
+        {onClearNotice && (
+          <InAppNotificationHost
+            blurTarget={drivingBackdropRef}
+            colors={{
+              ...THEME_COLORS.dark,
+              accent: colors.accent,
+              selectedSurface: colors.selectedSurface,
+              selectedBorder: colors.selectedBorder,
+            }}
+            isLightTheme={false}
+            items={
+              notice
+                ? [
+                    {
+                      key: 'driving-notice',
+                      message: notice,
+                      tone: inferNotificationTone(notice),
+                      onDismiss: onClearNotice,
+                    },
+                  ]
+                : []
+            }
+            reduceMotion={reduceMotion}
+            topOffset={10}
+          />
+        )}
       </SafeAreaView>
     </Modal>
   );

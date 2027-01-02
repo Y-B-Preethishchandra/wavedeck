@@ -1,13 +1,14 @@
 import React, { useMemo, useRef, type ComponentRef } from 'react';
 import { BlurTargetView } from 'expo-blur';
-import { View } from 'react-native';
+import { StyleSheet, View } from 'react-native';
 import { BROWSE_MENU_MODES } from '../../constants/music';
 import { getPlayerThemePalette } from '../../constants/theme';
 import { type MusicAppController } from '../../hooks/music/useMusicAppController';
 import { type Track } from '../../types/music';
 import { evaluateSmartPlaylist } from '../../utils/music/smartPlaylists';
+import { inferNotificationTone } from '../../utils/notificationTone';
 import { BottomDock } from '../common/BottomDock';
-import { GlassAmbientBackdrop } from '../common/GlassSurface';
+import { InAppNotificationHost } from '../common/InAppNotification';
 import IPTVScreen from '../iptv/IPTVScreen';
 import { AudioHost } from './AudioHost';
 import { IptvMiniPlayerBar } from './IptvMiniPlayerBar';
@@ -27,6 +28,10 @@ export function MusicWorkspace({ c }: MusicWorkspaceProps) {
     setNotice,
     isSettingsOpen,
     setIsSettingsOpen,
+    isPlayerOpen,
+    isQueueOpen,
+    isEqualizerOpen,
+    isDrivingModeOpen,
     setIsDrivingModeOpen,
     isIptvTab,
     setIsIptvTab,
@@ -61,7 +66,6 @@ export function MusicWorkspace({ c }: MusicWorkspaceProps) {
     openPlayer,
   } = c;
 
-  const ambientBlurTarget = useRef<ComponentRef<typeof View> | null>(null);
   const iptvBlurTarget = useRef<ComponentRef<typeof View> | null>(null);
 
   const playerPalette = useMemo(
@@ -71,12 +75,6 @@ export function MusicWorkspace({ c }: MusicWorkspaceProps) {
 
   return (
     <>
-      <GlassAmbientBackdrop
-        targetRef={ambientBlurTarget}
-        backgroundColor={colors.background}
-        primaryGlowColor={playerPalette.ambientTint}
-        secondaryGlowColor={colors.selectedSurface}
-      />
       {engine.currentTrack && (
         <AudioHost
           track={engine.currentTrack}
@@ -103,6 +101,7 @@ export function MusicWorkspace({ c }: MusicWorkspaceProps) {
           ref={iptvBlurTarget}
           style={[
             styles.libraryBlurTarget,
+            { backgroundColor: colors.background },
             !isIptvTab &&
               (iptvMiniState?.keepPlayingAcrossTabs
                 ? styles.backgroundActiveTab
@@ -143,11 +142,46 @@ export function MusicWorkspace({ c }: MusicWorkspaceProps) {
       {(!isTvDevice || isSettingsOpen) && (
         <BlurTargetView
           ref={libraryBlurTarget}
-          style={[styles.libraryBlurTarget, isIptvTab && styles.hiddenTab]}
+          style={[
+            styles.libraryBlurTarget,
+            { backgroundColor: colors.background, overflow: 'hidden' },
+            isIptvTab && styles.hiddenTab,
+          ]}
         >
+          <View
+            pointerEvents="none"
+            style={[
+              StyleSheet.absoluteFill,
+              { overflow: 'hidden' },
+            ]}
+          >
+            <View
+              style={{
+                position: 'absolute',
+                top: -120,
+                right: -80,
+                width: 340,
+                height: 340,
+                borderRadius: 170,
+                backgroundColor: playerPalette.ambientTint,
+                opacity: 0.7,
+              }}
+            />
+            <View
+              style={{
+                position: 'absolute',
+                bottom: -140,
+                left: -90,
+                width: 320,
+                height: 320,
+                borderRadius: 160,
+                backgroundColor: colors.selectedSurface,
+                opacity: 0.5,
+              }}
+            />
+          </View>
           {isSettingsOpen ? (
             <MusicSettingsView
-              ambientBlurTarget={ambientBlurTarget}
               theme={persistence.theme}
               isLightTheme={isLightTheme}
               themeReady={persistence.themeReady}
@@ -159,7 +193,6 @@ export function MusicWorkspace({ c }: MusicWorkspaceProps) {
               }
               colors={colors}
               styles={styles}
-              notice={notice}
               iptvMiniState={iptvMiniState}
               gaplessPlayback={prefs.gaplessPlayback}
               replayGainEnabled={prefs.replayGainEnabled}
@@ -204,7 +237,6 @@ export function MusicWorkspace({ c }: MusicWorkspaceProps) {
               onIptvTogglePlayPause={toggleIptvPlayPause}
               onIptvToggleKeepAcrossTabs={toggleIptvKeepAcrossTabs}
               onIptvStopPlayback={stopIptvPlayback}
-              onClearNotice={() => setNotice('')}
               onToggleTheme={() => persistence.setTheme(isLightTheme ? 'dark' : 'light')}
               onToggleGaplessPlayback={() => prefs.setGaplessPlayback((value) => !value)}
               onToggleReplayGain={() => prefs.setReplayGainEnabled((value) => !value)}
@@ -256,7 +288,6 @@ export function MusicWorkspace({ c }: MusicWorkspaceProps) {
             />
           ) : (
             <LibraryView
-              ambientBlurTarget={ambientBlurTarget}
               libraryItems={libraryView.libraryItems}
               alphaIndexEntries={libraryView.alphaIndexEntries}
               tracks={persistence.tracks}
@@ -289,7 +320,6 @@ export function MusicWorkspace({ c }: MusicWorkspaceProps) {
                 (isBrowseMenuOpen ? 260 : 0) +
                 insets.bottom
               }
-              notice={notice}
               colors={{ muted: colors.muted, accent: colors.accent }}
               isLightTheme={isLightTheme}
               styles={styles}
@@ -344,7 +374,6 @@ export function MusicWorkspace({ c }: MusicWorkspaceProps) {
               }
               onSearchChange={libraryView.setSearch}
               onAdvancedFilterChange={libraryView.setAdvancedFilter}
-              onClearNotice={() => setNotice('')}
               onStartSelection={playlistsAndBatch.startSelectionForTrack}
               onToggleTrackSelected={playlistsAndBatch.toggleTrackSelected}
               onPlayTrack={(track) => engine.playTrack(track, libraryView.sortedTracks)}
@@ -393,6 +422,32 @@ export function MusicWorkspace({ c }: MusicWorkspaceProps) {
           )}
         </BlurTargetView>
       )}
+
+      {!isIptvTab &&
+        !isPlayerOpen &&
+        !isQueueOpen &&
+        !isEqualizerOpen &&
+        !isDrivingModeOpen && (
+          <InAppNotificationHost
+            blurTarget={libraryBlurTarget}
+            colors={playerPalette}
+            isLightTheme={isLightTheme}
+            items={
+              notice
+                ? [
+                    {
+                      key: 'music-notice',
+                      message: notice,
+                      tone: inferNotificationTone(notice),
+                      onDismiss: () => setNotice(''),
+                    },
+                  ]
+                : []
+            }
+            reduceMotion={prefs.reduceMotion}
+            topOffset={10}
+          />
+        )}
 
       {!isTvDevice && iptvMiniState && !isIptvTab && (
         <IptvMiniPlayerBar

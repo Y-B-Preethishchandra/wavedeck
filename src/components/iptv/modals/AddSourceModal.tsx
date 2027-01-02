@@ -102,7 +102,10 @@ export function AddSourceModal({
     >
       <BlurTargetView
         ref={backdropRef}
-        style={[StyleSheet.absoluteFill, { backgroundColor: "rgba(1, 5, 9, 0.72)" }]}
+        style={[
+          StyleSheet.absoluteFill,
+          { backgroundColor: isLightTheme ? "rgba(232, 234, 226, 0.76)" : "rgba(1, 5, 9, 0.72)" },
+        ]}
       >
         <View
           pointerEvents="none"
@@ -135,8 +138,8 @@ export function AddSourceModal({
               {
                 padding: 0,
                 backgroundColor: isLightTheme
-                  ? "rgba(255,255,255,0.78)"
-                  : "rgba(18,20,18,0.74)",
+                  ? "rgba(255,255,255,0.94)"
+                  : "rgba(18,20,18,0.84)",
               },
             ]}
             contentStyle={{ padding: 24 }}

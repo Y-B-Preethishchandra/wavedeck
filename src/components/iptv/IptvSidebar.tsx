@@ -55,7 +55,14 @@ export function IptvSidebar({
       blurTarget={ambientBlurTarget}
       light={isLightTheme}
       intensity={30}
-      style={[styles.sidebar, isCompact && styles.sidebarCompact, { padding: 0, backgroundColor: "transparent" }]}
+      style={[
+        styles.sidebar,
+        isCompact && styles.sidebarCompact,
+        {
+          padding: 0,
+          backgroundColor: isLightTheme ? "rgba(255,255,255,0.88)" : "rgba(255,255,255,0.06)",
+        },
+      ]}
       contentStyle={{ padding: isCompact ? 18 : 20 }}
     >
       <View style={styles.sidebarHeader}>

@@ -244,7 +244,7 @@ export const THEME_COLORS: Record<ThemeMode, ThemeColors> = {
     background: '#F5F5EF',
     surface: '#FFFFFF',
     surfaceRaised: '#E8E9E1',
-    ink: '#212518',
+    ink: '#FFFFFF',
     primaryText: '#20231B',
     secondaryText: '#56594F',
     muted: '#777A70',

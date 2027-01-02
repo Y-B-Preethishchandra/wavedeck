@@ -136,8 +136,14 @@ export function GlassSheetFrame({
   const backdropRef = useRef<ComponentRef<typeof View> | null>(null);
 
   return (
-    <View style={backdropStyle}>
-      <BlurTargetView ref={backdropRef} style={StyleSheet.absoluteFill}>
+    <View style={[backdropStyle, { backgroundColor: 'transparent' }]}>
+      <BlurTargetView
+        ref={backdropRef}
+        style={[
+          StyleSheet.absoluteFill,
+          light ? styles.modalBackdropLight : styles.modalBackdropDark,
+        ]}
+      >
         {accentGlowColor ? (
           <View
             pointerEvents="none"
@@ -183,8 +189,8 @@ const styles = StyleSheet.create({
     borderColor: 'rgba(255,255,255,0.14)',
   },
   surfaceLight: {
-    backgroundColor: 'rgba(255,255,255,0.62)',
-    borderColor: 'rgba(32,35,27,0.12)',
+    backgroundColor: 'rgba(255,255,255,0.82)',
+    borderColor: 'rgba(32,35,27,0.14)',
   },
   tint: {
     ...StyleSheet.absoluteFill,
@@ -193,7 +199,7 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(22,24,20,0.34)',
   },
   tintLight: {
-    backgroundColor: 'rgba(250,250,246,0.24)',
+    backgroundColor: 'rgba(255,255,255,0.34)',
   },
   highlight: {
     position: 'absolute',
@@ -255,10 +261,16 @@ const styles = StyleSheet.create({
     borderRadius: 150,
     opacity: 0.45,
   },
+  modalBackdropDark: {
+    backgroundColor: 'rgba(4, 7, 10, 0.72)',
+  },
+  modalBackdropLight: {
+    backgroundColor: 'rgba(232, 234, 226, 0.72)',
+  },
   sheetGlassOverrideDark: {
-    backgroundColor: 'rgba(18,20,18,0.74)',
+    backgroundColor: 'rgba(18,20,18,0.84)',
   },
   sheetGlassOverrideLight: {
-    backgroundColor: 'rgba(255,255,255,0.78)',
+    backgroundColor: 'rgba(255,255,255,0.94)',
   },
 });

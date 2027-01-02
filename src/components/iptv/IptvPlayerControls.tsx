@@ -146,7 +146,13 @@ export function IptvPlayerControls({
       blurTarget={ambientBlurTarget}
       light={isLightTheme}
       intensity={30}
-      style={[styles.playerControls, { padding: 0, backgroundColor: "transparent" }]}
+      style={[
+        styles.playerControls,
+        {
+          padding: 0,
+          backgroundColor: isLightTheme ? "rgba(255,255,255,0.88)" : "rgba(255,255,255,0.06)",
+        },
+      ]}
       contentStyle={{ padding: 10 }}
     >
       {Platform.OS !== "web" && !isTvDevice ? (

@@ -50,6 +50,10 @@ export interface UseAppUpdateResult {
 const ANDROID_APK_MIME_TYPE = 'application/vnd.android.package-archive';
 
 function resolveCurrentAppVersion(): string {
+  const releaseTag = process.env.EXPO_PUBLIC_RELEASE_TAG;
+  if (typeof releaseTag === 'string' && releaseTag.trim().length > 0) {
+    return normalizeVersionTag(releaseTag);
+  }
   const expoVersion = Constants.expoConfig?.version;
   if (typeof expoVersion === 'string' && expoVersion.trim().length > 0) {
     return normalizeVersionTag(expoVersion);

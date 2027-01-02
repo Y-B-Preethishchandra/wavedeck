@@ -15,6 +15,7 @@ function MusicPlayer() {
   const c = useMusicAppController();
   const {
     playerArtworkSize,
+    notice,
     setNotice,
     isPlayerOpen,
     setIsPlayerOpen,
@@ -212,6 +213,8 @@ function MusicPlayer() {
             : undefined
         }
         onNotice={setNotice}
+        notice={notice}
+        onClearNotice={() => setNotice('')}
       />
 
       <MusicModals
@@ -219,6 +222,9 @@ function MusicPlayer() {
         styles={styles}
         isLightTheme={isLightTheme}
         playerTheme={prefs.playerTheme}
+        notice={notice}
+        onClearNotice={() => setNotice('')}
+        reduceMotion={prefs.reduceMotion}
         tracks={persistence.tracks}
         playlists={persistence.playlists}
         playlistsReady={persistence.playlistsReady}

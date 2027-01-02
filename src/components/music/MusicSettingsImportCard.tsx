@@ -9,7 +9,6 @@ import Pressable from '../common/TVFocusablePressable';
 
 interface MusicSettingsImportCardProps {
   ambientBlurTarget?: RefObject<ComponentRef<typeof View> | null>;
-  notice: string;
   isLightTheme: boolean;
   isImporting: boolean;
   isLoading: boolean;
@@ -40,7 +39,6 @@ function getDirectoryDisplayName(uri: string): string {
 
 export function MusicSettingsImportCard({
   ambientBlurTarget,
-  notice,
   isLightTheme,
   isImporting,
   isLoading,
@@ -74,11 +72,6 @@ export function MusicSettingsImportCard({
       <Text style={styles.settingDescription}>
         Add songs and folders to your library.
       </Text>
-      {notice.length > 0 && (
-        <Text accessibilityRole="alert" style={styles.addMenuStatus}>
-          {notice}
-        </Text>
-      )}
       <Pressable
         accessibilityRole="button"
         accessibilityLabel="Add music from files"

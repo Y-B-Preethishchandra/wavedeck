@@ -769,6 +769,7 @@ export function IptvPlayerStage({
       {selectedChannel && isPlayerFullscreen && fullscreenDrawerOpen && surfChannels && onSelectChannel ? (
         <GlassSurface
           blurTarget={stageBlurTarget}
+          light={isLightTheme}
           intensity={58}
           style={{
             position: "absolute",
@@ -776,7 +777,7 @@ export function IptvPlayerStage({
             bottom: 0,
             left: 0,
             width: 280,
-            backgroundColor: "rgba(6, 10, 15, 0.70)",
+            backgroundColor: isLightTheme ? "rgba(255, 255, 255, 0.94)" : "rgba(6, 10, 15, 0.78)",
             borderWidth: 0,
             borderRightWidth: 1,
             zIndex: 20,
@@ -784,7 +785,9 @@ export function IptvPlayerStage({
           contentStyle={{ flex: 1, padding: 12 }}
         >
           <View style={styles.modalHeading}>
-            <Text style={styles.tvHudTitle}>Quick Channels</Text>
+            <Text style={[styles.tvHudTitle, { color: isLightTheme ? "#20231B" : "#FFFFFF" }]}>
+              Quick Channels
+            </Text>
             <Pressable
               accessibilityRole="button"
               accessibilityLabel="Close fullscreen channel drawer"

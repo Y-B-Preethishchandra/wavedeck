@@ -68,7 +68,6 @@ interface LibraryViewProps {
   isLoading: boolean;
   isBrowseMenuOpen: boolean;
   bottomPadding: number;
-  notice: string;
   colors: Pick<ThemeColors, 'muted' | 'accent'>;
   isLightTheme: boolean;
   styles: MusicStyles;
@@ -93,7 +92,6 @@ interface LibraryViewProps {
   onSortDirectionChange: () => void;
   onSearchChange: (text: string) => void;
   onAdvancedFilterChange: (filter: AdvancedFilterMode) => void;
-  onClearNotice: () => void;
   onStartSelection: (trackId: string) => void;
   onToggleTrackSelected: (trackId: string) => void;
   onPlayTrack: (track: Track) => void;
@@ -148,7 +146,6 @@ export function LibraryView({
   playlistsReady,
   isLoading,
   bottomPadding,
-  notice,
   colors,
   isLightTheme,
   styles,
@@ -173,7 +170,6 @@ export function LibraryView({
   onSortDirectionChange,
   onSearchChange,
   onAdvancedFilterChange,
-  onClearNotice,
   onStartSelection,
   onToggleTrackSelected,
   onPlayTrack,
@@ -258,7 +254,6 @@ export function LibraryView({
         advancedFilter={advancedFilter}
         playlistsReady={playlistsReady}
         sortedTracksEmpty={sortedTracks.length === 0}
-        notice={notice}
         colors={colors}
         isLight={isLightTheme}
         styles={styles}
@@ -274,7 +269,6 @@ export function LibraryView({
         onSortDirectionChange={onSortDirectionChange}
         onSearchChange={onSearchChange}
         onAdvancedFilterChange={onAdvancedFilterChange}
-        onClearNotice={onClearNotice}
       />
       {browseMode === 'recent' && onRecentViewModeChange && (
         <View style={[styles.filterChips, { marginBottom: 4 }]}>

@@ -20,18 +20,28 @@ test('normalizeVersionTag and parseSemVer handle standard and prefixed versions'
     minor: 2,
     patch: 3,
     prerelease: [],
+    buildNumber: 0,
   });
   assert.deepEqual(parseSemVer('1.4'), {
     major: 1,
     minor: 4,
     patch: 0,
     prerelease: [],
+    buildNumber: 0,
+  });
+  assert.deepEqual(parseSemVer('v1.0.0-build.4'), {
+    major: 1,
+    minor: 0,
+    patch: 0,
+    prerelease: [],
+    buildNumber: 4,
   });
   assert.deepEqual(parseSemVer('v2.1.0-rc.2+build.99'), {
     major: 2,
     minor: 1,
     patch: 0,
     prerelease: ['rc', '2'],
+    buildNumber: 99,
   });
   assert.equal(parseSemVer(''), null);
   assert.equal(parseSemVer('v1.2.3.4'), null);
@@ -50,6 +60,14 @@ test('compareVersions compares semantic versions and prereleases accurately', ()
   assert.equal(compareVersions('1.0.0-beta.1', '1.0.0'), -1);
   assert.equal(compareVersions('1.0.0-beta.2', '1.0.0-beta.10'), -1);
   assert.equal(compareVersions('1.0.1-alpha.1', '1.0.0'), 1);
+
+  // CI -build.<N> post-release build increments
+  assert.equal(compareVersions('v1.0.0-build.4', '1.0.0'), 1);
+  assert.equal(compareVersions('v1.0.0-build.4', 'v1.0.0-build.3'), 1);
+  assert.equal(compareVersions('v1.0.0-build.10', 'v1.0.0-build.4'), 1);
+  assert.equal(compareVersions('v1.0.0-build.4', 'v1.0.0-build.4'), 0);
+  assert.equal(compareVersions('v1.0.1', 'v1.0.0-build.4'), 1);
+  assert.equal(compareVersions('v1.0.0-beta.1', '1.0.0-build.4'), -1);
 });
 
 test('selectReleaseAssetForPlatform chooses APK for Android and IPA for iOS', () => {
@@ -187,6 +205,45 @@ test('checkForGitHubUpdate detects newer release, up-to-date state, and HTTP err
     fetchImpl: mockFetchOk,
   });
   assert.equal(upToDate.status, 'upToDate');
+
+  const mockFetchBuildTag = (async () =>
+    ({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        ...releaseJson,
+        tag_name: 'v1.0.0-build.4',
+        name: 'WaveDeck v1.0.0-build.4',
+      }),
+    }) as Response) as typeof fetch;
+
+  const buildUpdateFromBase = await checkForGitHubUpdate('1.0.0', 'android', {
+    fetchImpl: mockFetchBuildTag,
+  });
+  assert.equal(buildUpdateFromBase.status, 'updateAvailable');
+  assert.equal(buildUpdateFromBase.asset?.name, 'WaveDeck.apk');
+
+  const buildUpdateFromPrevBuild = await checkForGitHubUpdate('1.0.0-build.3', 'android', {
+    fetchImpl: mockFetchBuildTag,
+  });
+  assert.equal(buildUpdateFromPrevBuild.status, 'updateAvailable');
+
+  const buildSameVersion = await checkForGitHubUpdate('1.0.0-build.4', 'android', {
+    fetchImpl: mockFetchBuildTag,
+  });
+  assert.equal(buildSameVersion.status, 'upToDate');
+
+  const mockFetchFallbackReleaseList = (async (url: string | URL | Request) => {
+    const urlStr = typeof url === 'string' ? url : url.toString();
+    if (urlStr.endsWith('/releases/latest')) {
+      return { ok: false, status: 404, json: async () => ({}) } as Response;
+    }
+    return { ok: true, status: 200, json: async () => [releaseJson] } as Response;
+  }) as typeof fetch;
+  const fallbackUpdate = await checkForGitHubUpdate('1.0.0', 'android', {
+    fetchImpl: mockFetchFallbackReleaseList,
+  });
+  assert.equal(fallbackUpdate.status, 'updateAvailable');
 
   const mockFetch404 = (async () =>
     ({

@@ -1,9 +1,11 @@
 import { useMemo, useState } from 'react';
-import { Modal, Pressable, Text, View } from 'react-native';
+import { Modal, Platform, Pressable, Text, View } from 'react-native';
 
 import { GlassSheetFrame } from '../../common/GlassSurface';
+import { InAppNotificationHost } from '../../common/InAppNotification';
 import { type PlayerThemeId } from '../../../constants/music';
 import { getPlayerThemePalette } from '../../../constants/theme';
+import { inferNotificationTone } from '../../../utils/notificationTone';
 import {
   EQUALIZER_BANDS,
   isEqualizerSettings,
@@ -28,6 +30,9 @@ export default function EqualizerSheet({
   onSaveCustomPreset,
   onRenameCustomPreset,
   onDeleteCustomPreset,
+  notice = '',
+  onClearNotice,
+  reduceMotion = false,
 }: {
   visible: boolean;
   settings: EqualizerSettings;
@@ -40,6 +45,9 @@ export default function EqualizerSheet({
   onSaveCustomPreset?: (name: string, routeName?: string) => void;
   onRenameCustomPreset?: (id: string, nextName: string) => void;
   onDeleteCustomPreset?: (id: string) => void;
+  notice?: string;
+  onClearNotice?: () => void;
+  reduceMotion?: boolean;
 }) {
   const [presetName, setPresetName] = useState('');
   const [bindToRoute, setBindToRoute] = useState(false);
@@ -52,9 +60,12 @@ export default function EqualizerSheet({
   const editingPresetId = visible && editingState.openSession ? editingState.id : null;
   const editingPresetName = visible && editingState.openSession ? editingState.name : '';
 
-  const COLORS = useMemo(() => {
-    const palette = getPlayerThemePalette(playerTheme, light ? 'light' : 'dark');
-    return {
+  const palette = useMemo(
+    () => getPlayerThemePalette(playerTheme, light ? 'light' : 'dark'),
+    [light, playerTheme],
+  );
+  const COLORS = useMemo(
+    () => ({
       raised: palette.surfaceRaised,
       text: palette.primaryText,
       secondary: palette.secondaryText,
@@ -67,8 +78,9 @@ export default function EqualizerSheet({
       selectedSurface: palette.selectedSurface,
       selectedBorder: palette.selectedBorder,
       backdrop: palette.backdrop,
-    };
-  }, [light, playerTheme]);
+    }),
+    [palette],
+  );
   const styles = useMemo(() => createEqualizerStyles(COLORS), [COLORS]);
 
   return (
@@ -78,6 +90,7 @@ export default function EqualizerSheet({
       transparent
       visible={visible}
     >
+      <View style={{ flex: 1 }}>
       <GlassSheetFrame
         accentGlowColor={COLORS.selectedSurface}
         backdropAccessible
@@ -161,6 +174,27 @@ export default function EqualizerSheet({
             <Text style={styles.doneText}>DONE</Text>
           </Pressable>
       </GlassSheetFrame>
+      {onClearNotice && (
+        <InAppNotificationHost
+          colors={palette}
+          isLightTheme={light}
+          items={
+            notice
+              ? [
+                  {
+                    key: 'eq-notice',
+                    message: notice,
+                    tone: inferNotificationTone(notice),
+                    onDismiss: onClearNotice,
+                  },
+                ]
+              : []
+          }
+          reduceMotion={reduceMotion}
+          topOffset={Platform.OS === 'ios' ? 54 : 16}
+        />
+      )}
+      </View>
     </Modal>
   );
 }

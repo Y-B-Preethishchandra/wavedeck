@@ -34,7 +34,8 @@ import { fetchHlsSidecarSubtitles, parseSubtitleText } from "../../utils/iptv/su
 import { isNativePlayerUrl, resolveChannelHeaders } from "../../utils/iptv/videoSource";
 import { fetchXtreamSeriesEpisodes, type XtreamEpisodeItem } from "../../utils/iptv/xtream";
 import { isPickerCancelled } from "../../utils/music/musicUtils";
-import GlassSurface, { GlassAmbientBackdrop } from "../common/GlassSurface";
+import { GlassAmbientBackdrop } from "../common/GlassSurface";
+import { InAppNotificationHost, type InAppNotificationItem } from "../common/InAppNotification";
 import { IptvHeader } from "./IptvHeader";
 import { IptvMainWorkspace } from "./IptvMainWorkspace";
 import { IptvModals } from "./modals/IptvModals";
@@ -687,8 +688,30 @@ export default function IPTVScreen({
     });
   }, [selections.accessibleChannels, ui]);
 
+  const sharedThemeColors = THEME_COLORS[theme];
+  const notificationItems = useMemo<InAppNotificationItem[]>(() => {
+    const list: InAppNotificationItem[] = [];
+    if (ui.error && !ui.sourceModalOpen) {
+      list.push({
+        key: "iptv-error",
+        message: ui.error,
+        tone: "error",
+        onDismiss: () => ui.setError(""),
+      });
+    }
+    if (ui.notice) {
+      list.push({
+        key: "iptv-notice",
+        message: ui.notice,
+        tone: "info",
+        onDismiss: () => ui.setNotice(""),
+      });
+    }
+    return list;
+  }, [ui]);
+
   return (
-    <View style={[styles.app, { backgroundColor: "transparent" }]}>
+    <View style={[styles.app, { backgroundColor: colors.bg }]}>
       <GlassAmbientBackdrop
         targetRef={iptvAmbientBlurTarget}
         backgroundColor={colors.bg}
@@ -813,39 +836,22 @@ export default function IPTVScreen({
           />
 
           {!ui.isPlayerFullscreen ? (
-            <>
-              {ui.error ? (
-                <GlassSurface
-                  blurTarget={iptvAmbientBlurTarget}
-                  light={isLightTheme}
-                  intensity={32}
-                  style={{ borderRadius: 10, marginTop: 12, borderColor: colors.danger }}
-                >
-                  <Text
-                    accessibilityRole="alert"
-                    style={[styles.errorBanner, { marginTop: 0 }]}
-                  >
-                    {ui.error}
-                  </Text>
-                </GlassSurface>
-              ) : null}
-              {ui.notice ? (
-                <GlassSurface
-                  blurTarget={iptvAmbientBlurTarget}
-                  light={isLightTheme}
-                  intensity={32}
-                  style={{ borderRadius: 10, marginTop: 12, borderColor: colors.accentBorder }}
-                >
-                  <Text style={[styles.noticeBanner, { marginTop: 0 }]}>{ui.notice}</Text>
-                </GlassSurface>
-              ) : null}
-              <Text style={styles.footer}>
-                Use playlists and streams you have permission to access.
-              </Text>
-            </>
+            <Text style={styles.footer}>
+              Use playlists and streams you have permission to access.
+            </Text>
           ) : null}
         </View>
       </ScrollView>
+
+      {ui.utilityModal !== "tools" ? (
+        <InAppNotificationHost
+          blurTarget={iptvAmbientBlurTarget}
+          colors={sharedThemeColors}
+          isLightTheme={isLightTheme}
+          items={notificationItems}
+          topOffset={10}
+        />
+      ) : null}
 
       <IptvModals
         colors={colors}

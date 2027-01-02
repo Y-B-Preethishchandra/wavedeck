@@ -34,6 +34,9 @@ interface MusicModalsProps {
   styles: MusicStyles;
   isLightTheme: boolean;
   playerTheme?: PlayerThemeId;
+  notice?: string;
+  onClearNotice?: () => void;
+  reduceMotion?: boolean;
   tracks: Track[];
   playlists: Playlist[];
   playlistsReady: boolean;
@@ -247,6 +250,10 @@ export function MusicModals(props: MusicModalsProps) {
         canUndoQueueChange={props.canUndoQueueChange}
         onSmoothOrderQueue={props.onSmoothOrderQueue}
         onSaveAsPlaylist={props.onSaveQueueAsPlaylist}
+        notificationColors={playerPalette}
+        notice={props.notice}
+        onClearNotice={props.onClearNotice}
+        reduceMotion={props.reduceMotion}
       />
       <TrackOptionsSheet
         track={props.trackOptionsTrack}
@@ -347,6 +354,9 @@ export function MusicModals(props: MusicModalsProps) {
           onToggleFavorite={props.onDrivingToggleFavorite ?? (() => undefined)}
           onShuffleLibrary={props.onDrivingShuffleLibrary ?? (() => undefined)}
           onPlayPlaylist={props.onDrivingPlayPlaylist ?? (() => undefined)}
+          notice={props.notice}
+          onClearNotice={props.onClearNotice}
+          reduceMotion={props.reduceMotion}
         />
       )}
       <EqualizerSheet
@@ -361,6 +371,9 @@ export function MusicModals(props: MusicModalsProps) {
         onSaveCustomPreset={props.onSaveCustomEqPreset}
         onRenameCustomPreset={props.onRenameCustomEqPreset}
         onDeleteCustomPreset={props.onDeleteCustomEqPreset}
+        notice={props.notice}
+        onClearNotice={props.onClearNotice}
+        reduceMotion={props.reduceMotion}
       />
     </>
   );

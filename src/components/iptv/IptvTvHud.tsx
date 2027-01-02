@@ -86,7 +86,7 @@ export function IptvTvHud({
         <GlassSurface
           blurTarget={blurTarget}
           intensity={44}
-          style={[styles.tvHudPill, { paddingHorizontal: 0, backgroundColor: "rgba(10, 12, 14, 0.56)" }]}
+          style={[styles.tvHudPill, { paddingHorizontal: 0, backgroundColor: "rgba(10, 12, 14, 0.72)" }]}
         >
           <Pressable
             accessibilityRole="button"
@@ -96,13 +96,13 @@ export function IptvTvHud({
             onPress={() => setShowTvOverlayControls(true)}
             style={({ pressed }) => [{ paddingHorizontal: 14, minHeight: isAndroidTv ? 44 : 36, justifyContent: "center" }, pressed && styles.pressed]}
           >
-            <Text style={styles.controlButtonText}>Controls</Text>
+            <Text style={[styles.controlButtonText, { color: "#FFFFFF" }]}>Controls</Text>
           </Pressable>
         </GlassSurface>
         <GlassSurface
           blurTarget={blurTarget}
           intensity={44}
-          style={[styles.tvHudPill, styles.controlButtonActive, { paddingHorizontal: 0 }]}
+          style={[styles.tvHudPill, styles.controlButtonActive, { paddingHorizontal: 0, backgroundColor: "rgba(10, 12, 14, 0.72)" }]}
         >
           <Pressable
             accessibilityRole="button"
@@ -114,7 +114,7 @@ export function IptvTvHud({
               pressed && styles.pressed,
             ]}
           >
-            <Text style={styles.controlButtonText}>⛶ Exit</Text>
+            <Text style={[styles.controlButtonText, { color: "#FFFFFF" }]}>⛶ Exit</Text>
           </Pressable>
         </GlassSurface>
       </View>

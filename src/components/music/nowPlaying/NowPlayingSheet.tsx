@@ -17,12 +17,14 @@ import {
 } from 'react-native-safe-area-context';
 
 import GlassSurface, { GlassAmbientBackdrop } from '../../common/GlassSurface';
+import { InAppNotificationHost } from '../../common/InAppNotification';
 import Pressable from '../../common/TVFocusablePressable';
 import { FINE_PLAYBACK_SPEEDS, type PlayerThemeId } from '../../../constants/music';
 import { getPlayerThemePalette, type ThemeMode } from '../../../constants/theme';
 import { createMusicPlayerStyles } from '../../../styles/music/musicPlayerStyles';
 import type { LrcLine, Track } from '../../../types/music';
 import { getTrackArtworkUri } from '../../../utils/music/musicUtils';
+import { inferNotificationTone } from '../../../utils/notificationTone';
 import {
   computeNowPlayingLayout,
   SPECTRUM_BAR_COUNT,
@@ -110,6 +112,8 @@ type NowPlayingSheetProps = {
   onPreviewHook?: () => void;
   onApplyAiEq?: () => void;
   onNotice?: (message: string) => void;
+  notice?: string;
+  onClearNotice?: () => void;
 };
 
 export function NowPlayingSheet(props: NowPlayingSheetProps) {
@@ -193,6 +197,8 @@ function NowPlayingSheetContent({
   onPreviewHook,
   onApplyAiEq,
   onNotice,
+  notice = '',
+  onClearNotice,
   rootInsets,
 }: NowPlayingSheetProps & { rootInsets: EdgeInsets }) {
   const modalInsets = useSafeAreaInsets();
@@ -394,17 +400,6 @@ function NowPlayingSheetContent({
         backgroundColor={palette.background}
         primaryGlowColor={palette.ambientTint}
         secondaryGlowColor={palette.selectedSurface}
-      />
-      <View
-        pointerEvents="none"
-        style={{
-          position: 'absolute',
-          top: 0,
-          left: 0,
-          right: 0,
-          height: '52%',
-          backgroundColor: palette.ambientTint,
-        }}
       />
       <View
         style={[
@@ -940,6 +935,27 @@ function NowPlayingSheetContent({
             <Text style={playerStyles.localFileText}>PLAYING FROM THIS DEVICE</Text>
           </View>
         </View>
+        {onClearNotice && (
+          <InAppNotificationHost
+            blurTarget={playerBackdropRef}
+            colors={palette}
+            isLightTheme={isLight}
+            items={
+              notice
+                ? [
+                    {
+                      key: 'player-notice',
+                      message: notice,
+                      tone: inferNotificationTone(notice),
+                      onDismiss: onClearNotice,
+                    },
+                  ]
+                : []
+            }
+            reduceMotion={reduceMotion}
+            topOffset={topInset + 8}
+          />
+        )}
       </View>
   );
 }

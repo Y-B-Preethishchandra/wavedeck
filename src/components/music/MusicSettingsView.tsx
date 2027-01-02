@@ -22,7 +22,6 @@ interface MusicSettingsViewProps {
   bottomPadding: number;
   colors: ThemeColors;
   styles: MusicStyles;
-  notice: string;
   iptvMiniState: IptvMiniState | null;
   gaplessPlayback: boolean;
   replayGainEnabled: boolean;
@@ -61,7 +60,6 @@ interface MusicSettingsViewProps {
   onIptvTogglePlayPause: () => void;
   onIptvToggleKeepAcrossTabs: () => void;
   onIptvStopPlayback: () => void;
-  onClearNotice: () => void;
   onToggleTheme: () => void;
   onToggleGaplessPlayback: () => void;
   onToggleReplayGain: () => void;
@@ -107,7 +105,6 @@ export function MusicSettingsView({
   bottomPadding,
   colors,
   styles,
-  notice,
   iptvMiniState,
   gaplessPlayback,
   replayGainEnabled,
@@ -146,7 +143,6 @@ export function MusicSettingsView({
   onIptvTogglePlayPause,
   onIptvToggleKeepAcrossTabs,
   onIptvStopPlayback,
-  onClearNotice,
   onToggleTheme,
   onToggleGaplessPlayback,
   onToggleReplayGain,
@@ -234,20 +230,6 @@ export function MusicSettingsView({
           onStopPlayback={onIptvStopPlayback}
         />
       )}
-      {notice.length > 0 && (
-        <GlassSurface
-          blurTarget={ambientBlurTarget}
-          light={isLightTheme}
-          contentStyle={styles.notice}
-          intensity={28}
-          style={styles.noticeGlass}
-        >
-          <Pressable onPress={onClearNotice} style={styles.noticeContent}>
-            <Text style={styles.noticeText}>{notice}</Text>
-            <Text style={styles.noticeClose}>×</Text>
-          </Pressable>
-        </GlassSurface>
-      )}
       <GlassSurface
         blurTarget={ambientBlurTarget}
         light={isLightTheme}
@@ -273,15 +255,16 @@ export function MusicSettingsView({
             <Text style={styles.themeToggleText}>{isLightTheme ? 'LIGHT' : 'DARK'}</Text>
           </Pressable>
         </View>
-        <View style={styles.settingRow}>
+        <View style={{ paddingVertical: 10, gap: 10 }}>
           <View style={styles.settingCopy}>
             <Text style={styles.settingTitle}>Player theme</Text>
             <Text style={styles.settingDescription}>Color theme and backdrop for player screens.</Text>
           </View>
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.filterChips}>
+          <View style={{ flexDirection: 'row', gap: 8 }}>
             {(Object.keys(PLAYER_THEME_SPECS) as PlayerThemeId[]).map((themeName) => {
               const spec = PLAYER_THEME_SPECS[themeName];
               const selected = playerTheme === themeName;
+              const variant = spec[isLightTheme ? 'light' : 'dark'];
               return (
                 <Pressable
                   accessibilityRole="button"
@@ -291,29 +274,36 @@ export function MusicSettingsView({
                   onPress={() => onPlayerThemeChange(themeName)}
                   style={[
                     styles.filterChip,
-                    { flexDirection: 'row', gap: 6 },
+                    {
+                      flex: 1,
+                      minHeight: 36,
+                      paddingHorizontal: 8,
+                      flexDirection: 'row',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      gap: 6,
+                    },
                     selected && {
-                      backgroundColor: spec[isLightTheme ? 'light' : 'dark'].selectedSurface,
-                      borderColor: spec[isLightTheme ? 'light' : 'dark'].selectedBorder,
+                      backgroundColor: variant.selectedSurface,
+                      borderColor: variant.selectedBorder,
                     },
                   ]}
                 >
                   <View
                     style={{
-                      width: 12,
-                      height: 12,
+                      width: 11,
+                      height: 11,
                       borderRadius: 6,
                       backgroundColor: spec.swatch,
                       borderWidth: 1,
-                      borderColor: 'rgba(0,0,0,0.2)',
+                      borderColor: isLightTheme ? 'rgba(32,35,27,0.28)' : 'rgba(255,255,255,0.24)',
                     }}
                   />
                   <Text
+                    numberOfLines={1}
                     style={[
                       styles.filterChipText,
-                      selected && {
-                        color: spec[isLightTheme ? 'light' : 'dark'].accent,
-                      },
+                      selected && { color: variant.accent },
                     ]}
                   >
                     {spec.label}
@@ -321,7 +311,7 @@ export function MusicSettingsView({
                 </Pressable>
               );
             })}
-          </ScrollView>
+          </View>
         </View>
         <View style={styles.settingsDivider} />
         <Text style={styles.eyebrow}>FEATURES</Text>
@@ -396,7 +386,12 @@ export function MusicSettingsView({
             <Text style={styles.settingTitle}>End fade</Text>
             <Text style={styles.settingDescription}>Fade down before the next track starts.</Text>
           </View>
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.filterChips}>
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            style={{ flexGrow: 0, flexShrink: 1 }}
+            contentContainerStyle={[styles.filterChips, { paddingBottom: 0 }]}
+          >
             {[0, 3, 6, 9].map((seconds) => (
               <Pressable
                 accessibilityRole="button"
@@ -636,7 +631,6 @@ export function MusicSettingsView({
       </GlassSurface>
       <MusicSettingsImportCard
         ambientBlurTarget={ambientBlurTarget}
-        notice={notice}
         isLightTheme={isLightTheme}
         isImporting={isImporting}
         isLoading={isLoading}

@@ -81,14 +81,48 @@ export function IptvProgrammeSection({
 
       {selectedChannel &&
       (selectedChannel.streamError || (isUsingVlc ? vlcError : playbackErrorMessage)) ? (
-        <Text
-          accessibilityRole="alert"
-          accessibilityLiveRegion="polite"
-          style={styles.errorBanner}
+        <GlassSurface
+          blurTarget={ambientBlurTarget}
+          light={isLightTheme}
+          intensity={32}
+          style={[
+            styles.errorBanner,
+            {
+              padding: 0,
+              borderWidth: 1,
+              borderColor: isLightTheme
+                ? "rgba(180, 35, 24, 0.34)"
+                : "rgba(240, 141, 126, 0.48)",
+              borderRadius: 12,
+            },
+          ]}
+          contentStyle={{
+            flexDirection: "row",
+            alignItems: "center",
+            gap: 10,
+            padding: 12,
+          }}
         >
-          Channel error:{" "}
-          {selectedChannel.streamError ?? (isUsingVlc ? vlcError : playbackErrorMessage)}
-        </Text>
+          <View
+            accessibilityLiveRegion="polite"
+            accessibilityRole="alert"
+            style={{ flex: 1, gap: 2 }}
+          >
+            <Text
+              style={{
+                color: colors.danger,
+                fontSize: 9,
+                fontWeight: "800",
+                letterSpacing: 1.4,
+              }}
+            >
+              CHANNEL ERROR
+            </Text>
+            <Text style={{ color: colors.ink, fontSize: 12, lineHeight: 17 }}>
+              {selectedChannel.streamError ?? (isUsingVlc ? vlcError : playbackErrorMessage)}
+            </Text>
+          </View>
+        </GlassSurface>
       ) : null}
 
       {selectedChannel && !selectedChannel.streamError && (recoveryMessage || isOffline) ? (
@@ -161,7 +195,13 @@ export function IptvProgrammeSection({
           blurTarget={ambientBlurTarget}
           light={isLightTheme}
           intensity={28}
-          style={[styles.programmeList, { paddingHorizontal: 0, backgroundColor: "transparent" }]}
+          style={[
+            styles.programmeList,
+            {
+              paddingHorizontal: 0,
+              backgroundColor: isLightTheme ? "rgba(255,255,255,0.88)" : "rgba(255,255,255,0.06)",
+            },
+          ]}
           contentStyle={{ paddingHorizontal: 14 }}
         >
           {programmeGuide.map((programme) => {

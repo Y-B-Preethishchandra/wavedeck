@@ -3,6 +3,7 @@ import { withTimeout } from './withTimeout';
 export const GITHUB_REPO_OWNER = 'Y-B-Preethishchandra';
 export const GITHUB_REPO_NAME = 'wavedeck';
 export const GITHUB_LATEST_RELEASE_URL = `https://api.github.com/repos/${GITHUB_REPO_OWNER}/${GITHUB_REPO_NAME}/releases/latest`;
+export const GITHUB_RELEASES_LIST_URL = `https://api.github.com/repos/${GITHUB_REPO_OWNER}/${GITHUB_REPO_NAME}/releases?per_page=10`;
 export const GITHUB_RELEASES_PAGE_URL = `https://github.com/${GITHUB_REPO_OWNER}/${GITHUB_REPO_NAME}/releases`;
 
 const REQUEST_TIMEOUT_MS = 12_000;
@@ -31,6 +32,7 @@ export interface ParsedSemVer {
   minor: number;
   patch: number;
   prerelease: string[];
+  buildNumber: number;
 }
 
 export interface UpdateCheckResult {
@@ -45,15 +47,39 @@ export function normalizeVersionTag(raw: string): string {
   return raw.trim().replace(/^v/i, '');
 }
 
-/** Parses a SemVer string (allowing 1-3 numeric components, optional prerelease & build metadata). */
+/**
+ * Parses a SemVer string (allowing 1-3 numeric components, optional prerelease,
+ * and optional CI `-build.<N>` / `+build.<N>` post-release build suffix).
+ */
 export function parseSemVer(raw: string): ParsedSemVer | null {
   const normalized = normalizeVersionTag(raw);
   if (!normalized) return null;
 
-  const withoutBuild = normalized.split('+')[0] ?? '';
-  const dashIndex = withoutBuild.indexOf('-');
-  const corePart = dashIndex >= 0 ? withoutBuild.slice(0, dashIndex) : withoutBuild;
-  const prereleasePart = dashIndex >= 0 ? withoutBuild.slice(dashIndex + 1) : '';
+  let buildNumber = 0;
+  let versionWithoutBuild = normalized;
+
+  const plusIndex = versionWithoutBuild.indexOf('+');
+  if (plusIndex >= 0) {
+    const plusMeta = versionWithoutBuild.slice(plusIndex + 1);
+    const plusBuildMatch = /^build\.(\d+)$/i.exec(plusMeta);
+    if (plusBuildMatch) {
+      buildNumber = Number(plusBuildMatch[1]);
+    }
+    versionWithoutBuild = versionWithoutBuild.slice(0, plusIndex);
+  }
+
+  const dashBuildMatch = /-build\.(\d+)$/i.exec(versionWithoutBuild);
+  if (dashBuildMatch) {
+    const parsedBuild = Number(dashBuildMatch[1]);
+    if (Number.isSafeInteger(parsedBuild)) {
+      buildNumber = parsedBuild;
+    }
+    versionWithoutBuild = versionWithoutBuild.slice(0, dashBuildMatch.index);
+  }
+
+  const dashIndex = versionWithoutBuild.indexOf('-');
+  const corePart = dashIndex >= 0 ? versionWithoutBuild.slice(0, dashIndex) : versionWithoutBuild;
+  const prereleasePart = dashIndex >= 0 ? versionWithoutBuild.slice(dashIndex + 1) : '';
 
   const coreSegments = corePart.split('.');
   if (coreSegments.length === 0 || coreSegments.length > 3) return null;
@@ -70,7 +96,7 @@ export function parseSemVer(raw: string): ParsedSemVer | null {
     ? prereleasePart.split('.').filter((part) => part.length > 0)
     : [];
 
-  return { major, minor, patch, prerelease };
+  return { major, minor, patch, prerelease, buildNumber };
 }
 
 function comparePrereleaseIdentifiers(a: string[], b: string[]): number {
@@ -108,7 +134,12 @@ export function compareVersions(a: string, b: string): number {
     if (parsedA.major !== parsedB.major) return parsedA.major > parsedB.major ? 1 : -1;
     if (parsedA.minor !== parsedB.minor) return parsedA.minor > parsedB.minor ? 1 : -1;
     if (parsedA.patch !== parsedB.patch) return parsedA.patch > parsedB.patch ? 1 : -1;
-    return comparePrereleaseIdentifiers(parsedA.prerelease, parsedB.prerelease);
+    const prereleaseOrder = comparePrereleaseIdentifiers(parsedA.prerelease, parsedB.prerelease);
+    if (prereleaseOrder !== 0) return prereleaseOrder;
+    if (parsedA.buildNumber !== parsedB.buildNumber) {
+      return parsedA.buildNumber > parsedB.buildNumber ? 1 : -1;
+    }
+    return 0;
   }
 
   const normA = normalizeVersionTag(a);
@@ -234,32 +265,65 @@ export async function checkForGitHubUpdate(
     }
   }
 
+  const requestInit: RequestInit = {
+    cache: 'no-store',
+    headers: {
+      Accept: 'application/vnd.github+json',
+      'X-GitHub-Api-Version': '2022-11-28',
+      'User-Agent': `WaveDeck/${normalizeVersionTag(currentVersion) || '1.0.0'}`,
+    },
+    signal: controller?.signal,
+  };
+
   try {
-    const response = await withTimeout(
-      fetchFn(GITHUB_LATEST_RELEASE_URL, {
-        headers: {
-          Accept: 'application/vnd.github+json',
-          'X-GitHub-Api-Version': '2022-11-28',
-          'User-Agent': `WaveDeck/${normalizeVersionTag(currentVersion) || '1.0.0'}`,
-        },
-        signal: controller?.signal,
-      }),
+    let response = await withTimeout(
+      fetchFn(GITHUB_LATEST_RELEASE_URL, requestInit),
       timeoutMs,
       'Timed out while checking GitHub for updates.',
       () => controller?.abort(),
     );
 
+    let payload: unknown;
     if (response.status === 404) {
-      throw new Error('No published GitHub releases were found yet.');
-    }
-    if (response.status === 403 || response.status === 429) {
-      throw new Error('GitHub API rate limit reached. Please try again later.');
-    }
-    if (!response.ok) {
-      throw new Error(`Could not check for updates (HTTP ${response.status}).`);
+      // Fallback if the repository only has prereleases (excluded from /releases/latest).
+      response = await withTimeout(
+        fetchFn(GITHUB_RELEASES_LIST_URL, requestInit),
+        timeoutMs,
+        'Timed out while checking GitHub for updates.',
+        () => controller?.abort(),
+      );
+      if (response.status === 404) {
+        throw new Error('No published GitHub releases were found yet.');
+      }
+      if (response.status === 403 || response.status === 429) {
+        throw new Error('GitHub API rate limit reached. Please try again later.');
+      }
+      if (!response.ok) {
+        throw new Error(`Could not check for updates (HTTP ${response.status}).`);
+      }
+      const list: unknown = await response.json();
+      const firstPublished = Array.isArray(list)
+        ? list.find(
+            (item) =>
+              typeof item === 'object' &&
+              item !== null &&
+              (item as Record<string, unknown>).draft !== true,
+          )
+        : undefined;
+      if (!firstPublished) {
+        throw new Error('No published GitHub releases were found yet.');
+      }
+      payload = firstPublished;
+    } else {
+      if (response.status === 403 || response.status === 429) {
+        throw new Error('GitHub API rate limit reached. Please try again later.');
+      }
+      if (!response.ok) {
+        throw new Error(`Could not check for updates (HTTP ${response.status}).`);
+      }
+      payload = await response.json();
     }
 
-    const payload: unknown = await response.json();
     const release = parseGitHubReleasePayload(payload);
     const isNewer = compareVersions(release.version, currentVersion) > 0;
 

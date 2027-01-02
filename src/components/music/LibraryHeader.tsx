@@ -55,11 +55,6 @@ type LibraryHeaderStyles = {
   filterChipSelected: ViewStyle;
   filterChipText: TextStyle;
   filterChipTextSelected: TextStyle;
-  notice: ViewStyle;
-  noticeGlass: ViewStyle;
-  noticeContent: ViewStyle;
-  noticeText: TextStyle;
-  noticeClose: TextStyle;
 };
 
 type SortOption = { id: SortMode; label: string };
@@ -92,7 +87,6 @@ export function LibraryHeader({
   advancedFilter,
   playlistsReady,
   sortedTracksEmpty,
-  notice,
   colors,
   isLight,
   styles,
@@ -103,7 +97,6 @@ export function LibraryHeader({
   onSortDirectionChange,
   onSearchChange,
   onAdvancedFilterChange,
-  onClearNotice,
   selectionMode = false,
   selectedCount = 0,
   onToggleSelectionMode,
@@ -128,7 +121,6 @@ export function LibraryHeader({
   advancedFilter: AdvancedFilter;
   playlistsReady: boolean;
   sortedTracksEmpty: boolean;
-  notice: string;
   colors: { muted: string; accent: string };
   isLight: boolean;
   styles: LibraryHeaderStyles;
@@ -139,7 +131,6 @@ export function LibraryHeader({
   onSortDirectionChange: () => void;
   onSearchChange: (value: string) => void;
   onAdvancedFilterChange: (filter: AdvancedFilter) => void;
-  onClearNotice: () => void;
   selectionMode?: boolean;
   selectedCount?: number;
   onToggleSelectionMode?: () => void;
@@ -385,26 +376,6 @@ export function LibraryHeader({
             </ScrollView>
           )}
         </>
-      )}
-
-      {notice.length > 0 && (
-        <GlassSurface
-          blurTarget={ambientBlurTarget}
-          light={isLight}
-          contentStyle={styles.notice}
-          intensity={28}
-          style={styles.noticeGlass}
-        >
-          <Pressable
-            accessibilityRole="alert"
-            accessibilityLabel={notice}
-            onPress={onClearNotice}
-            style={styles.noticeContent}
-          >
-            <Text style={styles.noticeText}>{notice}</Text>
-            <Text style={styles.noticeClose}>×</Text>
-          </Pressable>
-        </GlassSurface>
       )}
     </View>
   );

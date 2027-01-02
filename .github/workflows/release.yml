@@ -39,9 +39,46 @@ jobs:
   tests:
     name: Lint, Typecheck & Unit Tests
     runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.meta.outputs.tag }}
+      prerelease: ${{ steps.meta.outputs.prerelease }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
+
+      - name: Resolve release metadata
+        id: meta
+        if: github.event_name != 'pull_request'
+        run: |
+          if [[ "${{ github.event_name }}" == "workflow_dispatch" ]]; then
+            INPUT_TAG="${{ inputs.tag }}"
+            INPUT_TAG="${INPUT_TAG#"${INPUT_TAG%%[![:space:]]*}"}"
+            INPUT_TAG="${INPUT_TAG%"${INPUT_TAG##*[![:space:]]}"}"
+            PRERELEASE="${{ inputs.prerelease }}"
+          else
+            INPUT_TAG=""
+            PRERELEASE="false"
+          fi
+
+          if [[ -n "$INPUT_TAG" ]]; then
+            TAG="$INPUT_TAG"
+          elif [[ "${{ github.ref }}" == refs/tags/* ]]; then
+            TAG="${{ github.ref_name }}"
+            if [[ "$TAG" == *-* ]]; then
+              PRERELEASE="true"
+            fi
+          else
+            VERSION="$(node -p "require('./package.json').version")"
+            BASE_TAG="v${VERSION}"
+            if [[ -n "$(git ls-remote --tags origin "refs/tags/${BASE_TAG}")" ]]; then
+              TAG="${BASE_TAG}-build.${GITHUB_RUN_NUMBER}"
+            else
+              TAG="${BASE_TAG}"
+            fi
+          fi
+
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "prerelease=$PRERELEASE" >> "$GITHUB_OUTPUT"
 
       - name: Setup Node.js
         uses: actions/setup-node@v7
@@ -100,6 +137,8 @@ jobs:
         run: npm ci
 
       - name: Build local APK
+        env:
+          EXPO_PUBLIC_RELEASE_TAG: ${{ needs.tests.outputs.tag }}
         run: npm run build:apk:local
 
       - name: Upload local APK artifact
@@ -127,6 +166,8 @@ jobs:
         run: npm ci
 
       - name: Build SideStore IPA
+        env:
+          EXPO_PUBLIC_RELEASE_TAG: ${{ needs.tests.outputs.tag }}
         run: npm run build:sidestore
 
       - name: Upload SideStore IPA artifact
@@ -154,6 +195,8 @@ jobs:
         run: npm ci
 
       - name: Build web bundle
+        env:
+          EXPO_PUBLIC_RELEASE_TAG: ${{ needs.tests.outputs.tag }}
         run: npx expo export --platform web --output-dir dist
 
       - name: Test web bundle
@@ -244,39 +287,6 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v7
 
-      - name: Resolve release metadata
-        id: meta
-        run: |
-          if [[ "${{ github.event_name }}" == "workflow_dispatch" ]]; then
-            INPUT_TAG="${{ inputs.tag }}"
-            INPUT_TAG="${INPUT_TAG#"${INPUT_TAG%%[![:space:]]*}"}"
-            INPUT_TAG="${INPUT_TAG%"${INPUT_TAG##*[![:space:]]}"}"
-            PRERELEASE="${{ inputs.prerelease }}"
-          else
-            INPUT_TAG=""
-            PRERELEASE="false"
-          fi
-
-          if [[ -n "$INPUT_TAG" ]]; then
-            TAG="$INPUT_TAG"
-          elif [[ "${{ github.ref }}" == refs/tags/* ]]; then
-            TAG="${{ github.ref_name }}"
-            if [[ "$TAG" == *-* ]]; then
-              PRERELEASE="true"
-            fi
-          else
-            VERSION="$(node -p "require('./package.json').version")"
-            BASE_TAG="v${VERSION}"
-            if [[ -n "$(git ls-remote --tags origin "refs/tags/${BASE_TAG}")" ]]; then
-              TAG="${BASE_TAG}-build.${GITHUB_RUN_NUMBER}"
-            else
-              TAG="${BASE_TAG}"
-            fi
-          fi
-
-          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
-          echo "prerelease=$PRERELEASE" >> "$GITHUB_OUTPUT"
-
       - name: Download local APK
         uses: actions/download-artifact@v8
         with:
@@ -305,10 +315,10 @@ jobs:
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v3
         with:
-          tag_name: ${{ steps.meta.outputs.tag }}
-          name: WaveDeck ${{ steps.meta.outputs.tag }}
+          tag_name: ${{ needs.tests.outputs.tag }}
+          name: WaveDeck ${{ needs.tests.outputs.tag }}
           target_commitish: ${{ github.sha }}
-          prerelease: ${{ steps.meta.outputs.prerelease }}
+          prerelease: ${{ needs.tests.outputs.prerelease }}
           generate_release_notes: true
           fail_on_unmatched_files: true
           files: |

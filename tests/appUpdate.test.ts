@@ -4,6 +4,7 @@ import {
   checkForGitHubUpdate,
   compareVersions,
   formatBytes,
+  isUpdatePackageFilename,
   normalizeVersionTag,
   parseGitHubReleasePayload,
   parseSemVer,
@@ -149,15 +150,25 @@ test('parseGitHubReleasePayload validates release structure and filters unsafe a
   );
 });
 
-test('sanitizeDownloadFilename and formatBytes produce clean output', () => {
+test('sanitizeDownloadFilename, isUpdatePackageFilename, and formatBytes produce clean output', () => {
   assert.equal(sanitizeDownloadFilename('../../WaveDeck.apk', 'fallback.apk'), 'WaveDeck.apk');
   assert.equal(sanitizeDownloadFilename('..', 'fallback.ipa'), 'fallback.ipa');
   assert.equal(sanitizeDownloadFilename('WaveDeck SideStore.ipa', 'fallback.ipa'), 'WaveDeck_SideStore.ipa');
 
+  assert.equal(isUpdatePackageFilename('WaveDeck.apk', 'android'), true);
+  assert.equal(isUpdatePackageFilename('WaveDeck-1.0.0.APK', 'android'), true);
+  assert.equal(isUpdatePackageFilename('WaveDeck-SideStore.ipa', 'android'), false);
+  assert.equal(isUpdatePackageFilename('WaveDeck-SideStore.ipa', 'ios'), true);
+  assert.equal(isUpdatePackageFilename('WaveDeck.apk', 'ios'), false);
+  assert.equal(isUpdatePackageFilename('WaveDeck.apk', 'web'), false);
+
   assert.equal(formatBytes(0), '0 B');
   assert.equal(formatBytes(512), '512 B');
   assert.equal(formatBytes(1536), '1.5 KB');
+  assert.equal(formatBytes(1023.95 * 1024), '1.0 MB');
   assert.equal(formatBytes(25 * 1024 * 1024), '25.0 MB');
+  assert.equal(formatBytes(308_132_775), '293.9 MB');
+  assert.equal(formatBytes(1.5 * 1024 * 1024 * 1024), '1.50 GB');
 });
 
 test('checkForGitHubUpdate detects newer release, up-to-date state, and HTTP errors', async () => {

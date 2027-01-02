@@ -16,20 +16,29 @@ import {
   Easing,
   PanResponder,
   Platform,
+  StatusBar,
   StyleSheet,
   Text,
   View,
   type StyleProp,
   type ViewStyle,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { type ThemeColors } from '../../constants/theme';
-import { type InAppNotificationTone } from '../../utils/notificationTone';
+import {
+  withAlpha,
+  type InAppNotificationTone,
+} from '../../utils/notificationTone';
 import GlassSurface from './GlassSurface';
 import Pressable from './TVFocusablePressable';
 
 export type InAppNotificationColors = Pick<
   ThemeColors,
+  | 'surface'
+  | 'surfaceRaised'
+  | 'ink'
+  | 'border'
   | 'primaryText'
   | 'secondaryText'
   | 'accent'
@@ -56,7 +65,7 @@ export type InAppNotificationItem = {
   onDismiss: () => void;
 };
 
-const DEFAULT_INFO_AUTO_DISMISS_MS = 5000;
+const DEFAULT_INFO_AUTO_DISMISS_MS = 4500;
 const USE_NATIVE_DRIVER = Platform.OS !== 'web';
 
 type NotificationScopeContextValue = {
@@ -64,6 +73,9 @@ type NotificationScopeContextValue = {
   colors: InAppNotificationColors;
   isLightTheme: boolean;
   reduceMotion: boolean;
+  safeTop: number;
+  safeLeft: number;
+  safeRight: number;
   topHostId: string | null;
   registerHost: (id: string) => void;
   unregisterHost: (id: string) => void;
@@ -83,6 +95,14 @@ export function InAppNotificationProvider({
   isLightTheme: boolean;
   reduceMotion?: boolean;
 }>) {
+  const insets = useSafeAreaInsets();
+  const safeTop = Math.max(
+    insets.top,
+    Platform.OS === 'android' ? (StatusBar.currentHeight ?? 0) : 0,
+  );
+  const safeLeft = insets.left;
+  const safeRight = insets.right;
+
   const [activeHostIds, setActiveHostIds] = useState<string[]>([]);
 
   const registerHost = useCallback((id: string) => {
@@ -101,11 +121,25 @@ export function InAppNotificationProvider({
       colors,
       isLightTheme,
       reduceMotion,
+      safeTop,
+      safeLeft,
+      safeRight,
       topHostId,
       registerHost,
       unregisterHost,
     }),
-    [colors, isLightTheme, items, reduceMotion, registerHost, topHostId, unregisterHost],
+    [
+      colors,
+      isLightTheme,
+      items,
+      reduceMotion,
+      registerHost,
+      safeLeft,
+      safeRight,
+      safeTop,
+      topHostId,
+      unregisterHost,
+    ],
   );
 
   return (
@@ -119,12 +153,16 @@ export function ScopedInAppNotificationHost({
   active = true,
   blurTarget,
   topOffset = 10,
+  respectTopInset = false,
+  respectHorizontalInset = false,
   colorsOverride,
   isLightOverride,
 }: {
   active?: boolean;
   blurTarget?: RefObject<ComponentRef<typeof View> | null>;
   topOffset?: number;
+  respectTopInset?: boolean;
+  respectHorizontalInset?: boolean;
   colorsOverride?: InAppNotificationColors;
   isLightOverride?: boolean;
 }) {
@@ -145,14 +183,20 @@ export function ScopedInAppNotificationHost({
     return null;
   }
 
+  const computedTop = (respectTopInset ? ctx.safeTop : 0) + topOffset;
+  const computedLeft = respectHorizontalInset ? Math.max(16, ctx.safeLeft + 10) : 16;
+  const computedRight = respectHorizontalInset ? Math.max(16, ctx.safeRight + 10) : 16;
+
   return (
     <InAppNotificationHost
       blurTarget={blurTarget}
       colors={colorsOverride ?? ctx.colors}
       isLightTheme={isLightOverride ?? ctx.isLightTheme}
       items={ctx.items}
+      leftOffset={computedLeft}
       reduceMotion={ctx.reduceMotion}
-      topOffset={topOffset}
+      rightOffset={computedRight}
+      topOffset={computedTop}
     />
   );
 }
@@ -195,22 +239,34 @@ function getTonePalette(
   isLightTheme: boolean,
 ) {
   const isError = tone === 'error';
+  if (isError) {
+    return {
+      isError: true,
+      toneAccent: colors.error,
+      badgeBg: withAlpha(colors.error, isLightTheme ? 0.13 : 0.18),
+      borderColor: withAlpha(colors.error, isLightTheme ? 0.3 : 0.42),
+      surfaceBg: withAlpha(
+        isLightTheme ? colors.errorSurface : colors.errorSurface,
+        isLightTheme ? 0.94 : 0.88,
+      ),
+      actionBg: colors.error,
+      actionText: isLightTheme ? '#FFFFFF' : colors.surface,
+    };
+  }
+
   return {
-    isError,
-    toneAccent: isError ? colors.error : colors.accent,
-    badgeBg: isError ? colors.errorSurface : colors.selectedSurface,
-    borderColor: isError
-      ? isLightTheme
-        ? 'rgba(180, 35, 24, 0.34)'
-        : 'rgba(240, 141, 126, 0.48)'
-      : colors.selectedBorder,
-    surfaceBg: isError
-      ? isLightTheme
-        ? 'rgba(254, 242, 241, 0.94)'
-        : 'rgba(36, 19, 18, 0.88)'
-      : isLightTheme
-        ? 'rgba(255, 255, 255, 0.92)'
-        : 'rgba(20, 22, 19, 0.88)',
+    isError: false,
+    toneAccent: colors.accent,
+    badgeBg: colors.selectedSurface,
+    borderColor: isLightTheme
+      ? colors.border
+      : withAlpha(colors.accent, 0.28),
+    surfaceBg: withAlpha(
+      isLightTheme ? colors.surface : colors.surfaceRaised,
+      isLightTheme ? 0.88 : 0.78,
+    ),
+    actionBg: colors.accent,
+    actionText: colors.ink,
   };
 }
 
@@ -227,11 +283,16 @@ function InAppNotificationBanner({
   blurTarget?: RefObject<ComponentRef<typeof View> | null>;
   reduceMotion?: boolean;
 }) {
-  const { isError, toneAccent, badgeBg, borderColor, surfaceBg } = getTonePalette(
-    item.tone,
-    colors,
-    isLightTheme,
-  );
+  const {
+    isError,
+    toneAccent,
+    badgeBg,
+    borderColor,
+    surfaceBg,
+    actionBg,
+    actionText,
+  } = getTonePalette(item.tone, colors, isLightTheme);
+
   const autoDismissMs =
     item.autoDismissMs ?? (isError ? 0 : DEFAULT_INFO_AUTO_DISMISS_MS);
 
@@ -246,7 +307,6 @@ function InAppNotificationBanner({
     y?: number;
   } | null>(null);
 
-  const [progressAnim] = useState(() => new Animated.Value(1));
   const [entryAnim] = useState(() => new Animated.Value(reduceMotion ? 1 : 0));
   const [dragX] = useState(() => new Animated.Value(0));
   const [dragY] = useState(() => new Animated.Value(0));
@@ -259,35 +319,24 @@ function InAppNotificationBanner({
     entryAnim.setValue(0);
     Animated.spring(entryAnim, {
       toValue: 1,
-      damping: 20,
-      stiffness: 240,
-      mass: 0.8,
+      damping: 22,
+      stiffness: 260,
+      mass: 0.78,
       useNativeDriver: USE_NATIVE_DRIVER,
     }).start();
   }, [entryAnim, reduceMotion]);
 
   useEffect(() => {
     if (autoDismissMs <= 0 || isDragging || exitDirection !== null) {
-      progressAnim.stopAnimation();
       return;
     }
-    if (!reduceMotion) {
-      progressAnim.setValue(1);
-      Animated.timing(progressAnim, {
-        toValue: 0,
-        duration: autoDismissMs,
-        easing: Easing.linear,
-        useNativeDriver: false,
-      }).start();
-    }
     const timer = setTimeout(() => {
-      setExitDirection({ y: -12 });
+      setExitDirection({ y: -10 });
     }, autoDismissMs);
     return () => {
       clearTimeout(timer);
-      progressAnim.stopAnimation();
     };
-  }, [autoDismissMs, exitDirection, isDragging, progressAnim, reduceMotion]);
+  }, [autoDismissMs, exitDirection, isDragging]);
 
   useEffect(() => {
     if (exitDirection === null) return;
@@ -299,7 +348,7 @@ function InAppNotificationBanner({
     Animated.parallel([
       Animated.timing(entryAnim, {
         toValue: 0,
-        duration: 160,
+        duration: 150,
         easing: Easing.out(Easing.cubic),
         useNativeDriver: USE_NATIVE_DRIVER,
       }),
@@ -307,7 +356,7 @@ function InAppNotificationBanner({
         ? [
             Animated.timing(dragX, {
               toValue: exitDirection.x,
-              duration: 160,
+              duration: 150,
               easing: Easing.out(Easing.cubic),
               useNativeDriver: USE_NATIVE_DRIVER,
             }),
@@ -317,7 +366,7 @@ function InAppNotificationBanner({
         ? [
             Animated.timing(dragY, {
               toValue: exitDirection.y,
-              duration: 160,
+              duration: 150,
               easing: Easing.out(Easing.cubic),
               useNativeDriver: USE_NATIVE_DRIVER,
             }),
@@ -393,7 +442,7 @@ function InAppNotificationBanner({
   const animatedTranslateY = Animated.add(
     entryAnim.interpolate({
       inputRange: [0, 1],
-      outputRange: [-14, 0],
+      outputRange: [-12, 0],
     }),
     dragY,
   );
@@ -412,7 +461,7 @@ function InAppNotificationBanner({
       style={[
         styles.bannerShadow,
         {
-          shadowOpacity: isLightTheme ? 0.12 : 0.38,
+          shadowOpacity: isLightTheme ? 0.1 : 0.34,
           opacity: animatedOpacity,
           transform: [
             { translateX: dragX },
@@ -423,7 +472,7 @@ function InAppNotificationBanner({
     >
       <GlassSurface
         blurTarget={blurTarget}
-        intensity={isLightTheme ? 64 : 52}
+        intensity={isLightTheme ? 58 : 44}
         light={isLightTheme}
         style={[
           styles.card,
@@ -438,24 +487,21 @@ function InAppNotificationBanner({
           accessibilityRole="alert"
           style={styles.cardBody}
         >
-          <View style={[styles.accentRail, { backgroundColor: toneAccent }]} />
-
           <View
             style={[
               styles.iconBadge,
-              {
-                backgroundColor: badgeBg,
-                borderColor,
-              },
+              { backgroundColor: badgeBg },
             ]}
           >
             <NotificationStatusIcon color={toneAccent} tone={item.tone} />
           </View>
 
           <View style={styles.copyColumn}>
-            <Text style={[styles.eyebrow, { color: toneAccent }]}>
-              {isError ? 'ERROR' : 'NOTICE'}
-            </Text>
+            {isError && (
+              <Text style={[styles.errorCaption, { color: toneAccent }]}>
+                Error
+              </Text>
+            )}
             <Text
               numberOfLines={4}
               style={[styles.messageText, { color: colors.primaryText }]}
@@ -471,14 +517,11 @@ function InAppNotificationBanner({
               onPress={item.action.onPress}
               style={({ pressed }) => [
                 styles.actionButton,
-                {
-                  backgroundColor: badgeBg,
-                  borderColor,
-                },
+                { backgroundColor: actionBg },
                 pressed && styles.dismissButtonPressed,
               ]}
             >
-              <Text style={[styles.actionButtonText, { color: toneAccent }]}>
+              <Text style={[styles.actionButtonText, { color: actionText }]}>
                 {item.action.label}
               </Text>
             </Pressable>
@@ -495,36 +538,15 @@ function InAppNotificationBanner({
             onPress={() => setExitDirection({})}
             style={({ pressed }) => [
               styles.dismissButton,
-              {
+              pressed && {
                 backgroundColor: colors.controlSurface,
-                borderColor: colors.controlBorder,
+                opacity: 0.78,
               },
-              pressed && styles.dismissButtonPressed,
             ]}
           >
             <DismissCrossIcon color={colors.secondaryText} />
           </Pressable>
         </View>
-
-        {autoDismissMs > 0 && !reduceMotion && (
-          <View
-            pointerEvents="none"
-            style={[styles.progressTrack, { backgroundColor: colors.controlBorder }]}
-          >
-            <Animated.View
-              style={[
-                styles.progressFill,
-                {
-                  backgroundColor: toneAccent,
-                  width: progressAnim.interpolate({
-                    inputRange: [0, 1],
-                    outputRange: ['0%', '100%'],
-                  }),
-                },
-              ]}
-            />
-          </View>
-        )}
       </GlassSurface>
     </Animated.View>
   );
@@ -552,16 +574,22 @@ export function InAppStatusNotice({
   style?: StyleProp<ViewStyle>;
 }) {
   if (!message.trim()) return null;
-  const { isError, toneAccent, badgeBg, borderColor, surfaceBg } = getTonePalette(
-    tone,
-    colors,
-    isLightTheme,
-  );
+  const {
+    isError,
+    toneAccent,
+    badgeBg,
+    borderColor,
+    surfaceBg,
+    actionBg,
+    actionText,
+  } = getTonePalette(tone, colors, isLightTheme);
+
+  const caption = label ?? (isError ? 'Error' : undefined);
 
   return (
     <GlassSurface
       blurTarget={blurTarget}
-      intensity={isLightTheme ? 52 : 40}
+      intensity={isLightTheme ? 52 : 38}
       light={isLightTheme}
       style={[
         styles.inlineCard,
@@ -577,24 +605,21 @@ export function InAppStatusNotice({
         accessibilityRole="alert"
         style={styles.cardBody}
       >
-        <View style={[styles.accentRail, { backgroundColor: toneAccent }]} />
-
         <View
           style={[
             styles.iconBadge,
-            {
-              backgroundColor: badgeBg,
-              borderColor,
-            },
+            { backgroundColor: badgeBg },
           ]}
         >
           <NotificationStatusIcon color={toneAccent} tone={tone} />
         </View>
 
         <View style={styles.copyColumn}>
-          <Text style={[styles.eyebrow, { color: toneAccent }]}>
-            {label ?? (isError ? 'ERROR' : 'NOTICE')}
-          </Text>
+          {caption ? (
+            <Text style={[styles.errorCaption, { color: toneAccent }]}>
+              {caption}
+            </Text>
+          ) : null}
           <Text style={[styles.messageText, { color: colors.primaryText }]}>
             {message}
           </Text>
@@ -607,14 +632,11 @@ export function InAppStatusNotice({
             onPress={action.onPress}
             style={({ pressed }) => [
               styles.actionButton,
-              {
-                backgroundColor: badgeBg,
-                borderColor,
-              },
+              { backgroundColor: actionBg },
               pressed && styles.dismissButtonPressed,
             ]}
           >
-            <Text style={[styles.actionButtonText, { color: toneAccent }]}>
+            <Text style={[styles.actionButtonText, { color: actionText }]}>
               {action.label}
             </Text>
           </Pressable>
@@ -631,11 +653,10 @@ export function InAppStatusNotice({
             onPress={onDismiss}
             style={({ pressed }) => [
               styles.dismissButton,
-              {
+              pressed && {
                 backgroundColor: colors.controlSurface,
-                borderColor: colors.controlBorder,
+                opacity: 0.78,
               },
-              pressed && styles.dismissButtonPressed,
             ]}
           >
             <DismissCrossIcon color={colors.secondaryText} />
@@ -652,6 +673,8 @@ export function InAppNotificationHost({
   isLightTheme,
   blurTarget,
   topOffset = 10,
+  leftOffset = 16,
+  rightOffset = 16,
   reduceMotion = false,
 }: {
   items: InAppNotificationItem[];
@@ -659,6 +682,8 @@ export function InAppNotificationHost({
   isLightTheme: boolean;
   blurTarget?: RefObject<ComponentRef<typeof View> | null>;
   topOffset?: number;
+  leftOffset?: number;
+  rightOffset?: number;
   reduceMotion?: boolean;
 }) {
   const activeItems = items.filter((item) => item.message.trim().length > 0);
@@ -667,7 +692,14 @@ export function InAppNotificationHost({
   return (
     <View
       pointerEvents="box-none"
-      style={[styles.overlay, { top: topOffset }]}
+      style={[
+        styles.overlay,
+        {
+          top: topOffset,
+          left: leftOffset,
+          right: rightOffset,
+        },
+      ]}
     >
       <View pointerEvents="box-none" style={styles.stack}>
         {activeItems.map((item) => (
@@ -688,8 +720,6 @@ export function InAppNotificationHost({
 const styles = StyleSheet.create({
   overlay: {
     position: 'absolute',
-    left: 16,
-    right: 16,
     zIndex: 100,
     alignItems: 'center',
   },
@@ -700,37 +730,29 @@ const styles = StyleSheet.create({
   },
   bannerShadow: {
     width: '100%',
-    borderRadius: 16,
+    borderRadius: 18,
     shadowColor: '#000000',
     shadowOffset: { width: 0, height: 6 },
-    shadowRadius: 14,
+    shadowRadius: 16,
     elevation: 8,
   },
   card: {
-    borderRadius: 16,
+    borderRadius: 18,
   },
   inlineCard: {
-    borderRadius: 14,
+    borderRadius: 16,
   },
   cardBody: {
     flexDirection: 'row',
     alignItems: 'center',
     paddingVertical: 11,
-    paddingLeft: 10,
-    paddingRight: 11,
+    paddingHorizontal: 12,
     gap: 10,
   },
-  accentRail: {
-    width: 3,
-    alignSelf: 'stretch',
-    borderRadius: 2,
-    minHeight: 24,
-  },
   iconBadge: {
-    width: 28,
-    height: 28,
-    borderRadius: 9,
-    borderWidth: 1,
+    width: 26,
+    height: 26,
+    borderRadius: 13,
     alignItems: 'center',
     justifyContent: 'center',
     flexShrink: 0,
@@ -766,23 +788,22 @@ const styles = StyleSheet.create({
   copyColumn: {
     flex: 1,
     minWidth: 0,
-    gap: 2,
+    gap: 1,
   },
-  eyebrow: {
-    fontSize: 9,
-    fontWeight: '800',
-    letterSpacing: 1.4,
+  errorCaption: {
+    fontSize: 10,
+    fontWeight: '700',
+    letterSpacing: 0.4,
   },
   messageText: {
-    fontSize: 12.5,
-    lineHeight: 17,
+    fontSize: 13,
+    lineHeight: 18,
     fontWeight: '600',
   },
   actionButton: {
     minHeight: 28,
-    paddingHorizontal: 10,
+    paddingHorizontal: 12,
     borderRadius: 14,
-    borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
     flexShrink: 0,
@@ -796,14 +817,13 @@ const styles = StyleSheet.create({
     width: 28,
     height: 28,
     borderRadius: 14,
-    borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
     flexShrink: 0,
   },
   dismissButtonPressed: {
-    opacity: 0.72,
-    transform: [{ scale: 0.94 }],
+    opacity: 0.76,
+    transform: [{ scale: 0.95 }],
   },
   closeGlyph: {
     width: 10,
@@ -822,13 +842,5 @@ const styles = StyleSheet.create({
   },
   closeArmB: {
     transform: [{ rotate: '-45deg' }],
-  },
-  progressTrack: {
-    height: 2,
-    width: '100%',
-    opacity: 0.7,
-  },
-  progressFill: {
-    height: '100%',
   },
 });

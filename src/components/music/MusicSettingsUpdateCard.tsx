@@ -31,11 +31,14 @@ export function MusicSettingsUpdateCard({
     progress,
     downloadedFileUri,
     downloadedFileLabel,
+    storedUpdateSizeBytes,
+    storedUpdateCount,
     errorMessage,
     checkForUpdate,
     downloadAndApplyUpdate,
     installDownloadedUpdate,
     shareDownloadedIpa,
+    deleteDownloadedUpdate,
     cancelDownload,
     openReleasePage,
   } = appUpdate;
@@ -44,6 +47,10 @@ export function MusicSettingsUpdateCard({
   const isDownloading = status === 'downloading';
   const isInstalling = status === 'installing';
   const isBusy = isChecking || isDownloading || isInstalling;
+  const hasStoredUpdateFile =
+    Platform.OS !== 'web' && (status === 'downloaded' || storedUpdateCount > 0);
+  const storedSizeLabel =
+    storedUpdateSizeBytes > 0 ? ` (${formatBytes(storedUpdateSizeBytes)})` : '';
   const hasNewerRelease =
     release !== null && compareVersions(release.version, currentVersion) > 0;
   const canDownloadUpdate =
@@ -76,18 +83,29 @@ export function MusicSettingsUpdateCard({
       statusDescription = `New release ${release.tagName} is available on GitHub.`;
     }
   } else if (isDownloading) {
-    const downloadedStr = formatBytes(progress?.bytesWritten ?? 0);
-    const totalStr =
-      progress && progress.totalBytes > 0 ? ` / ${formatBytes(progress.totalBytes)}` : '';
-    const pctStr = progressRatio !== null ? ` (${Math.round(progressRatio * 100)}%)` : '';
+    const written = Math.max(0, progress?.bytesWritten ?? 0);
+    const total = progress?.totalBytes ?? -1;
+    const downloadedStr = formatBytes(written);
+    const totalStr = total > 0 ? ` / ${formatBytes(total)}` : '';
+    const pctValue =
+      progressRatio !== null
+        ? written >= total
+          ? 100
+          : Math.min(99, Math.floor(progressRatio * 100))
+        : null;
+    const pctStr = pctValue !== null ? ` (${pctValue}%)` : '';
     statusDescription = `Downloading ${asset?.name ?? 'update'}… ${downloadedStr}${totalStr}${pctStr}`;
   } else if (isInstalling) {
     statusDescription = 'Opening Android package installer…';
   } else if (status === 'downloaded') {
+    const downloadedSizeSuffix =
+      progress && progress.bytesWritten > 0
+        ? ` (${formatBytes(progress.bytesWritten)})`
+        : storedSizeLabel;
     if (Platform.OS === 'android') {
-      statusDescription = `${downloadedFileLabel ?? 'WaveDeck.apk'} downloaded. Tap Install update if the installer did not open.`;
+      statusDescription = `${downloadedFileLabel ?? 'WaveDeck.apk'} downloaded${downloadedSizeSuffix}. Tap Install update if the installer did not open.`;
     } else {
-      statusDescription = `Downloaded to ${downloadedFileLabel ?? 'Files › On My iPhone › WaveDeck › Downloads'}.`;
+      statusDescription = `Downloaded${downloadedSizeSuffix} to ${downloadedFileLabel ?? 'Files › On My iPhone › WaveDeck › Downloads'}.`;
     }
   } else if (status === 'error') {
     statusDescription = 'Could not complete update.';
@@ -112,6 +130,14 @@ export function MusicSettingsUpdateCard({
       {release && (status === 'available' || status === 'downloaded') && release.body.length > 0 && (
         <Text numberOfLines={4} style={[styles.settingsNote, localStyles.releaseNotes]}>
           {release.body}
+        </Text>
+      )}
+
+      {hasStoredUpdateFile && status !== 'downloaded' && !isDownloading && (
+        <Text style={[styles.settingsNote, localStyles.releaseNotes]}>
+          {storedUpdateCount === 1
+            ? `Downloaded update file on disk${storedSizeLabel}.`
+            : `${storedUpdateCount} downloaded update files on disk${storedSizeLabel}.`}
         </Text>
       )}
 
@@ -237,6 +263,26 @@ export function MusicSettingsUpdateCard({
           </Pressable>
         )}
 
+        {hasStoredUpdateFile && !isDownloading && !isInstalling && (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={`Delete downloaded update file${storedSizeLabel}`}
+            onPress={() => void deleteDownloadedUpdate()}
+            style={({ pressed }) => [
+              localStyles.deleteButton,
+              {
+                backgroundColor: colors.errorSurface,
+                borderColor: colors.error,
+              },
+              pressed && styles.buttonPressed,
+            ]}
+          >
+            <Text style={[localStyles.deleteButtonText, { color: colors.error }]}>
+              Delete update file{storedSizeLabel}
+            </Text>
+          </Pressable>
+        )}
+
         {(release || status === 'error') && (
           <Pressable
             accessibilityRole="button"
@@ -291,5 +337,16 @@ const localStyles = StyleSheet.create({
   primaryButtonText: {
     fontSize: 11,
     fontWeight: '800',
+  },
+  deleteButton: {
+    minHeight: 40,
+    justifyContent: 'center',
+    paddingHorizontal: 12,
+    borderRadius: 12,
+    borderWidth: 1,
+  },
+  deleteButtonText: {
+    fontSize: 11,
+    fontWeight: '700',
   },
 });

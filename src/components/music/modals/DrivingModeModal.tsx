@@ -278,6 +278,8 @@ export function DrivingModeModal({
             selectedBorder: colors.selectedBorder,
           }}
           isLightOverride={false}
+          respectHorizontalInset
+          respectTopInset
           topOffset={10}
         />
       </SafeAreaView>

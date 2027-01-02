@@ -1,7 +1,7 @@
 import Constants from 'expo-constants';
 import { Directory, DownloadTask, File, Paths } from 'expo-file-system';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Linking, Platform, Share } from 'react-native';
+import { AppState, Linking, Platform, Share } from 'react-native';
 import packageJson from '../../package.json';
 import {
   GITHUB_RELEASES_PAGE_URL,
@@ -9,6 +9,8 @@ import {
   type GitHubReleaseInfo,
   checkForGitHubUpdate,
   compareVersions,
+  formatBytes,
+  isUpdatePackageFilename,
   normalizeVersionTag,
   sanitizeDownloadFilename,
 } from '../utils/appUpdate';
@@ -37,17 +39,41 @@ export interface UseAppUpdateResult {
   progress: DownloadProgressState | null;
   downloadedFileUri: string | null;
   downloadedFileLabel: string | null;
+  storedUpdateSizeBytes: number;
+  storedUpdateCount: number;
   errorMessage: string | null;
   lastCheckedAt: number | null;
   checkForUpdate: () => Promise<void>;
   downloadAndApplyUpdate: () => Promise<void>;
   installDownloadedUpdate: () => Promise<void>;
   shareDownloadedIpa: () => Promise<void>;
+  deleteDownloadedUpdate: () => Promise<void>;
   cancelDownload: () => void;
   openReleasePage: () => Promise<void>;
 }
 
 const ANDROID_APK_MIME_TYPE = 'application/vnd.android.package-archive';
+
+function getUpdateStorageDirectory(): Directory | null {
+  if (Platform.OS === 'android') return Paths.cache;
+  if (Platform.OS === 'ios') return new Directory(Paths.document, 'Downloads');
+  return null;
+}
+
+function listStoredUpdateFiles(): File[] {
+  const dir = getUpdateStorageDirectory();
+  if (!dir || !dir.exists) return [];
+  try {
+    return dir
+      .list()
+      .filter(
+        (entry): entry is File =>
+          entry instanceof File && isUpdatePackageFilename(entry.name, Platform.OS),
+      );
+  } catch {
+    return [];
+  }
+}
 
 function resolveCurrentAppVersion(): string {
   const releaseTag = process.env.EXPO_PUBLIC_RELEASE_TAG;
@@ -94,6 +120,8 @@ export function useAppUpdate({ setNotice }: UseAppUpdateParams = {}): UseAppUpda
   const [progress, setProgress] = useState<DownloadProgressState | null>(null);
   const [downloadedFileUri, setDownloadedFileUri] = useState<string | null>(null);
   const [downloadedFileLabel, setDownloadedFileLabel] = useState<string | null>(null);
+  const [storedUpdateSizeBytes, setStoredUpdateSizeBytes] = useState<number>(0);
+  const [storedUpdateCount, setStoredUpdateCount] = useState<number>(0);
   const [updateError, setUpdateError] = useState<string | null>(null);
   const [lastCheckedAt, setLastCheckedAt] = useState<number | null>(null);
 
@@ -111,17 +139,50 @@ export function useAppUpdate({ setNotice }: UseAppUpdateParams = {}): UseAppUpda
     }
   }, []);
 
+  const refreshStoredUpdateStats = useCallback(() => {
+    if (!isMountedRef.current || Platform.OS === 'web') return;
+    const files = listStoredUpdateFiles();
+    const totalBytes = files.reduce((sum, file) => sum + Math.max(0, file.size || 0), 0);
+    setStoredUpdateCount(files.length);
+    setStoredUpdateSizeBytes(totalBytes);
+  }, []);
+
   useEffect(() => {
     isMountedRef.current = true;
+    refreshStoredUpdateStats();
+    const subscription =
+      Platform.OS !== 'web'
+        ? AppState.addEventListener('change', (nextState) => {
+            if (nextState !== 'active' || !isMountedRef.current) return;
+            refreshStoredUpdateStats();
+            if (
+              downloadedFileUri &&
+              statusRef.current === 'downloaded' &&
+              !new File(downloadedFileUri).exists
+            ) {
+              setDownloadedFileUri(null);
+              setDownloadedFileLabel(null);
+              setProgress(null);
+              updateStatus(
+                release
+                  ? compareVersions(release.version, currentVersion) > 0
+                    ? 'available'
+                    : 'upToDate'
+                  : 'idle',
+              );
+            }
+          })
+        : null;
     return () => {
       isMountedRef.current = false;
+      subscription?.remove();
       checkAbortRef.current?.abort();
       userCancelledDownloadRef.current = true;
       downloadAbortRef.current?.abort();
       downloadTaskRef.current?.cancel();
       downloadTaskRef.current = null;
     };
-  }, []);
+  }, [currentVersion, downloadedFileUri, refreshStoredUpdateStats, release, updateStatus]);
 
   const checkForUpdate = useCallback(async () => {
     if (
@@ -221,11 +282,98 @@ export function useAppUpdate({ setNotice }: UseAppUpdateParams = {}): UseAppUpda
       );
       setDownloadedFileUri(null);
       setDownloadedFileLabel(null);
+      refreshStoredUpdateStats();
       setUpdateError('Downloaded APK was cleared from cache. Download it again.');
       return;
     }
     await installApkFile(apkFile);
-  }, [currentVersion, downloadedFileUri, installApkFile, release, updateStatus]);
+  }, [currentVersion, downloadedFileUri, installApkFile, refreshStoredUpdateStats, release, updateStatus]);
+
+  const deleteDownloadedUpdate = useCallback(async () => {
+    if (
+      Platform.OS === 'web' ||
+      statusRef.current === 'downloading' ||
+      statusRef.current === 'installing'
+    ) {
+      return;
+    }
+
+    const targets = new Map<string, File>();
+    if (downloadedFileUri) {
+      const currentFile = new File(downloadedFileUri);
+      if (currentFile.exists) {
+        targets.set(currentFile.uri, currentFile);
+      }
+    }
+    for (const storedFile of listStoredUpdateFiles()) {
+      if (storedFile.exists) {
+        targets.set(storedFile.uri, storedFile);
+      }
+    }
+
+    if (targets.size === 0) {
+      setDownloadedFileUri(null);
+      setDownloadedFileLabel(null);
+      setProgress(null);
+      refreshStoredUpdateStats();
+      if (statusRef.current === 'downloaded') {
+        updateStatus(
+          release
+            ? compareVersions(release.version, currentVersion) > 0
+              ? 'available'
+              : 'upToDate'
+            : 'idle',
+        );
+      }
+      setNotice?.('No downloaded update file found.');
+      return;
+    }
+
+    let freedBytes = 0;
+    let deletedCount = 0;
+    let deleteFailure: unknown = null;
+
+    for (const file of targets.values()) {
+      try {
+        const size = Math.max(0, file.size || 0);
+        file.delete();
+        freedBytes += size;
+        deletedCount += 1;
+      } catch (error) {
+        deleteFailure = error;
+      }
+    }
+
+    refreshStoredUpdateStats();
+
+    if (deletedCount === 0 && deleteFailure !== null) {
+      const msg = errorMessage(deleteFailure);
+      setUpdateError(`Could not delete update file: ${msg}`);
+      setNotice?.(`Could not delete update file: ${msg}`);
+      return;
+    }
+
+    setDownloadedFileUri(null);
+    setDownloadedFileLabel(null);
+    setProgress(null);
+    setUpdateError(null);
+
+    if (statusRef.current === 'downloaded' || statusRef.current === 'error') {
+      updateStatus(
+        release
+          ? compareVersions(release.version, currentVersion) > 0
+            ? 'available'
+            : 'upToDate'
+          : 'idle',
+      );
+    }
+
+    setNotice?.(
+      freedBytes > 0
+        ? `Deleted downloaded update (${formatBytes(freedBytes)} freed).`
+        : 'Deleted downloaded update file.',
+    );
+  }, [currentVersion, downloadedFileUri, refreshStoredUpdateStats, release, setNotice, updateStatus]);
 
   const shareDownloadedIpa = useCallback(async () => {
     if (Platform.OS !== 'ios' || !downloadedFileUri) return;
@@ -325,8 +473,8 @@ export function useAppUpdate({ setNotice }: UseAppUpdateParams = {}): UseAppUpda
         onProgress: ({ bytesWritten, totalBytes }) => {
           if (!isMountedRef.current) return;
           setProgress({
-            bytesWritten,
-            totalBytes: totalBytes > 0 ? totalBytes : asset.size || -1,
+            bytesWritten: Math.max(0, bytesWritten),
+            totalBytes: totalBytes > 0 ? totalBytes : asset.size > 0 ? asset.size : -1,
           });
         },
       });
@@ -337,10 +485,14 @@ export function useAppUpdate({ setNotice }: UseAppUpdateParams = {}): UseAppUpda
       if (!downloaded || !downloaded.exists || downloaded.size <= 0) {
         throw new Error('Downloaded update file is empty or missing.');
       }
+      if (asset.size > 0 && downloaded.size < asset.size) {
+        throw new Error('Downloaded update file is incomplete. Please try again.');
+      }
 
       setDownloadedFileUri(downloaded.uri);
       setDownloadedFileLabel(savedLabel);
       setProgress({ bytesWritten: downloaded.size, totalBytes: downloaded.size });
+      refreshStoredUpdateStats();
 
       if (Platform.OS === 'android') {
         updateStatus('downloaded');
@@ -357,6 +509,7 @@ export function useAppUpdate({ setNotice }: UseAppUpdateParams = {}): UseAppUpda
           // Best-effort cleanup of incomplete download.
         }
       }
+      refreshStoredUpdateStats();
       if (!isMountedRef.current) return;
       if (userCancelledDownloadRef.current || isCancellationError(error)) {
         updateStatus('available');
@@ -377,7 +530,7 @@ export function useAppUpdate({ setNotice }: UseAppUpdateParams = {}): UseAppUpda
         downloadAbortRef.current = null;
       }
     }
-  }, [asset, currentVersion, installApkFile, openReleasePage, release, setNotice, updateStatus]);
+  }, [asset, currentVersion, installApkFile, openReleasePage, refreshStoredUpdateStats, release, setNotice, updateStatus]);
 
   return {
     status,
@@ -387,12 +540,15 @@ export function useAppUpdate({ setNotice }: UseAppUpdateParams = {}): UseAppUpda
     progress,
     downloadedFileUri,
     downloadedFileLabel,
+    storedUpdateSizeBytes,
+    storedUpdateCount,
     errorMessage: updateError,
     lastCheckedAt,
     checkForUpdate,
     downloadAndApplyUpdate,
     installDownloadedUpdate,
     shareDownloadedIpa,
+    deleteDownloadedUpdate,
     cancelDownload,
     openReleasePage,
   };

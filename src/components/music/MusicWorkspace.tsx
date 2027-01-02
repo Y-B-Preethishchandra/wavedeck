@@ -418,6 +418,8 @@ export function MusicWorkspace({ c }: MusicWorkspaceProps) {
       <ScopedInAppNotificationHost
         active={!isIptvTab}
         blurTarget={libraryBlurTarget}
+        respectHorizontalInset
+        respectTopInset
         topOffset={10}
       />
 

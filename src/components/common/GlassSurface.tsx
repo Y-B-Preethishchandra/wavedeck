@@ -181,7 +181,9 @@ export function GlassSheetFrame({
       <ScopedInAppNotificationHost
         active={visible}
         blurTarget={backdropRef}
-        topOffset={Platform.OS === 'ios' ? 54 : 16}
+        respectHorizontalInset
+        respectTopInset
+        topOffset={10}
       />
     </View>
   );

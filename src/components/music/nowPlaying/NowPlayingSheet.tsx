@@ -935,7 +935,9 @@ function NowPlayingSheetContent({
           blurTarget={playerBackdropRef}
           colorsOverride={palette}
           isLightOverride={isLight}
-          topOffset={topInset + 8}
+          respectHorizontalInset
+          respectTopInset
+          topOffset={10}
         />
       </View>
   );

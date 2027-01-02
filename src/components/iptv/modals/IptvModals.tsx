@@ -171,6 +171,7 @@ export function IptvModals({
         customReferrer={ui.customReferrerInput}
         setCustomReferrer={ui.setCustomReferrerInput}
         error={ui.error}
+        onClearError={() => ui.setError("")}
         isAdding={isAdding}
         onClose={() => ui.setSourceModalOpen(false)}
         onPickLocalFile={() =>
@@ -417,10 +418,6 @@ export function IptvModals({
         setPinFormError={ui.setPinFormError}
         onSelectChannel={onSelectChannel}
         setNotice={ui.setNotice}
-        notice={ui.notice}
-        error={ui.error}
-        onClearNotice={() => ui.setNotice("")}
-        onClearError={() => ui.setError("")}
         onClose={() => ui.setUtilityModal(null)}
       />
     </>

@@ -75,6 +75,7 @@ export function MetadataEditorModal({
         light={isLightTheme}
         onBackdropPress={onClose}
         sheetStyle={[styles.detailsSheet, styles.playlistEditorSheet]}
+        visible={visible}
       >
         <SafeAreaView>
           <View style={styles.detailsHeader}>

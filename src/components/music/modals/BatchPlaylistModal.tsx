@@ -45,6 +45,7 @@ export function BatchPlaylistModal({
         light={isLightTheme}
         onBackdropPress={onClose}
         sheetStyle={styles.detailsSheet}
+        visible={visible}
       >
         <SafeAreaView>
           <View style={styles.detailsHeader}>

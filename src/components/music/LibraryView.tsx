@@ -110,10 +110,6 @@ interface LibraryViewProps {
   onDeletePlaylist: (playlist: Playlist) => void;
   recentViewMode?: 'unique' | 'sessions';
   onRecentViewModeChange?: (mode: 'unique' | 'sessions') => void;
-  canUndoQueueChange?: boolean;
-  undoQueueLabel?: string;
-  onUndoQueueChange?: () => void;
-  onDismissQueueUndo?: () => void;
   onOpenDrivingMode?: () => void;
 }
 
@@ -188,10 +184,6 @@ export function LibraryView({
   onDeletePlaylist,
   recentViewMode = 'unique',
   onRecentViewModeChange,
-  canUndoQueueChange = false,
-  undoQueueLabel,
-  onUndoQueueChange,
-  onDismissQueueUndo,
   onOpenDrivingMode,
 }: LibraryViewProps) {
   const flatListRef = useRef<FlatList<LibraryListItem> | null>(null);
@@ -294,43 +286,6 @@ export function LibraryView({
             </Pressable>
           ))}
         </View>
-      )}
-      {canUndoQueueChange && onUndoQueueChange && (
-        <GlassSurface
-          blurTarget={ambientBlurTarget}
-          light={isLightTheme}
-          intensity={32}
-          style={[
-            styles.noticeGlass,
-            { marginBottom: 10, borderColor: colors.accent },
-          ]}
-          contentStyle={[styles.noticeContent, { gap: 10 }]}
-        >
-          <Text style={[styles.noticeText, { fontWeight: '700' }]}>
-            {undoQueueLabel === 'clear'
-              ? 'Queue cleared.'
-              : undoQueueLabel === 'shuffle'
-                ? 'Queue shuffled.'
-                : 'Queue updated.'}
-          </Text>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Undo last queue change"
-            onPress={onUndoQueueChange}
-            style={[styles.shuffleButton, { minHeight: 28, paddingHorizontal: 10 }]}
-          >
-            <Text style={styles.shuffleButtonText}>UNDO</Text>
-          </Pressable>
-          {onDismissQueueUndo && (
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="Dismiss queue undo"
-              onPress={onDismissQueueUndo}
-            >
-              <Text style={styles.noticeClose}>×</Text>
-            </Pressable>
-          )}
-        </GlassSurface>
       )}
       {listingPlaylists && (
         <View style={styles.smartPlaylistSection}>

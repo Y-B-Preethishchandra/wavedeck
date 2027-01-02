@@ -2,11 +2,13 @@ import type { ComponentRef, RefObject } from "react";
 import { ActivityIndicator, Platform, Text, View } from "react-native";
 
 import type { IPTVColors } from "../../constants/iptv";
+import { THEME_COLORS } from "../../constants/theme";
 import type { ProgrammeReminder } from "../../services/storage/iptvStorage";
 import type { IPTVStyles } from "../../styles/iptv/iptvStyles";
 import type { GuideSource, Programme } from "../../utils/iptv/guide";
 import type { Channel } from "../../utils/iptv/playlist";
 import GlassSurface from "../common/GlassSurface";
+import { InAppStatusNotice } from "../common/InAppNotification";
 import Pressable from "../common/TVFocusablePressable";
 
 export function IptvProgrammeSection({
@@ -81,77 +83,46 @@ export function IptvProgrammeSection({
 
       {selectedChannel &&
       (selectedChannel.streamError || (isUsingVlc ? vlcError : playbackErrorMessage)) ? (
-        <GlassSurface
+        <InAppStatusNotice
           blurTarget={ambientBlurTarget}
-          light={isLightTheme}
-          intensity={32}
-          style={[
-            styles.errorBanner,
-            {
-              padding: 0,
-              borderWidth: 1,
-              borderColor: isLightTheme
-                ? "rgba(180, 35, 24, 0.34)"
-                : "rgba(240, 141, 126, 0.48)",
-              borderRadius: 12,
-            },
-          ]}
-          contentStyle={{
-            flexDirection: "row",
-            alignItems: "center",
-            gap: 10,
-            padding: 12,
-          }}
-        >
-          <View
-            accessibilityLiveRegion="polite"
-            accessibilityRole="alert"
-            style={{ flex: 1, gap: 2 }}
-          >
-            <Text
-              style={{
-                color: colors.danger,
-                fontSize: 9,
-                fontWeight: "800",
-                letterSpacing: 1.4,
-              }}
-            >
-              CHANNEL ERROR
-            </Text>
-            <Text style={{ color: colors.ink, fontSize: 12, lineHeight: 17 }}>
-              {selectedChannel.streamError ?? (isUsingVlc ? vlcError : playbackErrorMessage)}
-            </Text>
-          </View>
-        </GlassSurface>
+          colors={THEME_COLORS[isLightTheme ? "light" : "dark"]}
+          isLightTheme={isLightTheme}
+          label="CHANNEL ERROR"
+          message={
+            selectedChannel.streamError ??
+            (isUsingVlc ? vlcError : playbackErrorMessage) ??
+            ""
+          }
+          style={{ marginTop: 12 }}
+          tone="error"
+        />
       ) : null}
 
       {selectedChannel && !selectedChannel.streamError && (recoveryMessage || isOffline) ? (
-        <GlassSurface
+        <InAppStatusNotice
+          action={
+            (status === "error" || Boolean(vlcError)) &&
+            !isOffline &&
+            Platform.OS !== "web"
+              ? {
+                  label: "Retry now",
+                  accessibilityLabel: "Retry channel stream now",
+                  onPress: onRetryPlayback,
+                }
+              : undefined
+          }
           blurTarget={ambientBlurTarget}
-          light={isLightTheme}
-          intensity={32}
-          style={[styles.recoveryPanel, { padding: 0, borderColor: colors.accentBorder }]}
-          contentStyle={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 12, padding: 12 }}
-        >
-          <View accessibilityLiveRegion="polite" style={{ flex: 1, flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 12 }}>
-            <Text style={styles.recoveryText}>
-              {isOffline
-                ? "No internet connection. Playback will retry when you reconnect."
-                : recoveryMessage}
-            </Text>
-            {(status === "error" || Boolean(vlcError)) && !isOffline && Platform.OS !== "web" ? (
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="Retry channel stream now"
-                accessibilityHint="Attempts to reconnect the current live stream."
-                onPress={onRetryPlayback}
-                style={styles.retryButton}
-              >
-                <Text style={styles.retryButtonText}>Retry now</Text>
-              </Pressable>
-            ) : null}
-          </View>
-        </GlassSurface>
+          colors={THEME_COLORS[isLightTheme ? "light" : "dark"]}
+          isLightTheme={isLightTheme}
+          label={isOffline ? "OFFLINE" : "STREAM RECOVERY"}
+          message={
+            isOffline
+              ? "No internet connection. Playback will retry when you reconnect."
+              : recoveryMessage
+          }
+          style={{ marginTop: 10 }}
+          tone="info"
+        />
       ) : null}
 
       <View style={styles.guideHeader}>

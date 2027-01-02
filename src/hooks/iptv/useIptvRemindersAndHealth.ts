@@ -2,7 +2,7 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import * as BackgroundTask from "expo-background-task";
 import * as TaskManager from "expo-task-manager";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Alert, AppState, Platform } from "react-native";
+import { AppState, Platform } from "react-native";
 
 import type { StreamHealthStatus } from "../../constants/iptv";
 import {
@@ -46,6 +46,7 @@ export function useIptvRemindersAndHealth({
   selectChannel,
   onActivateTab,
   setNotice,
+  onTriggerReminder,
 }: {
   settings: PlayerSettings;
   visibleChannels: Channel[];
@@ -53,6 +54,12 @@ export function useIptvRemindersAndHealth({
   selectChannel: (channelId: string | null) => void;
   onActivateTab?: () => void;
   setNotice: (message: string) => void;
+  onTriggerReminder?: (payload: {
+    id: string;
+    title: string;
+    detail: string;
+    channelId: string;
+  }) => void;
 }) {
   const [reminders, setReminders] = useState<ProgrammeReminder[]>([]);
   const remindersRef = useRef<ProgrammeReminder[]>([]);
@@ -154,22 +161,16 @@ export function useIptvRemindersAndHealth({
             // fallback to inline notice below
           }
         }
-        setNotice(`Programme reminder: "${reminder.title}" (${detail}).`);
+      }
+      if (onTriggerReminder) {
+        onTriggerReminder({
+          id: reminder.id,
+          title: reminder.title,
+          detail,
+          channelId: reminder.channelId,
+        });
       } else {
-        Alert.alert(
-          leadMs > 0 ? "Programme starting soon" : "Programme starting now",
-          `"${reminder.title}" — ${detail}`,
-          [
-            { text: "Dismiss", style: "cancel" },
-            {
-              text: "Tune in",
-              onPress: () => {
-                onActivateTab?.();
-                selectChannel(reminder.channelId);
-              },
-            },
-          ],
-        );
+        setNotice(`Programme reminder: "${reminder.title}" (${detail}).`);
       }
     };
 
@@ -204,7 +205,7 @@ export function useIptvRemindersAndHealth({
       appSub.remove();
       timers.forEach((timer) => clearTimeout(timer));
     };
-  }, [onActivateTab, reminders, saveReminders, selectChannel, setNotice, settings.reminderLeadMinutes]);
+  }, [onActivateTab, onTriggerReminder, reminders, saveReminders, selectChannel, setNotice, settings.reminderLeadMinutes]);
 
   useEffect(
     () => () => {

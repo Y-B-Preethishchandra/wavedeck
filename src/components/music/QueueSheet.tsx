@@ -12,14 +12,9 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { GlassSheetFrame } from '../common/GlassSurface';
-import {
-  InAppNotificationHost,
-  type InAppNotificationColors,
-} from '../common/InAppNotification';
 import Pressable from '../common/TVFocusablePressable';
 import type { Track } from '../../types/music';
 import { getTrackArtworkUri } from '../../utils/music/musicUtils';
-import { inferNotificationTone } from '../../utils/notificationTone';
 import { Artwork, QueueDragHandle } from './PlaybackPrimitives';
 
 type QueueSheetStyles = {
@@ -76,10 +71,6 @@ export function QueueSheet({
   onSaveAsPlaylist,
   isLightTheme = false,
   accentGlowColor,
-  notificationColors,
-  notice = '',
-  onClearNotice,
-  reduceMotion = false,
 }: {
   visible: boolean;
   tracks: Track[];
@@ -103,10 +94,6 @@ export function QueueSheet({
   onSaveAsPlaylist?: () => void;
   isLightTheme?: boolean;
   accentGlowColor?: string;
-  notificationColors?: InAppNotificationColors;
-  notice?: string;
-  onClearNotice?: () => void;
-  reduceMotion?: boolean;
 }) {
   const availableTracks = tracks.filter(
     (track) =>
@@ -140,7 +127,6 @@ export function QueueSheet({
       transparent
       visible={visible}
     >
-      <View style={{ flex: 1 }}>
       <GlassSheetFrame
         accentGlowColor={accentGlowColor}
         backdropStyle={styles.detailsBackdrop}
@@ -148,6 +134,7 @@ export function QueueSheet({
         light={isLightTheme}
         onBackdropPress={onClose}
         sheetStyle={[styles.detailsSheet, styles.queueSheet]}
+        visible={visible}
       >
         <SafeAreaView style={{ flex: 1 }}>
           <View style={styles.detailsHeader}>
@@ -330,27 +317,6 @@ export function QueueSheet({
           </ScrollView>
         </SafeAreaView>
       </GlassSheetFrame>
-      {notificationColors && onClearNotice && (
-        <InAppNotificationHost
-          colors={notificationColors}
-          isLightTheme={isLightTheme}
-          items={
-            notice
-              ? [
-                  {
-                    key: 'queue-notice',
-                    message: notice,
-                    tone: inferNotificationTone(notice),
-                    onDismiss: onClearNotice,
-                  },
-                ]
-              : []
-          }
-          reduceMotion={reduceMotion}
-          topOffset={Platform.OS === 'ios' ? 54 : 16}
-        />
-      )}
-      </View>
     </Modal>
   );
 }

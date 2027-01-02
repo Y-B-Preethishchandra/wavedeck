@@ -203,31 +203,6 @@ export function createMusicLibraryStyles(COLORS: ThemeColors) {
     filterChipTextSelected: {
       color: COLORS.accent,
     },
-    noticeGlass: {
-      borderRadius: 12,
-      marginBottom: 9,
-    },
-    notice: {
-      minHeight: 38,
-    },
-    noticeContent: {
-      minHeight: 38,
-      paddingHorizontal: 12,
-      paddingVertical: 9,
-      flexDirection: 'row' as const,
-      alignItems: 'center' as const,
-    },
-    noticeText: {
-      flex: 1,
-      color: COLORS.noticeText,
-      fontSize: 11,
-      lineHeight: 16,
-    },
-    noticeClose: {
-      color: COLORS.secondaryText,
-      fontSize: 20,
-      marginLeft: 8,
-    },
     trackCard: {
       borderRadius: 17,
       marginBottom: 8,

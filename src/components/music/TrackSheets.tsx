@@ -67,6 +67,7 @@ export function TrackDetailsSheet({
         light={isLightTheme}
         onBackdropPress={onClose}
         sheetStyle={styles.detailsSheet}
+        visible={track !== null}
       >
         <SafeAreaView>
           <View style={styles.detailsHeader}>
@@ -209,6 +210,7 @@ export function TrackOptionsSheet({
         light={isLightTheme}
         onBackdropPress={onClose}
         sheetStyle={[styles.detailsSheet, styles.trackOptionsSheet]}
+        visible={track !== null}
       >
         <SafeAreaView>
           <View style={styles.detailsHeader}>
@@ -384,6 +386,7 @@ export function SleepTimerSheet({
         light={isLightTheme}
         onBackdropPress={onClose}
         sheetStyle={[styles.detailsSheet, styles.trackOptionsSheet]}
+        visible={visible}
       >
         <SafeAreaView>
           <View style={styles.detailsHeader}>

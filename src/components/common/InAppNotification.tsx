@@ -1,9 +1,14 @@
 import {
+  createContext,
+  useCallback,
+  useContext,
   useEffect,
+  useId,
   useMemo,
   useRef,
   useState,
   type ComponentRef,
+  type PropsWithChildren,
   type RefObject,
 } from 'react';
 import {
@@ -14,6 +19,8 @@ import {
   StyleSheet,
   Text,
   View,
+  type StyleProp,
+  type ViewStyle,
 } from 'react-native';
 
 import { type ThemeColors } from '../../constants/theme';
@@ -34,16 +41,121 @@ export type InAppNotificationColors = Pick<
   | 'errorSurface'
 >;
 
+export type InAppNotificationAction = {
+  label: string;
+  accessibilityLabel?: string;
+  onPress: () => void;
+};
+
 export type InAppNotificationItem = {
   key: string;
   message: string;
   tone: InAppNotificationTone;
   autoDismissMs?: number;
+  action?: InAppNotificationAction;
   onDismiss: () => void;
 };
 
 const DEFAULT_INFO_AUTO_DISMISS_MS = 5000;
 const USE_NATIVE_DRIVER = Platform.OS !== 'web';
+
+type NotificationScopeContextValue = {
+  items: InAppNotificationItem[];
+  colors: InAppNotificationColors;
+  isLightTheme: boolean;
+  reduceMotion: boolean;
+  topHostId: string | null;
+  registerHost: (id: string) => void;
+  unregisterHost: (id: string) => void;
+};
+
+const NotificationScopeContext = createContext<NotificationScopeContextValue | null>(null);
+
+export function InAppNotificationProvider({
+  children,
+  items,
+  colors,
+  isLightTheme,
+  reduceMotion = false,
+}: PropsWithChildren<{
+  items: InAppNotificationItem[];
+  colors: InAppNotificationColors;
+  isLightTheme: boolean;
+  reduceMotion?: boolean;
+}>) {
+  const [activeHostIds, setActiveHostIds] = useState<string[]>([]);
+
+  const registerHost = useCallback((id: string) => {
+    setActiveHostIds((prev) => (prev.includes(id) ? prev : [...prev, id]));
+  }, []);
+
+  const unregisterHost = useCallback((id: string) => {
+    setActiveHostIds((prev) => (prev.includes(id) ? prev.filter((entry) => entry !== id) : prev));
+  }, []);
+
+  const topHostId = activeHostIds.length > 0 ? activeHostIds[activeHostIds.length - 1] : null;
+
+  const value = useMemo<NotificationScopeContextValue>(
+    () => ({
+      items,
+      colors,
+      isLightTheme,
+      reduceMotion,
+      topHostId,
+      registerHost,
+      unregisterHost,
+    }),
+    [colors, isLightTheme, items, reduceMotion, registerHost, topHostId, unregisterHost],
+  );
+
+  return (
+    <NotificationScopeContext.Provider value={value}>
+      {children}
+    </NotificationScopeContext.Provider>
+  );
+}
+
+export function ScopedInAppNotificationHost({
+  active = true,
+  blurTarget,
+  topOffset = 10,
+  colorsOverride,
+  isLightOverride,
+}: {
+  active?: boolean;
+  blurTarget?: RefObject<ComponentRef<typeof View> | null>;
+  topOffset?: number;
+  colorsOverride?: InAppNotificationColors;
+  isLightOverride?: boolean;
+}) {
+  const ctx = useContext(NotificationScopeContext);
+  const hostId = useId();
+  const registerHost = ctx?.registerHost;
+  const unregisterHost = ctx?.unregisterHost;
+
+  useEffect(() => {
+    if (!active || !registerHost || !unregisterHost) return;
+    registerHost(hostId);
+    return () => {
+      unregisterHost(hostId);
+    };
+  }, [active, hostId, registerHost, unregisterHost]);
+
+  if (!ctx || !active || ctx.topHostId !== hostId) {
+    return null;
+  }
+
+  return (
+    <InAppNotificationHost
+      blurTarget={blurTarget}
+      colors={colorsOverride ?? ctx.colors}
+      isLightTheme={isLightOverride ?? ctx.isLightTheme}
+      items={ctx.items}
+      reduceMotion={ctx.reduceMotion}
+      topOffset={topOffset}
+    />
+  );
+}
 
 function NotificationStatusIcon({
   tone,
@@ -77,6 +189,31 @@ function DismissCrossIcon({ color }: { color: string }) {
   );
 }
 
+function getTonePalette(
+  tone: InAppNotificationTone,
+  colors: InAppNotificationColors,
+  isLightTheme: boolean,
+) {
+  const isError = tone === 'error';
+  return {
+    isError,
+    toneAccent: isError ? colors.error : colors.accent,
+    badgeBg: isError ? colors.errorSurface : colors.selectedSurface,
+    borderColor: isError
+      ? isLightTheme
+        ? 'rgba(180, 35, 24, 0.34)'
+        : 'rgba(240, 141, 126, 0.48)'
+      : colors.selectedBorder,
+    surfaceBg: isError
+      ? isLightTheme
+        ? 'rgba(254, 242, 241, 0.94)'
+        : 'rgba(36, 19, 18, 0.88)'
+      : isLightTheme
+        ? 'rgba(255, 255, 255, 0.92)'
+        : 'rgba(20, 22, 19, 0.88)',
+  };
+}
+
 function InAppNotificationBanner({
   item,
   colors,
@@ -90,7 +227,11 @@ function InAppNotificationBanner({
   blurTarget?: RefObject<ComponentRef<typeof View> | null>;
   reduceMotion?: boolean;
 }) {
-  const isError = item.tone === 'error';
+  const { isError, toneAccent, badgeBg, borderColor, surfaceBg } = getTonePalette(
+    item.tone,
+    colors,
+    isLightTheme,
+  );
   const autoDismissMs =
     item.autoDismissMs ?? (isError ? 0 : DEFAULT_INFO_AUTO_DISMISS_MS);
 
@@ -249,21 +390,6 @@ function InAppNotificationBanner({
     [dragX, dragY],
   );
 
-  const toneAccent = isError ? colors.error : colors.accent;
-  const badgeBg = isError ? colors.errorSurface : colors.selectedSurface;
-  const borderColor = isError
-    ? isLightTheme
-      ? 'rgba(180, 35, 24, 0.34)'
-      : 'rgba(240, 141, 126, 0.48)'
-    : colors.selectedBorder;
-  const surfaceBg = isError
-    ? isLightTheme
-      ? 'rgba(254, 242, 241, 0.94)'
-      : 'rgba(36, 19, 18, 0.88)'
-    : isLightTheme
-      ? 'rgba(255, 255, 255, 0.92)'
-      : 'rgba(20, 22, 19, 0.88)';
-
   const animatedTranslateY = Animated.add(
     entryAnim.interpolate({
       inputRange: [0, 1],
@@ -338,6 +464,26 @@ function InAppNotificationBanner({
             </Text>
           </View>
 
+          {item.action && (
+            <Pressable
+              accessibilityLabel={item.action.accessibilityLabel ?? item.action.label}
+              accessibilityRole="button"
+              onPress={item.action.onPress}
+              style={({ pressed }) => [
+                styles.actionButton,
+                {
+                  backgroundColor: badgeBg,
+                  borderColor,
+                },
+                pressed && styles.dismissButtonPressed,
+              ]}
+            >
+              <Text style={[styles.actionButtonText, { color: toneAccent }]}>
+                {item.action.label}
+              </Text>
+            </Pressable>
+          )}
+
           <Pressable
             accessibilityHint="Closes this notification."
             accessibilityLabel={
@@ -381,6 +527,122 @@ function InAppNotificationBanner({
         )}
       </GlassSurface>
     </Animated.View>
+  );
+}
+
+export function InAppStatusNotice({
+  message,
+  tone = 'info',
+  label,
+  colors,
+  isLightTheme,
+  blurTarget,
+  action,
+  onDismiss,
+  style,
+}: {
+  message: string;
+  tone?: InAppNotificationTone;
+  label?: string;
+  colors: InAppNotificationColors;
+  isLightTheme: boolean;
+  blurTarget?: RefObject<ComponentRef<typeof View> | null>;
+  action?: InAppNotificationAction;
+  onDismiss?: () => void;
+  style?: StyleProp<ViewStyle>;
+}) {
+  if (!message.trim()) return null;
+  const { isError, toneAccent, badgeBg, borderColor, surfaceBg } = getTonePalette(
+    tone,
+    colors,
+    isLightTheme,
+  );
+
+  return (
+    <GlassSurface
+      blurTarget={blurTarget}
+      intensity={isLightTheme ? 52 : 40}
+      light={isLightTheme}
+      style={[
+        styles.inlineCard,
+        {
+          borderColor,
+          backgroundColor: surfaceBg,
+        },
+        style,
+      ]}
+    >
+      <View
+        accessibilityLiveRegion={isError ? 'assertive' : 'polite'}
+        accessibilityRole="alert"
+        style={styles.cardBody}
+      >
+        <View style={[styles.accentRail, { backgroundColor: toneAccent }]} />
+
+        <View
+          style={[
+            styles.iconBadge,
+            {
+              backgroundColor: badgeBg,
+              borderColor,
+            },
+          ]}
+        >
+          <NotificationStatusIcon color={toneAccent} tone={tone} />
+        </View>
+
+        <View style={styles.copyColumn}>
+          <Text style={[styles.eyebrow, { color: toneAccent }]}>
+            {label ?? (isError ? 'ERROR' : 'NOTICE')}
+          </Text>
+          <Text style={[styles.messageText, { color: colors.primaryText }]}>
+            {message}
+          </Text>
+        </View>
+
+        {action && (
+          <Pressable
+            accessibilityLabel={action.accessibilityLabel ?? action.label}
+            accessibilityRole="button"
+            onPress={action.onPress}
+            style={({ pressed }) => [
+              styles.actionButton,
+              {
+                backgroundColor: badgeBg,
+                borderColor,
+              },
+              pressed && styles.dismissButtonPressed,
+            ]}
+          >
+            <Text style={[styles.actionButtonText, { color: toneAccent }]}>
+              {action.label}
+            </Text>
+          </Pressable>
+        )}
+
+        {onDismiss && (
+          <Pressable
+            accessibilityHint="Closes this notification."
+            accessibilityLabel={
+              isError ? 'Dismiss error notification' : 'Dismiss notification'
+            }
+            accessibilityRole="button"
+            hitSlop={10}
+            onPress={onDismiss}
+            style={({ pressed }) => [
+              styles.dismissButton,
+              {
+                backgroundColor: colors.controlSurface,
+                borderColor: colors.controlBorder,
+              },
+              pressed && styles.dismissButtonPressed,
+            ]}
+          >
+            <DismissCrossIcon color={colors.secondaryText} />
+          </Pressable>
+        )}
+      </View>
+    </GlassSurface>
   );
 }
 
@@ -447,6 +709,9 @@ const styles = StyleSheet.create({
   card: {
     borderRadius: 16,
   },
+  inlineCard: {
+    borderRadius: 14,
+  },
   cardBody: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -512,6 +777,20 @@ const styles = StyleSheet.create({
     fontSize: 12.5,
     lineHeight: 17,
     fontWeight: '600',
+  },
+  actionButton: {
+    minHeight: 28,
+    paddingHorizontal: 10,
+    borderRadius: 14,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexShrink: 0,
+  },
+  actionButtonText: {
+    fontSize: 10,
+    fontWeight: '800',
+    letterSpacing: 0.7,
   },
   dismissButton: {
     width: 28,

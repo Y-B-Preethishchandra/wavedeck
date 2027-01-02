@@ -1,14 +1,21 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { StatusBar } from 'expo-status-bar';
+import { useMemo } from 'react';
 import { Platform } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
+import {
+  InAppNotificationProvider,
+  type InAppNotificationItem,
+} from './components/common/InAppNotification';
 import { MusicModals } from './components/music/modals/MusicModals';
 import { MusicWorkspace } from './components/music/MusicWorkspace';
 import { NowPlayingSheet } from './components/music/nowPlaying/NowPlayingSheet';
 import { SLEEP_TIMER_KEY } from './constants/music';
+import { getPlayerThemePalette } from './constants/theme';
 import { useMusicAppController } from './hooks/music/useMusicAppController';
 import { normalizeAbLoopBounds } from './utils/music/musicUtils';
 import { nextAvailableQueueIndex } from './utils/music/playbackState';
+import { inferNotificationTone } from './utils/notificationTone';
 import { type Track } from './types/music';
 
 function MusicPlayer() {
@@ -17,6 +24,8 @@ function MusicPlayer() {
     playerArtworkSize,
     notice,
     setNotice,
+    iptvCrossTabReminder,
+    setIptvCrossTabReminder,
     isPlayerOpen,
     setIsPlayerOpen,
     setIsSettingsOpen,
@@ -61,8 +70,92 @@ function MusicPlayer() {
     prefs.isRepeatAll,
   );
   const upNextTrack = upNextIndex >= 0 ? engine.playbackQueue[upNextIndex] ?? null : null;
+  const playerPalette = useMemo(
+    () => getPlayerThemePalette(prefs.playerTheme, persistence.theme),
+    [persistence.theme, prefs.playerTheme],
+  );
+  const {
+    previousQueueSnapshot,
+    undoQueueChange,
+    dismissQueueUndo,
+  } = queueActions;
+  const notificationItems = useMemo<InAppNotificationItem[]>(() => {
+    const list: InAppNotificationItem[] = [];
+    const suppressRedundantClearNotice =
+      notice === 'Playback queue cleared.' &&
+      previousQueueSnapshot?.label === 'clear' &&
+      !c.isIptvTab &&
+      !isQueueOpen;
+    if (notice && !suppressRedundantClearNotice) {
+      list.push({
+        key: 'music-notice',
+        message: notice,
+        tone: inferNotificationTone(notice),
+        onDismiss: () => setNotice(''),
+      });
+    }
+    if (previousQueueSnapshot && !c.isIptvTab && !isQueueOpen) {
+      const undoMessage =
+        previousQueueSnapshot.label === 'clear'
+          ? 'Queue cleared.'
+          : previousQueueSnapshot.label === 'shuffle'
+            ? 'Queue shuffled.'
+            : 'Queue updated.';
+      list.push({
+        key: `queue-undo:${previousQueueSnapshot.label}`,
+        message: undoMessage,
+        tone: 'info',
+        autoDismissMs: 0,
+        action: {
+          label: 'UNDO',
+          accessibilityLabel: 'Undo last queue change',
+          onPress: undoQueueChange,
+        },
+        onDismiss: () => {
+          dismissQueueUndo();
+          if (notice === 'Playback queue cleared.') {
+            setNotice('');
+          }
+        },
+      });
+    }
+    if (iptvCrossTabReminder && !c.isIptvTab) {
+      list.push({
+        key: `cross-tab-reminder:${iptvCrossTabReminder.id}`,
+        message: iptvCrossTabReminder.message,
+        tone: 'info',
+        autoDismissMs: 0,
+        action: {
+          label: 'TUNE IN',
+          accessibilityLabel: 'Tune in to reminded programme',
+          onPress: () => {
+            iptvCrossTabReminder.onTuneIn();
+            setIptvCrossTabReminder(null);
+          },
+        },
+        onDismiss: () => setIptvCrossTabReminder(null),
+      });
+    }
+    return list;
+  }, [
+    c.isIptvTab,
+    dismissQueueUndo,
+    iptvCrossTabReminder,
+    isQueueOpen,
+    notice,
+    previousQueueSnapshot,
+    setIptvCrossTabReminder,
+    setNotice,
+    undoQueueChange,
+  ]);
 
   return (
+    <InAppNotificationProvider
+      colors={playerPalette}
+      isLightTheme={isLightTheme}
+      items={notificationItems}
+      reduceMotion={prefs.reduceMotion}
+    >
     <SafeAreaView style={styles.safeArea} edges={['top', 'left', 'right']}>
       <StatusBar style={isLightTheme ? 'dark' : 'light'} />
 
@@ -213,8 +306,6 @@ function MusicPlayer() {
             : undefined
         }
         onNotice={setNotice}
-        notice={notice}
-        onClearNotice={() => setNotice('')}
       />
 
       <MusicModals
@@ -222,9 +313,6 @@ function MusicPlayer() {
         styles={styles}
         isLightTheme={isLightTheme}
         playerTheme={prefs.playerTheme}
-        notice={notice}
-        onClearNotice={() => setNotice('')}
-        reduceMotion={prefs.reduceMotion}
         tracks={persistence.tracks}
         playlists={persistence.playlists}
         playlistsReady={persistence.playlistsReady}
@@ -453,6 +541,7 @@ function MusicPlayer() {
         onDeleteCustomEqPreset={prefs.deleteCustomEqPreset}
       />
     </SafeAreaView>
+    </InAppNotificationProvider>
   );
 }
 

@@ -197,6 +197,7 @@ export function TimelineEpgModal({
         light={isLightTheme}
         onBackdropPress={handleClose}
         sheetStyle={[styles.card, { borderColor: colors.line }]}
+        visible={visible}
       >
           <View style={styles.header}>
             <View>

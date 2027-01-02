@@ -42,6 +42,7 @@ export function DuplicateReviewModal({
         light={isLightTheme}
         onBackdropPress={onClose}
         sheetStyle={[styles.detailsSheet, styles.queueSheet]}
+        visible={groups.length > 0}
       >
         <SafeAreaView style={{ flex: 1 }}>
           <View style={styles.detailsHeader}>

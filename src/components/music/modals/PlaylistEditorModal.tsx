@@ -1,9 +1,10 @@
 import React from 'react';
 import { Modal, Text, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { type ThemeColors } from '../../../constants/theme';
+import { THEME_COLORS, type ThemeColors } from '../../../constants/theme';
 import { type MusicStyles } from '../../../styles/music/musicStyles';
 import { GlassSheetFrame } from '../../common/GlassSurface';
+import { InAppStatusNotice } from '../../common/InAppNotification';
 import Pressable from '../../common/TVFocusablePressable';
 
 interface PlaylistEditorModalProps {
@@ -47,6 +48,7 @@ export function PlaylistEditorModal({
         light={isLightTheme}
         onBackdropPress={onClose}
         sheetStyle={[styles.detailsSheet, styles.playlistEditorSheet]}
+        visible={visible}
       >
         <SafeAreaView>
           <View style={styles.detailsHeader}>
@@ -82,9 +84,16 @@ export function PlaylistEditorModal({
               value={playlistName}
             />
             {formError.length > 0 && (
-              <Text accessibilityRole="alert" style={styles.playlistFormError}>
-                {formError}
-              </Text>
+              <InAppStatusNotice
+                colors={{
+                  ...THEME_COLORS[isLightTheme ? 'light' : 'dark'],
+                  accent: colors.accent,
+                }}
+                isLightTheme={isLightTheme}
+                message={formError}
+                style={{ marginTop: 10 }}
+                tone="error"
+              />
             )}
             <View style={styles.playlistEditorActions}>
               <Pressable

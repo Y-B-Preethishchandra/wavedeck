@@ -82,6 +82,12 @@ export function useIptvUiState() {
   const [showEpgOverlay, setShowEpgOverlay] = useState(false);
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
+  const [reminderBanner, setReminderBanner] = useState<{
+    id: string;
+    title: string;
+    detail: string;
+    channelId: string;
+  } | null>(null);
   const [isCasting, setIsCasting] = useState(false);
   const [isPlayerFullscreen, setIsPlayerFullscreen] = useState(false);
   const [showTvOverlayControls, setShowTvOverlayControls] = useState(true);
@@ -175,6 +181,8 @@ export function useIptvUiState() {
     setNotice,
     error,
     setError,
+    reminderBanner,
+    setReminderBanner,
     isCasting,
     setIsCasting,
     isPlayerFullscreen,

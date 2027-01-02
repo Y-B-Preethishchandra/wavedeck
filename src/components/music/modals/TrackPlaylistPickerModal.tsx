@@ -43,6 +43,7 @@ export function TrackPlaylistPickerModal({
         light={isLightTheme}
         onBackdropPress={onClose}
         sheetStyle={styles.detailsSheet}
+        visible={track !== null}
       >
         <SafeAreaView>
           <View style={styles.detailsHeader}>

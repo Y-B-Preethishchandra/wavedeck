@@ -13,6 +13,7 @@ import {
   type ViewStyle,
 } from 'react-native';
 
+import { ScopedInAppNotificationHost } from './InAppNotification';
 import Pressable from './TVFocusablePressable';
 
 export default function GlassSurface({
@@ -107,6 +108,7 @@ export function GlassAmbientBackdrop({
  */
 export function GlassSheetFrame({
   children,
+  visible = true,
   light = false,
   intensity = 68,
   backdropStyle,
@@ -120,6 +122,7 @@ export function GlassSheetFrame({
   accentGlowColor,
   accessibilityViewIsModal,
 }: PropsWithChildren<{
+  visible?: boolean;
   light?: boolean;
   intensity?: number;
   backdropStyle?: StyleProp<ViewStyle>;
@@ -175,6 +178,11 @@ export function GlassSheetFrame({
       >
         {children}
       </GlassSurface>
+      <ScopedInAppNotificationHost
+        active={visible}
+        blurTarget={backdropRef}
+        topOffset={Platform.OS === 'ios' ? 54 : 16}
+      />
     </View>
   );
 }

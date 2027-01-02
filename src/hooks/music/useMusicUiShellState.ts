@@ -17,6 +17,11 @@ export function useMusicUiShellState() {
   const isPickingSystemMediaRef = useRef(false);
 
   const [notice, setNotice] = useState('');
+  const [iptvCrossTabReminder, setIptvCrossTabReminder] = useState<{
+    id: string;
+    message: string;
+    onTuneIn: () => void;
+  } | null>(null);
   const [isPlayerOpen, setIsPlayerOpen] = useState(false);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [isIptvTab, setIsIptvTab] = useState(isTvDevice);
@@ -64,6 +69,8 @@ export function useMusicUiShellState() {
     isPickingSystemMediaRef,
     notice,
     setNotice,
+    iptvCrossTabReminder,
+    setIptvCrossTabReminder,
     isPlayerOpen,
     setIsPlayerOpen,
     isSettingsOpen,

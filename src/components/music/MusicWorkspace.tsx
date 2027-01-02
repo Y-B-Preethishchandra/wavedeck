@@ -6,9 +6,8 @@ import { getPlayerThemePalette } from '../../constants/theme';
 import { type MusicAppController } from '../../hooks/music/useMusicAppController';
 import { type Track } from '../../types/music';
 import { evaluateSmartPlaylist } from '../../utils/music/smartPlaylists';
-import { inferNotificationTone } from '../../utils/notificationTone';
 import { BottomDock } from '../common/BottomDock';
-import { InAppNotificationHost } from '../common/InAppNotification';
+import { ScopedInAppNotificationHost } from '../common/InAppNotification';
 import IPTVScreen from '../iptv/IPTVScreen';
 import { AudioHost } from './AudioHost';
 import { IptvMiniPlayerBar } from './IptvMiniPlayerBar';
@@ -24,15 +23,11 @@ export function MusicWorkspace({ c }: MusicWorkspaceProps) {
     insets,
     isTvDevice,
     libraryBlurTarget,
-    notice,
     setNotice,
     isSettingsOpen,
     setIsSettingsOpen,
-    isPlayerOpen,
-    isQueueOpen,
-    isEqualizerOpen,
-    isDrivingModeOpen,
     setIsDrivingModeOpen,
+    setIptvCrossTabReminder,
     isIptvTab,
     setIsIptvTab,
     hasVisitedIptvTab,
@@ -136,6 +131,7 @@ export function MusicWorkspace({ c }: MusicWorkspaceProps) {
               setIsIptvTab(true);
               setIsSettingsOpen(false);
             }}
+            onCrossTabReminder={setIptvCrossTabReminder}
           />
         </BlurTargetView>
       )}
@@ -413,41 +409,17 @@ export function MusicWorkspace({ c }: MusicWorkspaceProps) {
               onDeletePlaylist={playlistsAndBatch.deletePlaylist}
               recentViewMode={libraryView.recentViewMode}
               onRecentViewModeChange={libraryView.setRecentViewMode}
-              canUndoQueueChange={queueActions.previousQueueSnapshot !== null}
-              undoQueueLabel={queueActions.previousQueueSnapshot?.label}
-              onUndoQueueChange={queueActions.undoQueueChange}
-              onDismissQueueUndo={queueActions.dismissQueueUndo}
               onOpenDrivingMode={() => setIsDrivingModeOpen(true)}
             />
           )}
         </BlurTargetView>
       )}
 
-      {!isIptvTab &&
-        !isPlayerOpen &&
-        !isQueueOpen &&
-        !isEqualizerOpen &&
-        !isDrivingModeOpen && (
-          <InAppNotificationHost
-            blurTarget={libraryBlurTarget}
-            colors={playerPalette}
-            isLightTheme={isLightTheme}
-            items={
-              notice
-                ? [
-                    {
-                      key: 'music-notice',
-                      message: notice,
-                      tone: inferNotificationTone(notice),
-                      onDismiss: () => setNotice(''),
-                    },
-                  ]
-                : []
-            }
-            reduceMotion={prefs.reduceMotion}
-            topOffset={10}
-          />
-        )}
+      <ScopedInAppNotificationHost
+        active={!isIptvTab}
+        blurTarget={libraryBlurTarget}
+        topOffset={10}
+      />
 
       {!isTvDevice && iptvMiniState && !isIptvTab && (
         <IptvMiniPlayerBar

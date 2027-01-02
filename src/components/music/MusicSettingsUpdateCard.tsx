@@ -5,6 +5,7 @@ import { type UseAppUpdateResult } from '../../hooks/useAppUpdate';
 import { type MusicStyles } from '../../styles/music/musicStyles';
 import { compareVersions, formatBytes } from '../../utils/appUpdate';
 import GlassSurface from '../common/GlassSurface';
+import { InAppStatusNotice } from '../common/InAppNotification';
 import Pressable from '../common/TVFocusablePressable';
 
 interface MusicSettingsUpdateCardProps {
@@ -115,9 +116,14 @@ export function MusicSettingsUpdateCard({
       )}
 
       {errorMessage && (
-        <Text style={[styles.settingsNote, localStyles.errorNote, { color: colors.error }]}>
-          {errorMessage}
-        </Text>
+        <InAppStatusNotice
+          blurTarget={ambientBlurTarget}
+          colors={colors}
+          isLightTheme={isLightTheme}
+          message={errorMessage}
+          style={localStyles.errorNote}
+          tone="error"
+        />
       )}
 
       {isDownloading && (

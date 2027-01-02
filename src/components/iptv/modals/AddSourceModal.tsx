@@ -13,8 +13,13 @@ import {
 } from "react-native";
 
 import type { IPTVColors } from "../../../constants/iptv";
+import { THEME_COLORS } from "../../../constants/theme";
 import type { IPTVStyles } from "../../../styles/iptv/iptvStyles";
 import GlassSurface from "../../common/GlassSurface";
+import {
+  InAppStatusNotice,
+  ScopedInAppNotificationHost,
+} from "../../common/InAppNotification";
 import Pressable from "../../common/TVFocusablePressable";
 
 export function AddSourceModal({
@@ -50,6 +55,7 @@ export function AddSourceModal({
   customReferrer,
   setCustomReferrer,
   error,
+  onClearError,
   isAdding,
   onClose,
   onPickLocalFile,
@@ -87,6 +93,7 @@ export function AddSourceModal({
   customReferrer: string;
   setCustomReferrer: (ref: string) => void;
   error: string;
+  onClearError?: () => void;
   isAdding: boolean;
   onClose: () => void;
   onPickLocalFile: () => void;
@@ -476,9 +483,15 @@ export function AddSourceModal({
             ) : null}
 
             {error ? (
-              <Text accessibilityRole="alert" style={styles.modalError}>
-                {error}
-              </Text>
+              <InAppStatusNotice
+                blurTarget={backdropRef}
+                colors={THEME_COLORS[isLightTheme ? "light" : "dark"]}
+                isLightTheme={isLightTheme}
+                message={error}
+                onDismiss={onClearError}
+                style={{ marginTop: 12 }}
+                tone="error"
+              />
             ) : null}
             <Pressable
               accessibilityRole="button"
@@ -510,6 +523,11 @@ export function AddSourceModal({
           </GlassSurface>
         </ScrollView>
       </KeyboardAvoidingView>
+      <ScopedInAppNotificationHost
+        active={visible}
+        blurTarget={backdropRef}
+        topOffset={Platform.OS === "ios" ? 54 : 16}
+      />
     </Modal>
   );
 }

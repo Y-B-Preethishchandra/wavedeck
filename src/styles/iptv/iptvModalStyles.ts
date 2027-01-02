@@ -144,12 +144,6 @@ export function createIptvModalStyles(colors: IPTVColors) {
       letterSpacing: 1,
     },
     multilineInput: { minHeight: 116, maxHeight: 220, paddingTop: 11 },
-    modalError: {
-      color: colors.danger,
-      fontSize: 12,
-      lineHeight: 17,
-      marginTop: 12,
-    },
     modalSubmit: {
       minHeight: 48,
       alignItems: "center",

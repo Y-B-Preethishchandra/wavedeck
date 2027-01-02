@@ -16,7 +16,7 @@ import type { IPTVStyles } from "../../../styles/iptv/iptvStyles";
 import type { Channel, PlaylistSource } from "../../../utils/iptv/playlist";
 import { formatPlaybackTime } from "../../../utils/iptv/videoSource";
 import { GlassSheetFrame } from "../../common/GlassSurface";
-import { InAppNotificationHost, type InAppNotificationItem } from "../../common/InAppNotification";
+import { InAppStatusNotice } from "../../common/InAppNotification";
 import Pressable from "../../common/TVFocusablePressable";
 
 export function IptvToolsModal({
@@ -54,10 +54,6 @@ export function IptvToolsModal({
   setPinFormError,
   onSelectChannel,
   setNotice,
-  notice = "",
-  error = "",
-  onClearNotice,
-  onClearError,
   onClose,
 }: {
   visible: boolean;
@@ -94,35 +90,12 @@ export function IptvToolsModal({
   setPinFormError: (message: string) => void;
   onSelectChannel: (channelId: string) => void;
   setNotice: (message: string) => void;
-  notice?: string;
-  error?: string;
-  onClearNotice?: () => void;
-  onClearError?: () => void;
   onClose: () => void;
 }) {
   if (!visible) return null;
 
-  const notificationItems: InAppNotificationItem[] = [];
-  if (error && onClearError) {
-    notificationItems.push({
-      key: "tools-error",
-      message: error,
-      tone: "error",
-      onDismiss: onClearError,
-    });
-  }
-  if (notice && onClearNotice) {
-    notificationItems.push({
-      key: "tools-notice",
-      message: notice,
-      tone: "info",
-      onDismiss: onClearNotice,
-    });
-  }
-
   return (
     <Modal visible transparent animationType="fade" onRequestClose={onClose}>
-      <View style={{ flex: 1 }}>
       <GlassSheetFrame
         accentGlowColor={colors.accentDark}
         accessibilityViewIsModal
@@ -534,9 +507,14 @@ export function IptvToolsModal({
               </>
             )}
             {pinFormError ? (
-              <Text accessibilityRole="alert" style={styles.modalError}>
-                {pinFormError}
-              </Text>
+              <InAppStatusNotice
+                colors={THEME_COLORS[isLightTheme ? "light" : "dark"]}
+                isLightTheme={isLightTheme}
+                message={pinFormError}
+                onDismiss={() => setPinFormError("")}
+                style={{ marginTop: 10 }}
+                tone="error"
+              />
             ) : null}
 
             <Text style={styles.toolSectionTitle}>PLAYLIST EXPORT & CUSTOM GROUPS</Text>
@@ -927,13 +905,6 @@ export function IptvToolsModal({
             )}
           </ScrollView>
       </GlassSheetFrame>
-      <InAppNotificationHost
-        colors={THEME_COLORS[isLightTheme ? "light" : "dark"]}
-        isLightTheme={isLightTheme}
-        items={notificationItems}
-        topOffset={Platform.OS === "ios" ? 54 : 16}
-      />
-      </View>
     </Modal>
   );
 }

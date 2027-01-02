@@ -35,7 +35,11 @@ import { isNativePlayerUrl, resolveChannelHeaders } from "../../utils/iptv/video
 import { fetchXtreamSeriesEpisodes, type XtreamEpisodeItem } from "../../utils/iptv/xtream";
 import { isPickerCancelled } from "../../utils/music/musicUtils";
 import { GlassAmbientBackdrop } from "../common/GlassSurface";
-import { InAppNotificationHost, type InAppNotificationItem } from "../common/InAppNotification";
+import {
+  InAppNotificationProvider,
+  ScopedInAppNotificationHost,
+  type InAppNotificationItem,
+} from "../common/InAppNotification";
 import { IptvHeader } from "./IptvHeader";
 import { IptvMainWorkspace } from "./IptvMainWorkspace";
 import { IptvModals } from "./modals/IptvModals";
@@ -54,6 +58,7 @@ export default function IPTVScreen({
   onOpenSleepTimer,
   onOpenSettings,
   onActivateTab,
+  onCrossTabReminder,
 }: {
   active: boolean;
   bottomInset: number;
@@ -68,11 +73,20 @@ export default function IPTVScreen({
   onOpenSleepTimer?: () => void;
   onOpenSettings?: () => void;
   onActivateTab?: () => void;
+  onCrossTabReminder?: (reminder: {
+    id: string;
+    message: string;
+    onTuneIn: () => void;
+  }) => void;
 }) {
   const settingsRef = useRef(settings);
   useEffect(() => {
     settingsRef.current = settings;
   }, [settings]);
+  const activeRef = useRef(active);
+  useEffect(() => {
+    activeRef.current = active;
+  }, [active]);
 
   const ui = useIptvUiState();
   const iptvAmbientBlurTarget = useRef<ComponentRef<typeof View> | null>(null);
@@ -245,6 +259,34 @@ export default function IPTVScreen({
   });
 
   const {
+    error: uiError,
+    notice: uiNotice,
+    reminderBanner: uiReminderBanner,
+    sourceModalOpen: isSourceModalOpen,
+    setError: setUiError,
+    setNotice: setUiNotice,
+    setReminderBanner: setUiReminderBanner,
+  } = ui;
+
+  const handleTriggerReminder = useCallback(
+    (payload: { id: string; title: string; detail: string; channelId: string }) => {
+      if (!activeRef.current && onCrossTabReminder) {
+        onCrossTabReminder({
+          id: payload.id,
+          message: `Programme reminder: "${payload.title}" — ${payload.detail}`,
+          onTuneIn: () => {
+            onActivateTab?.();
+            selectChannelBridgeRef.current(payload.channelId);
+          },
+        });
+        return;
+      }
+      setUiReminderBanner(payload);
+    },
+    [onActivateTab, onCrossTabReminder, setUiReminderBanner],
+  );
+
+  const {
     reminders,
     remindersRef,
     setReminders,
@@ -261,6 +303,7 @@ export default function IPTVScreen({
     selectChannel: selections.selectChannel,
     onActivateTab,
     setNotice: ui.setNotice,
+    onTriggerReminder: handleTriggerReminder,
   });
 
   useEffect(() => {
@@ -688,29 +731,61 @@ export default function IPTVScreen({
     });
   }, [selections.accessibleChannels, ui]);
 
+  const { selectChannel } = selections;
   const sharedThemeColors = THEME_COLORS[theme];
   const notificationItems = useMemo<InAppNotificationItem[]>(() => {
     const list: InAppNotificationItem[] = [];
-    if (ui.error && !ui.sourceModalOpen) {
+    if (uiError && !isSourceModalOpen) {
       list.push({
         key: "iptv-error",
-        message: ui.error,
+        message: uiError,
         tone: "error",
-        onDismiss: () => ui.setError(""),
+        onDismiss: () => setUiError(""),
       });
     }
-    if (ui.notice) {
+    if (uiReminderBanner) {
+      list.push({
+        key: `iptv-reminder:${uiReminderBanner.id}`,
+        message: `Programme reminder: "${uiReminderBanner.title}" — ${uiReminderBanner.detail}`,
+        tone: "info",
+        autoDismissMs: 0,
+        action: {
+          label: "TUNE IN",
+          accessibilityLabel: `Tune in to ${uiReminderBanner.title}`,
+          onPress: () => {
+            selectChannel(uiReminderBanner.channelId);
+            setUiReminderBanner(null);
+          },
+        },
+        onDismiss: () => setUiReminderBanner(null),
+      });
+    }
+    if (uiNotice) {
       list.push({
         key: "iptv-notice",
-        message: ui.notice,
+        message: uiNotice,
         tone: "info",
-        onDismiss: () => ui.setNotice(""),
+        onDismiss: () => setUiNotice(""),
       });
     }
     return list;
-  }, [ui]);
+  }, [
+    isSourceModalOpen,
+    selectChannel,
+    setUiError,
+    setUiNotice,
+    setUiReminderBanner,
+    uiError,
+    uiNotice,
+    uiReminderBanner,
+  ]);
 
   return (
+    <InAppNotificationProvider
+      colors={sharedThemeColors}
+      isLightTheme={isLightTheme}
+      items={notificationItems}
+    >
     <View style={[styles.app, { backgroundColor: colors.bg }]}>
       <GlassAmbientBackdrop
         targetRef={iptvAmbientBlurTarget}
@@ -843,15 +918,11 @@ export default function IPTVScreen({
         </View>
       </ScrollView>
 
-      {ui.utilityModal !== "tools" ? (
-        <InAppNotificationHost
-          blurTarget={iptvAmbientBlurTarget}
-          colors={sharedThemeColors}
-          isLightTheme={isLightTheme}
-          items={notificationItems}
-          topOffset={10}
-        />
-      ) : null}
+      <ScopedInAppNotificationHost
+        active={active}
+        blurTarget={iptvAmbientBlurTarget}
+        topOffset={10}
+      />
 
       <IptvModals
         colors={colors}
@@ -914,5 +985,6 @@ export default function IPTVScreen({
         onSelectEpisode={playSeriesEpisode}
       />
     </View>
+    </InAppNotificationProvider>
   );
 }

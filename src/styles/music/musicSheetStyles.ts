@@ -234,11 +234,6 @@ export function createMusicSheetStyles(COLORS: ThemeColors) {
       borderColor: COLORS.border,
       backgroundColor: COLORS.controlSurface,
     },
-    playlistFormError: {
-      color: COLORS.error,
-      fontSize: 10,
-      marginTop: 8,
-    },
     playlistEditorActions: {
       flexDirection: 'row' as const,
       justifyContent: 'flex-end' as const,

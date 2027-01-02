@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { type ComponentRef, type RefObject } from 'react';
 import { ActivityIndicator, Platform, StyleSheet, Text, View } from 'react-native';
 import { type ThemeColors } from '../../constants/theme';
 import { type UseAppUpdateResult } from '../../hooks/useAppUpdate';
@@ -8,6 +8,7 @@ import GlassSurface from '../common/GlassSurface';
 import Pressable from '../common/TVFocusablePressable';
 
 interface MusicSettingsUpdateCardProps {
+  ambientBlurTarget?: RefObject<ComponentRef<typeof View> | null>;
   isLightTheme: boolean;
   colors: ThemeColors;
   styles: MusicStyles;
@@ -15,6 +16,7 @@ interface MusicSettingsUpdateCardProps {
 }
 
 export function MusicSettingsUpdateCard({
+  ambientBlurTarget,
   isLightTheme,
   colors,
   styles,
@@ -92,6 +94,7 @@ export function MusicSettingsUpdateCard({
 
   return (
     <GlassSurface
+      blurTarget={ambientBlurTarget}
       light={isLightTheme}
       contentStyle={styles.settingsCardContent}
       intensity={28}

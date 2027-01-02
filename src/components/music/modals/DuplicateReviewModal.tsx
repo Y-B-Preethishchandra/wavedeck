@@ -1,15 +1,18 @@
 import React from 'react';
-import { Modal, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Modal, ScrollView, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { type MusicStyles } from '../../../styles/music/musicStyles';
 import { type Track } from '../../../types/music';
 import { pickBestDuplicateKeeper } from '../../../utils/music/smartPlaylists';
+import { GlassSheetFrame } from '../../common/GlassSurface';
 import Pressable from '../../common/TVFocusablePressable';
 
 interface DuplicateReviewModalProps {
   groups: Track[][];
   resolvingGroupKeys: Set<string>;
   styles: MusicStyles;
+  isLightTheme?: boolean;
+  accentGlowColor?: string;
   onClose: () => void;
   onAutoPrune: () => void;
   onKeepTrack: (keeper: Track, group: Track[]) => void;
@@ -19,6 +22,8 @@ export function DuplicateReviewModal({
   groups,
   resolvingGroupKeys,
   styles,
+  isLightTheme = false,
+  accentGlowColor,
   onClose,
   onAutoPrune,
   onKeepTrack,
@@ -30,13 +35,15 @@ export function DuplicateReviewModal({
       transparent
       visible={groups.length > 0}
     >
-      <View style={styles.detailsBackdrop}>
-        <Pressable
-          accessible={false}
-          onPress={onClose}
-          style={StyleSheet.absoluteFill}
-        />
-        <SafeAreaView style={[styles.detailsSheet, styles.queueSheet]}>
+      <GlassSheetFrame
+        accentGlowColor={accentGlowColor}
+        backdropStyle={styles.detailsBackdrop}
+        intensity={68}
+        light={isLightTheme}
+        onBackdropPress={onClose}
+        sheetStyle={[styles.detailsSheet, styles.queueSheet]}
+      >
+        <SafeAreaView style={{ flex: 1 }}>
           <View style={styles.detailsHeader}>
             <View style={styles.detailsHeading}>
               <Text style={styles.eyebrow}>DUPLICATE REVIEW</Text>
@@ -103,7 +110,7 @@ export function DuplicateReviewModal({
             })}
           </ScrollView>
         </SafeAreaView>
-      </View>
+      </GlassSheetFrame>
     </Modal>
   );
 }

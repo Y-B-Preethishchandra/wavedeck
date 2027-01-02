@@ -1,6 +1,7 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 import { Animated, Platform } from 'react-native';
-import { type ThemeColors } from '../../../constants/theme';
+import { type PlayerThemeId } from '../../../constants/music';
+import { getPlayerThemePalette, type ThemeColors } from '../../../constants/theme';
 import { type MusicStyles } from '../../../styles/music/musicStyles';
 import { type EqualizerSettings } from '../../../types/equalizer';
 import {
@@ -32,6 +33,7 @@ interface MusicModalsProps {
   colors: ThemeColors;
   styles: MusicStyles;
   isLightTheme: boolean;
+  playerTheme?: PlayerThemeId;
   tracks: Track[];
   playlists: Playlist[];
   playlistsReady: boolean;
@@ -159,6 +161,10 @@ interface MusicModalsProps {
 
 export function MusicModals(props: MusicModalsProps) {
   const { colors, styles } = props;
+  const playerPalette = useMemo(
+    () => getPlayerThemePalette(props.playerTheme ?? 'lime', props.isLightTheme ? 'light' : 'dark'),
+    [props.isLightTheme, props.playerTheme],
+  );
 
   return (
     <>
@@ -166,6 +172,8 @@ export function MusicModals(props: MusicModalsProps) {
         groups={props.duplicateReviewGroups}
         resolvingGroupKeys={props.resolvingDuplicateGroupKeys}
         styles={styles}
+        isLightTheme={props.isLightTheme}
+        accentGlowColor={colors.selectedSurface}
         onClose={props.onCloseDuplicateReview}
         onAutoPrune={props.onAutoPruneDuplicates}
         onKeepTrack={props.onKeepDuplicateTrack}
@@ -181,6 +189,8 @@ export function MusicModals(props: MusicModalsProps) {
         limit={props.smartBuilderLimit}
         mutedColor={colors.muted}
         styles={styles}
+        isLightTheme={props.isLightTheme}
+        accentGlowColor={colors.selectedSurface}
         onClose={props.onCloseSmartBuilder}
         onNameChange={props.onSmartBuilderNameChange}
         onMatchAllChange={props.onSmartBuilderMatchAllChange}
@@ -195,6 +205,8 @@ export function MusicModals(props: MusicModalsProps) {
         selectedCount={props.selectedCount}
         playlists={props.playlists}
         styles={styles}
+        isLightTheme={props.isLightTheme}
+        accentGlowColor={colors.selectedSurface}
         onClose={props.onCloseBatchPlaylistModal}
         onCreateNewFromSelection={props.onCreateNewFromBatchSelection}
         onAddToPlaylist={props.onBatchAddToPlaylist}
@@ -205,6 +217,8 @@ export function MusicModals(props: MusicModalsProps) {
         draft={props.batchTagDraft}
         mutedColor={colors.muted}
         styles={styles}
+        isLightTheme={props.isLightTheme}
+        accentGlowColor={colors.selectedSurface}
         onClose={props.onCloseBatchMetadataModal}
         onDraftChange={props.onBatchTagDraftChange}
         onCleanupTags={props.onBatchCleanupTags}
@@ -219,6 +233,8 @@ export function MusicModals(props: MusicModalsProps) {
         draggingQueueTrackId={props.draggingQueueTrackId}
         queueRowOffsets={props.queueRowOffsets}
         styles={styles}
+        isLightTheme={props.isLightTheme}
+        accentGlowColor={playerPalette.selectedSurface}
         onClose={props.onCloseQueue}
         onToggleAdding={props.onToggleAddingQueueTracks}
         onClear={props.onClearQueue}
@@ -236,6 +252,8 @@ export function MusicModals(props: MusicModalsProps) {
         track={props.trackOptionsTrack}
         playlistsReady={props.playlistsReady}
         styles={styles}
+        isLightTheme={props.isLightTheme}
+        accentGlowColor={colors.selectedSurface}
         onClose={props.onCloseTrackOptions}
         onRestore={props.onRestoreTrack}
         onAddToQueue={props.onAddOptionTrackToQueue}
@@ -255,6 +273,8 @@ export function MusicModals(props: MusicModalsProps) {
       <TrackDetailsSheet
         track={props.detailsTrack}
         styles={styles}
+        isLightTheme={props.isLightTheme}
+        accentGlowColor={colors.selectedSurface}
         formatMetadataValue={compareMetadataValues}
         onClose={props.onCloseDetailsTrack}
       />
@@ -263,6 +283,8 @@ export function MusicModals(props: MusicModalsProps) {
         playlists={props.playlists}
         playlistsReady={props.playlistsReady}
         styles={styles}
+        isLightTheme={props.isLightTheme}
+        accentGlowColor={colors.selectedSurface}
         onClose={props.onClosePlaylistTrack}
         onCreateWithTrack={props.onCreatePlaylistWithTrack}
         onTogglePlaylistTrack={props.onTogglePlaylistTrack}
@@ -273,6 +295,8 @@ export function MusicModals(props: MusicModalsProps) {
         isLookingUpOnline={props.isLookingUpOnlineMetadata}
         colors={{ muted: colors.muted, accent: colors.accent }}
         styles={styles}
+        isLightTheme={props.isLightTheme}
+        accentGlowColor={colors.selectedSurface}
         onClose={props.onCloseMetadataEditor}
         onFieldsChange={props.onMetadataEditorFieldsChange}
         onLookupOnline={props.onLookupOnlineMetadata}
@@ -285,6 +309,8 @@ export function MusicModals(props: MusicModalsProps) {
         formError={props.playlistFormError}
         colors={{ muted: colors.muted, accent: colors.accent }}
         styles={styles}
+        isLightTheme={props.isLightTheme}
+        accentGlowColor={colors.selectedSurface}
         onClose={props.onClosePlaylistEditor}
         onNameChange={props.onPlaylistNameChange}
         onSave={props.onSavePlaylistEditor}
@@ -296,6 +322,8 @@ export function MusicModals(props: MusicModalsProps) {
         stopAfterCurrentTrack={props.stopAfterCurrentTrack}
         sleepTimerFadeOut={props.sleepTimerFadeOut}
         styles={styles}
+        isLightTheme={props.isLightTheme}
+        accentGlowColor={playerPalette.selectedSurface}
         onClose={props.onCloseSleepTimer}
         onExtendTimer={props.onExtendSleepTimer}
         onToggleFadeOut={props.onToggleSleepTimerFadeOut}
@@ -309,7 +337,7 @@ export function MusicModals(props: MusicModalsProps) {
           playback={props.drivingPlayback}
           skipIntervalSeconds={props.skipIntervalSeconds ?? 15}
           playlists={props.playlists}
-          colors={colors}
+          colors={playerPalette}
           styles={styles}
           onClose={props.onCloseDrivingMode}
           onTogglePlayback={props.onDrivingTogglePlayback ?? (() => undefined)}
@@ -323,6 +351,7 @@ export function MusicModals(props: MusicModalsProps) {
       )}
       <EqualizerSheet
         light={props.isLightTheme}
+        playerTheme={props.playerTheme}
         onChange={props.onEqualizerChange}
         onClose={props.onCloseEqualizer}
         settings={props.equalizerSettings}

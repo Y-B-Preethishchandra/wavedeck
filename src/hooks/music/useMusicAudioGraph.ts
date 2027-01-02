@@ -26,7 +26,7 @@ import {
   resolveAudioContextLatencyHint,
   shouldCreateMediaElementSource,
 } from '../../utils/music/playbackState';
-import { computeSpectrumBars } from '../../utils/music/nowPlayingLayout';
+import { computeSpectrumBars, SPECTRUM_BAR_COUNT } from '../../utils/music/nowPlayingLayout';
 
 type SlotFileSource = { routedThroughMediaElement?: boolean } | null;
 type MaybeInternalAudioTagHandle = AudioTagHandle &
@@ -298,10 +298,10 @@ export function useMusicAudioGraph({ setNotice }: UseMusicAudioGraphParams) {
               nextFilters.push(filter);
             });
             const nextAnalyser = audioContext.createAnalyser();
-            nextAnalyser.fftSize = 512;
-            nextAnalyser.minDecibels = -115;
-            nextAnalyser.maxDecibels = -20;
-            nextAnalyser.smoothingTimeConstant = 0.68;
+            nextAnalyser.fftSize = 2048;
+            nextAnalyser.minDecibels = -90;
+            nextAnalyser.maxDecibels = -16;
+            nextAnalyser.smoothingTimeConstant = 0.6;
 
             nextPreamp.connect(nextFilters[0]);
             for (let index = 0; index < nextFilters.length - 1; index += 1) {
@@ -454,7 +454,7 @@ export function useMusicAudioGraph({ setNotice }: UseMusicAudioGraphParams) {
       analyser.getByteFrequencyData(buffer);
       const { bars, nextPeak } = computeSpectrumBars(
         buffer,
-        16,
+        SPECTRUM_BAR_COUNT,
         spectrumPeakRef.current,
       );
       spectrumPeakRef.current = nextPeak;

@@ -1,8 +1,9 @@
 import React from 'react';
-import { Modal, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Modal, ScrollView, Text, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { type ThemeColors } from '../../../constants/theme';
 import { type MusicStyles } from '../../../styles/music/musicStyles';
+import { GlassSheetFrame } from '../../common/GlassSurface';
 import Pressable from '../../common/TVFocusablePressable';
 
 export interface MetadataEditorFields {
@@ -25,6 +26,8 @@ interface MetadataEditorModalProps {
   isLookingUpOnline?: boolean;
   colors: Pick<ThemeColors, 'muted' | 'accent'>;
   styles: MusicStyles;
+  isLightTheme?: boolean;
+  accentGlowColor?: string;
   onClose: () => void;
   onFieldsChange: (updater: (current: MetadataEditorFields) => MetadataEditorFields) => void;
   onLookupOnline?: () => void;
@@ -51,6 +54,8 @@ export function MetadataEditorModal({
   isLookingUpOnline = false,
   colors,
   styles,
+  isLightTheme = false,
+  accentGlowColor,
   onClose,
   onFieldsChange,
   onLookupOnline,
@@ -63,13 +68,15 @@ export function MetadataEditorModal({
       transparent
       visible={visible}
     >
-      <View style={styles.detailsBackdrop}>
-        <Pressable
-          accessible={false}
-          onPress={onClose}
-          style={StyleSheet.absoluteFill}
-        />
-        <SafeAreaView style={[styles.detailsSheet, styles.playlistEditorSheet]}>
+      <GlassSheetFrame
+        accentGlowColor={accentGlowColor}
+        backdropStyle={styles.detailsBackdrop}
+        intensity={68}
+        light={isLightTheme}
+        onBackdropPress={onClose}
+        sheetStyle={[styles.detailsSheet, styles.playlistEditorSheet]}
+      >
+        <SafeAreaView>
           <View style={styles.detailsHeader}>
             <View style={styles.detailsHeading}>
               <Text style={styles.eyebrow}>TRACK METADATA</Text>
@@ -150,7 +157,7 @@ export function MetadataEditorModal({
             </View>
           </ScrollView>
         </SafeAreaView>
-      </View>
+      </GlassSheetFrame>
     </Modal>
   );
 }

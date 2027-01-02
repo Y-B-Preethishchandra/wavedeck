@@ -1,5 +1,5 @@
 import { VideoAirPlayButton, type AudioTrack, type SubtitleTrack } from "expo-video";
-import type { MutableRefObject } from "react";
+import type { ComponentRef, MutableRefObject, RefObject } from "react";
 import { Platform, Text, View } from "react-native";
 
 import type { IPTVColors, PlayerMenuKind } from "../../constants/iptv";
@@ -7,6 +7,7 @@ import type { PlayerSettings } from "../../services/storage/iptvStorage";
 import type { IPTVStyles } from "../../styles/iptv/iptvStyles";
 import type { Channel } from "../../utils/iptv/playlist";
 import { formatPlaybackTime } from "../../utils/iptv/videoSource";
+import GlassSurface from "../common/GlassSurface";
 import Pressable from "../common/TVFocusablePressable";
 import IPTVCastControls from "./IPTVCastControls";
 import { IptvPlayerMenus } from "./IptvPlayerMenus";
@@ -14,6 +15,8 @@ import { IptvPlayerMenus } from "./IptvPlayerMenus";
 export function IptvPlayerControls({
   colors,
   styles,
+  isLightTheme = false,
+  ambientBlurTarget,
   isTvDevice,
   isAndroidTv,
   isPlayerFullscreen,
@@ -76,6 +79,8 @@ export function IptvPlayerControls({
 }: {
   colors: IPTVColors;
   styles: IPTVStyles;
+  isLightTheme?: boolean;
+  ambientBlurTarget?: RefObject<ComponentRef<typeof View> | null>;
   isTvDevice: boolean;
   isAndroidTv: boolean;
   isPlayerFullscreen: boolean;
@@ -137,7 +142,13 @@ export function IptvPlayerControls({
   onUpdateSettings: (patch: Partial<PlayerSettings>) => void;
 }) {
   return (
-    <View style={styles.playerControls}>
+    <GlassSurface
+      blurTarget={ambientBlurTarget}
+      light={isLightTheme}
+      intensity={30}
+      style={[styles.playerControls, { padding: 0, backgroundColor: "transparent" }]}
+      contentStyle={{ padding: 10 }}
+    >
       {Platform.OS !== "web" && !isTvDevice ? (
         <View style={styles.destinationControls}>
           <View style={styles.destinationHeader}>
@@ -487,6 +498,6 @@ export function IptvPlayerControls({
           Live stream — rewind and fast-forward are unavailable.
         </Text>
       ) : null}
-    </View>
+    </GlassSurface>
   );
 }

@@ -1,9 +1,12 @@
+import { BlurTargetView } from "expo-blur";
+import { useRef, type ComponentRef } from "react";
 import {
   ActivityIndicator,
   KeyboardAvoidingView,
   Modal,
   Platform,
   ScrollView,
+  StyleSheet,
   Text,
   TextInput,
   View,
@@ -11,12 +14,14 @@ import {
 
 import type { IPTVColors } from "../../../constants/iptv";
 import type { IPTVStyles } from "../../../styles/iptv/iptvStyles";
+import GlassSurface from "../../common/GlassSurface";
 import Pressable from "../../common/TVFocusablePressable";
 
 export function AddSourceModal({
   visible,
   colors,
   styles,
+  isLightTheme = false,
   isAndroidTv,
   sourceType,
   setSourceType,
@@ -53,6 +58,7 @@ export function AddSourceModal({
   visible: boolean;
   colors: IPTVColors;
   styles: IPTVStyles;
+  isLightTheme?: boolean;
   isAndroidTv: boolean;
   sourceType: "playlist" | "guide";
   setSourceType: (type: "playlist" | "guide") => void;
@@ -86,6 +92,7 @@ export function AddSourceModal({
   onPickLocalFile: () => void;
   onSubmit: () => void;
 }) {
+  const backdropRef = useRef<ComponentRef<typeof View> | null>(null);
   return (
     <Modal
       visible={visible}
@@ -93,15 +100,47 @@ export function AddSourceModal({
       animationType="fade"
       onRequestClose={onClose}
     >
+      <BlurTargetView
+        ref={backdropRef}
+        style={[StyleSheet.absoluteFill, { backgroundColor: "rgba(1, 5, 9, 0.72)" }]}
+      >
+        <View
+          pointerEvents="none"
+          style={{
+            position: "absolute",
+            top: "20%",
+            alignSelf: "center",
+            width: 300,
+            height: 300,
+            borderRadius: 150,
+            backgroundColor: colors.accentDark,
+            opacity: 0.45,
+          }}
+        />
+      </BlurTargetView>
       <KeyboardAvoidingView
         behavior={Platform.OS === "ios" ? "padding" : undefined}
-        style={styles.modalBackdrop}
+        style={[styles.modalBackdrop, { backgroundColor: "transparent" }]}
       >
         <ScrollView
           contentContainerStyle={styles.modalScroll}
           keyboardShouldPersistTaps="handled"
         >
-          <View style={styles.modalCard}>
+          <GlassSurface
+            blurTarget={backdropRef}
+            light={isLightTheme}
+            intensity={68}
+            style={[
+              styles.modalCard,
+              {
+                padding: 0,
+                backgroundColor: isLightTheme
+                  ? "rgba(255,255,255,0.78)"
+                  : "rgba(18,20,18,0.74)",
+              },
+            ]}
+            contentStyle={{ padding: 24 }}
+          >
             <View style={styles.modalHeading}>
               <View>
                 <Text style={styles.sectionEyebrow}>BUILD YOUR LIBRARY</Text>
@@ -465,7 +504,7 @@ export function AddSourceModal({
               Source details, downloaded data, and settings are saved on this device. On
               web, source servers must allow browser access (CORS).
             </Text>
-          </View>
+          </GlassSurface>
         </ScrollView>
       </KeyboardAvoidingView>
     </Modal>

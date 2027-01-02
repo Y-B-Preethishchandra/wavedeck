@@ -1,6 +1,19 @@
-import { BlurView } from 'expo-blur';
-import type { ComponentRef, PropsWithChildren, RefObject } from 'react';
-import { Platform, StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
+import { BlurTargetView, BlurView } from 'expo-blur';
+import {
+  useRef,
+  type ComponentRef,
+  type PropsWithChildren,
+  type RefObject,
+} from 'react';
+import {
+  Platform,
+  StyleSheet,
+  View,
+  type StyleProp,
+  type ViewStyle,
+} from 'react-native';
+
+import Pressable from './TVFocusablePressable';
 
 export default function GlassSurface({
   children,
@@ -9,18 +22,24 @@ export default function GlassSurface({
   intensity = 42,
   light = false,
   blurTarget,
+  accessibilityViewIsModal,
 }: PropsWithChildren<{
   style?: StyleProp<ViewStyle>;
   contentStyle?: StyleProp<ViewStyle>;
   intensity?: number;
   light?: boolean;
   blurTarget?: RefObject<ComponentRef<typeof View> | null>;
+  accessibilityViewIsModal?: boolean;
 }>) {
+  const enableAndroidBlur = Platform.OS === 'android' && Boolean(blurTarget);
   return (
-    <View style={[styles.surface, light ? styles.surfaceLight : styles.surfaceDark, style]}>
+    <View
+      accessibilityViewIsModal={accessibilityViewIsModal}
+      style={[styles.surface, light ? styles.surfaceLight : styles.surfaceDark, style]}
+    >
       <BlurView
         blurTarget={blurTarget}
-        blurMethod={Platform.OS === 'android' ? 'dimezisBlurViewSdk31Plus' : undefined}
+        blurMethod={enableAndroidBlur ? 'dimezisBlurViewSdk31Plus' : undefined}
         intensity={intensity}
         pointerEvents="none"
         style={StyleSheet.absoluteFill}
@@ -34,7 +53,122 @@ export default function GlassSurface({
         pointerEvents="none"
         style={[styles.highlight, light ? styles.highlightLight : styles.highlightDark]}
       />
+      <View
+        pointerEvents="none"
+        style={[styles.innerRim, light ? styles.innerRimLight : styles.innerRimDark]}
+      />
       <View style={[styles.content, contentStyle]}>{children}</View>
+    </View>
+  );
+}
+
+/**
+ * Full-bleed BlurTargetView with a base background color and soft ambient
+ * accent glow orbs so foreground GlassSurface panels refract and blur depth.
+ */
+export function GlassAmbientBackdrop({
+  targetRef,
+  backgroundColor,
+  primaryGlowColor,
+  secondaryGlowColor,
+}: {
+  targetRef: RefObject<ComponentRef<typeof View> | null>;
+  backgroundColor: string;
+  primaryGlowColor: string;
+  secondaryGlowColor?: string;
+}) {
+  return (
+    <BlurTargetView
+      pointerEvents="none"
+      ref={targetRef}
+      style={[StyleSheet.absoluteFill, { backgroundColor, overflow: 'hidden' }]}
+    >
+      <View
+        style={[
+          styles.ambientOrbTop,
+          { backgroundColor: primaryGlowColor },
+        ]}
+      />
+      {secondaryGlowColor ? (
+        <View
+          style={[
+            styles.ambientOrbBottom,
+            { backgroundColor: secondaryGlowColor },
+          ]}
+        />
+      ) : null}
+    </BlurTargetView>
+  );
+}
+
+/**
+ * Renders a modal/sheet backdrop wrapped in BlurTargetView alongside a sibling
+ * GlassSurface card so native RenderEffect blur works inside React Native Modals.
+ */
+export function GlassSheetFrame({
+  children,
+  light = false,
+  intensity = 68,
+  backdropStyle,
+  sheetStyle,
+  contentStyle,
+  onBackdropPress,
+  backdropAccessible = false,
+  backdropFocusable = false,
+  backdropImportantForAccessibility,
+  backdropLabel,
+  accentGlowColor,
+  accessibilityViewIsModal,
+}: PropsWithChildren<{
+  light?: boolean;
+  intensity?: number;
+  backdropStyle?: StyleProp<ViewStyle>;
+  sheetStyle?: StyleProp<ViewStyle>;
+  contentStyle?: StyleProp<ViewStyle>;
+  onBackdropPress?: () => void;
+  backdropAccessible?: boolean;
+  backdropFocusable?: boolean;
+  backdropImportantForAccessibility?: 'auto' | 'yes' | 'no' | 'no-hide-descendants';
+  backdropLabel?: string;
+  accentGlowColor?: string;
+  accessibilityViewIsModal?: boolean;
+}>) {
+  const backdropRef = useRef<ComponentRef<typeof View> | null>(null);
+
+  return (
+    <View style={backdropStyle}>
+      <BlurTargetView ref={backdropRef} style={StyleSheet.absoluteFill}>
+        {accentGlowColor ? (
+          <View
+            pointerEvents="none"
+            style={[styles.modalGlowOrb, { backgroundColor: accentGlowColor }]}
+          />
+        ) : null}
+        {onBackdropPress ? (
+          <Pressable
+            accessible={backdropAccessible}
+            accessibilityLabel={backdropLabel}
+            accessibilityRole={backdropAccessible ? 'button' : undefined}
+            focusable={backdropFocusable}
+            importantForAccessibility={backdropImportantForAccessibility}
+            onPress={onBackdropPress}
+            style={StyleSheet.absoluteFill}
+          />
+        ) : null}
+      </BlurTargetView>
+      <GlassSurface
+        accessibilityViewIsModal={accessibilityViewIsModal}
+        blurTarget={backdropRef}
+        contentStyle={contentStyle}
+        intensity={intensity}
+        light={light}
+        style={[
+          sheetStyle,
+          light ? styles.sheetGlassOverrideLight : styles.sheetGlassOverrideDark,
+        ]}
+      >
+        {children}
+      </GlassSurface>
     </View>
   );
 }
@@ -45,12 +179,12 @@ const styles = StyleSheet.create({
     borderWidth: 1,
   },
   surfaceDark: {
-    backgroundColor: 'rgba(255,255,255,0.055)',
-    borderColor: 'rgba(255,255,255,0.12)',
+    backgroundColor: 'rgba(255,255,255,0.06)',
+    borderColor: 'rgba(255,255,255,0.14)',
   },
   surfaceLight: {
-    backgroundColor: 'rgba(255,255,255,0.58)',
-    borderColor: 'rgba(32,35,27,0.11)',
+    backgroundColor: 'rgba(255,255,255,0.62)',
+    borderColor: 'rgba(32,35,27,0.12)',
   },
   tint: {
     ...StyleSheet.absoluteFill,
@@ -59,7 +193,7 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(22,24,20,0.34)',
   },
   tintLight: {
-    backgroundColor: 'rgba(250,250,246,0.22)',
+    backgroundColor: 'rgba(250,250,246,0.24)',
   },
   highlight: {
     position: 'absolute',
@@ -69,13 +203,62 @@ const styles = StyleSheet.create({
     height: StyleSheet.hairlineWidth,
   },
   highlightDark: {
-    backgroundColor: 'rgba(255,255,255,0.42)',
+    backgroundColor: 'rgba(255,255,255,0.44)',
   },
   highlightLight: {
-    backgroundColor: 'rgba(255,255,255,0.88)',
+    backgroundColor: 'rgba(255,255,255,0.9)',
+  },
+  innerRim: {
+    ...StyleSheet.absoluteFill,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderRadius: 999,
+    opacity: 0,
+  },
+  innerRimDark: {
+    borderColor: 'rgba(255,255,255,0.08)',
+    borderRadius: 0,
+    opacity: 1,
+  },
+  innerRimLight: {
+    borderColor: 'rgba(255,255,255,0.5)',
+    borderRadius: 0,
+    opacity: 1,
   },
   content: {
     position: 'relative',
     zIndex: 1,
+  },
+  ambientOrbTop: {
+    position: 'absolute',
+    top: -120,
+    right: -80,
+    width: 340,
+    height: 340,
+    borderRadius: 170,
+    opacity: 0.75,
+  },
+  ambientOrbBottom: {
+    position: 'absolute',
+    bottom: -140,
+    left: -90,
+    width: 320,
+    height: 320,
+    borderRadius: 160,
+    opacity: 0.55,
+  },
+  modalGlowOrb: {
+    position: 'absolute',
+    bottom: 80,
+    alignSelf: 'center',
+    width: 300,
+    height: 300,
+    borderRadius: 150,
+    opacity: 0.45,
+  },
+  sheetGlassOverrideDark: {
+    backgroundColor: 'rgba(18,20,18,0.74)',
+  },
+  sheetGlassOverrideLight: {
+    backgroundColor: 'rgba(255,255,255,0.78)',
   },
 });

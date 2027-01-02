@@ -112,6 +112,7 @@ export function ProgressBar({
           maximumValue={Math.max(duration, 1)}
           minimumTrackTintColor={styles.progressFill.backgroundColor as string}
           minimumValue={0}
+          thumbTintColor={styles.progressFill.backgroundColor as string}
           onSlidingStart={(value) => setScrubPosition(value)}
           onValueChange={(value) => setScrubPosition(value)}
           onSlidingComplete={(value) => {

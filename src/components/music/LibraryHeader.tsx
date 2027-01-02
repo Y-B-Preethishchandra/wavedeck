@@ -1,3 +1,4 @@
+import { type ComponentRef, type RefObject } from 'react';
 import {
   Keyboard,
   ScrollView,
@@ -73,6 +74,7 @@ type AdvancedFilter =
   | 'unavailable';
 
 export function LibraryHeader({
+  ambientBlurTarget,
   browseMode,
   selectedGroupTitle,
   selectedPlaylistName,
@@ -108,6 +110,7 @@ export function LibraryHeader({
   onOpenSmartPlaylistBuilder,
   onOpenDrivingMode,
 }: {
+  ambientBlurTarget?: RefObject<ComponentRef<typeof View> | null>;
   browseMode: string;
   selectedGroupTitle?: string;
   selectedPlaylistName?: string;
@@ -314,6 +317,7 @@ export function LibraryHeader({
       {(tracksExist || playlistsExist) && (
         <>
           <GlassSurface
+            blurTarget={ambientBlurTarget}
             light={isLight}
             contentStyle={styles.searchBoxContent}
             intensity={30}
@@ -385,6 +389,7 @@ export function LibraryHeader({
 
       {notice.length > 0 && (
         <GlassSurface
+          blurTarget={ambientBlurTarget}
           light={isLight}
           contentStyle={styles.notice}
           intensity={28}

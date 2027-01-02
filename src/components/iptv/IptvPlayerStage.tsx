@@ -1,5 +1,6 @@
+import { BlurTargetView } from "expo-blur";
 import { VideoView, type VideoPlayer } from "expo-video";
-import { type MutableRefObject, useEffect, useMemo, useRef, useState } from "react";
+import { type ComponentRef, type MutableRefObject, useEffect, useMemo, useRef, useState } from "react";
 import {
   type GestureResponderHandlers,
   PanResponder,
@@ -20,6 +21,7 @@ import { findActiveSubtitleCue, type SubtitleCue } from "../../utils/iptv/subtit
 import { formatPlaybackTime } from "../../utils/iptv/videoSource";
 import type { XtreamEpisodeItem } from "../../utils/iptv/xtream";
 import { supportsPictureInPicture } from "../../utils/platformCompat";
+import GlassSurface from "../common/GlassSurface";
 import Pressable from "../common/TVFocusablePressable";
 import { IptvTvHud } from "./IptvTvHud";
 import VlcStreamPlayer from "./VlcStreamPlayer";
@@ -35,6 +37,7 @@ const ASPECT_RATIO_NUMERIC: Record<string, number | undefined> = {
 
 export function IptvPlayerStage({
   styles,
+  isLightTheme = false,
   active,
   windowHeight,
   isTvDevice,
@@ -109,6 +112,7 @@ export function IptvPlayerStage({
   onToggleFullscreen,
 }: {
   styles: IPTVStyles;
+  isLightTheme?: boolean;
   active: boolean;
   windowHeight: number;
   isTvDevice: boolean;
@@ -197,6 +201,7 @@ export function IptvPlayerStage({
 }) {
   const [gestureOsd, setGestureOsd] = useState("");
   const [stageWidth, setStageWidth] = useState(360);
+  const stageBlurTarget = useRef<ComponentRef<typeof View> | null>(null);
   const gestureTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const gestureStartBrightnessRef = useRef(settings.playerBrightness ?? 1);
   const lastSwipeDeltaRef = useRef(0);
@@ -362,80 +367,82 @@ export function IptvPlayerStage({
         },
       ]}
     >
-      {selectedChannel
-        ? selectedChannel.streamError
-          ? (
-            <View style={styles.playerEmpty}>
-              <Text style={styles.emptyTitle}>Channel unavailable</Text>
-            </View>
-          )
-          : isUsingVlc && vlcStreamUrl
-          ? (
-            <VlcStreamPlayer
-              ref={vlcPlayerRef}
-              key={`${selectedChannel.id}:${vlcRetryKey}`}
-              uri={vlcStreamUrl}
-              playbackOptions={vlcPlaybackOptions ?? selectedChannel.playbackOptions}
-              paused={!isPlaybackActiveHere || !vlcIsPlaying || isCasting}
-              retryKey={vlcRetryKey}
-              resizeMode={settings.videoContentFit ?? "contain"}
-              aspectRatioPreset={settings.aspectRatioPreset ?? "auto"}
-              playbackRate={vlcRate}
-              selectedAudioTrackId={vlcAudioTrackId}
-              selectedTextTrackId={vlcTextTrackId}
-              externalSubtitleUri={externalSubtitleUri}
-              networkCachingMs={settings.vlcNetworkCachingMs ?? 1500}
-              hardwareDecoding={settings.vlcHardwareDecoding !== false}
-              deinterlace={settings.vlcDeinterlace === true}
-              audioDelayMs={settings.audioDelayMs ?? 0}
-              subtitleDelayMs={settings.subtitleDelayMs ?? 0}
-              muted={isMuted}
-              volume={volumePercent}
-              style={styles.video}
-              onError={onVlcError}
-              onLoading={onVlcLoading}
-              onPlaying={onVlcPlaying}
-              onProgress={onVlcProgress}
-              onEnd={onVlcEnd}
-              onAudioTracksLoaded={onVlcAudioTracksLoaded}
-              onTextTracksLoaded={onVlcTextTracksLoaded}
-              onRecordingCreated={onVlcRecordingCreated}
-              onSnapshot={onVlcSnapshot}
-            />
-          )
+      <BlurTargetView ref={stageBlurTarget} style={StyleSheet.absoluteFill}>
+        {selectedChannel
+          ? selectedChannel.streamError
+            ? (
+              <View style={styles.playerEmpty}>
+                <Text style={styles.emptyTitle}>Channel unavailable</Text>
+              </View>
+            )
+            : isUsingVlc && vlcStreamUrl
+            ? (
+              <VlcStreamPlayer
+                ref={vlcPlayerRef}
+                key={`${selectedChannel.id}:${vlcRetryKey}`}
+                uri={vlcStreamUrl}
+                playbackOptions={vlcPlaybackOptions ?? selectedChannel.playbackOptions}
+                paused={!isPlaybackActiveHere || !vlcIsPlaying || isCasting}
+                retryKey={vlcRetryKey}
+                resizeMode={settings.videoContentFit ?? "contain"}
+                aspectRatioPreset={settings.aspectRatioPreset ?? "auto"}
+                playbackRate={vlcRate}
+                selectedAudioTrackId={vlcAudioTrackId}
+                selectedTextTrackId={vlcTextTrackId}
+                externalSubtitleUri={externalSubtitleUri}
+                networkCachingMs={settings.vlcNetworkCachingMs ?? 1500}
+                hardwareDecoding={settings.vlcHardwareDecoding !== false}
+                deinterlace={settings.vlcDeinterlace === true}
+                audioDelayMs={settings.audioDelayMs ?? 0}
+                subtitleDelayMs={settings.subtitleDelayMs ?? 0}
+                muted={isMuted}
+                volume={volumePercent}
+                style={styles.video}
+                onError={onVlcError}
+                onLoading={onVlcLoading}
+                onPlaying={onVlcPlaying}
+                onProgress={onVlcProgress}
+                onEnd={onVlcEnd}
+                onAudioTracksLoaded={onVlcAudioTracksLoaded}
+                onTextTracksLoaded={onVlcTextTracksLoaded}
+                onRecordingCreated={onVlcRecordingCreated}
+                onSnapshot={onVlcSnapshot}
+              />
+            )
+            : (
+              <VideoView
+                ref={videoViewRef}
+                player={player}
+                style={styles.video}
+                contentFit={settings.videoContentFit ?? "contain"}
+                nativeControls={!isAndroidTv && !isPlayerFullscreen}
+                fullscreenOptions={{ enable: !isAndroidTv }}
+                allowsPictureInPicture={
+                  supportsPictureInPicture(Platform.OS, Platform.Version, isTvDevice) &&
+                  isPlaybackActiveHere &&
+                  !isCasting &&
+                  isPlaying
+                }
+                startsPictureInPictureAutomatically={
+                  supportsPictureInPicture(Platform.OS, Platform.Version, isTvDevice) &&
+                  active &&
+                  !isCasting &&
+                  isPlaying
+                }
+              />
+            )
           : (
-            <VideoView
-              ref={videoViewRef}
-              player={player}
-              style={styles.video}
-              contentFit={settings.videoContentFit ?? "contain"}
-              nativeControls={!isAndroidTv && !isPlayerFullscreen}
-              fullscreenOptions={{ enable: !isAndroidTv }}
-              allowsPictureInPicture={
-                supportsPictureInPicture(Platform.OS, Platform.Version, isTvDevice) &&
-                isPlaybackActiveHere &&
-                !isCasting &&
-                isPlaying
-              }
-              startsPictureInPictureAutomatically={
-                supportsPictureInPicture(Platform.OS, Platform.Version, isTvDevice) &&
-                active &&
-                !isCasting &&
-                isPlaying
-              }
-            />
-          )
-        : (
-          <View style={styles.playerEmpty}>
-            <View style={styles.playGlyph}>
-              <Text style={styles.playGlyphText}>▶</Text>
+            <View style={styles.playerEmpty}>
+              <View style={styles.playGlyph}>
+                <Text style={styles.playGlyphText}>▶</Text>
+              </View>
+              <Text style={styles.emptyTitle}>Pick a channel to start watching</Text>
+              <Text style={styles.emptyCopy}>
+                Add an M3U, Xtream, or Stalker playlist, then choose a stream from your library.
+              </Text>
             </View>
-            <Text style={styles.emptyTitle}>Pick a channel to start watching</Text>
-            <Text style={styles.emptyCopy}>
-              Add an M3U, Xtream, or Stalker playlist, then choose a stream from your library.
-            </Text>
-          </View>
-        )}
+          )}
+      </BlurTargetView>
 
       {brightnessDimOpacity > 0.01 ? (
         <View
@@ -497,15 +504,21 @@ export function IptvPlayerStage({
             position: "absolute",
             alignSelf: "center",
             top: "42%",
-            paddingHorizontal: 16,
-            paddingVertical: 8,
-            borderRadius: 12,
-            backgroundColor: "rgba(5, 9, 13, 0.85)",
           }}
         >
-          <Text style={{ color: "#ffffff", fontSize: 16, fontWeight: "800" }}>
-            {gestureOsd}
-          </Text>
+          <GlassSurface
+            blurTarget={stageBlurTarget}
+            intensity={45}
+            style={{
+              borderRadius: 12,
+              backgroundColor: "rgba(5, 9, 13, 0.56)",
+            }}
+            contentStyle={{ paddingHorizontal: 16, paddingVertical: 8 }}
+          >
+            <Text style={{ color: "#ffffff", fontSize: 16, fontWeight: "800" }}>
+              {gestureOsd}
+            </Text>
+          </GlassSurface>
         </View>
       ) : null}
 
@@ -516,17 +529,21 @@ export function IptvPlayerStage({
             position: "absolute",
             top: 14,
             right: 16,
-            paddingHorizontal: 14,
-            paddingVertical: 8,
-            borderRadius: 10,
-            backgroundColor: "rgba(5, 9, 13, 0.88)",
-            borderWidth: 1,
-            borderColor: "rgba(255, 255, 255, 0.2)",
           }}
         >
-          <Text style={{ color: "#ffffff", fontSize: 18, fontWeight: "800", letterSpacing: 1.2 }}>
-            CH {numericZapOsd}
-          </Text>
+          <GlassSurface
+            blurTarget={stageBlurTarget}
+            intensity={45}
+            style={{
+              borderRadius: 10,
+              backgroundColor: "rgba(5, 9, 13, 0.62)",
+            }}
+            contentStyle={{ paddingHorizontal: 14, paddingVertical: 8 }}
+          >
+            <Text style={{ color: "#ffffff", fontSize: 18, fontWeight: "800", letterSpacing: 1.2 }}>
+              CH {numericZapOsd}
+            </Text>
+          </GlassSurface>
         </View>
       ) : null}
 
@@ -582,22 +599,33 @@ export function IptvPlayerStage({
           ? "CATCH-UP"
           : (selectedChannel.mediaType ?? "live").toUpperCase();
         return (
-          <View accessibilityLiveRegion="polite" style={styles.diagnosticsOverlay}>
-            <Text style={styles.diagnosticsTitle}>
-              STREAM STATS · {engineLabel} ({modeLabel})
-            </Text>
-            <Text style={styles.diagnosticsLine}>
-              Cap: {cap ? `${cap.height}p` : "Auto"} · Feed #{streamIndex + 1}/{candidateTotal} · Retry {retryAttempt}/{MAX_RETRIES_PER_STREAM}
-            </Text>
-            <Text numberOfLines={1} style={styles.diagnosticsLine}>
-              {hostLabel}
-            </Text>
-          </View>
+          <GlassSurface
+            blurTarget={stageBlurTarget}
+            intensity={44}
+            style={[styles.diagnosticsOverlay, { backgroundColor: "rgba(10, 12, 14, 0.56)" }]}
+          >
+            <View accessibilityLiveRegion="polite">
+              <Text style={styles.diagnosticsTitle}>
+                STREAM STATS · {engineLabel} ({modeLabel})
+              </Text>
+              <Text style={styles.diagnosticsLine}>
+                Cap: {cap ? `${cap.height}p` : "Auto"} · Feed #{streamIndex + 1}/{candidateTotal} · Retry {retryAttempt}/{MAX_RETRIES_PER_STREAM}
+              </Text>
+              <Text numberOfLines={1} style={styles.diagnosticsLine}>
+                {hostLabel}
+              </Text>
+            </View>
+          </GlassSurface>
         );
       })() : null}
 
       {selectedChannel && catchupPlayback ? (
-        <View style={styles.catchupBanner}>
+        <GlassSurface
+          blurTarget={stageBlurTarget}
+          intensity={44}
+          style={[styles.catchupBanner, { paddingHorizontal: 0, paddingVertical: 0, backgroundColor: "rgba(10, 12, 14, 0.58)" }]}
+          contentStyle={{ flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 10, paddingVertical: 6 }}
+        >
           <Text numberOfLines={1} style={styles.catchupBannerText}>
             ⟲ Catch-Up: {catchupPlayback.title}
           </Text>
@@ -609,11 +637,16 @@ export function IptvPlayerStage({
           >
             <Text style={styles.catchupLiveText}>LIVE</Text>
           </Pressable>
-        </View>
+        </GlassSurface>
       ) : null}
 
       {selectedChannel && !catchupPlayback && livePausedAtMs && onJumpToLive ? (
-        <View style={styles.catchupBanner}>
+        <GlassSurface
+          blurTarget={stageBlurTarget}
+          intensity={44}
+          style={[styles.catchupBanner, { paddingHorizontal: 0, paddingVertical: 0, backgroundColor: "rgba(10, 12, 14, 0.58)" }]}
+          contentStyle={{ flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 10, paddingVertical: 6 }}
+        >
           <Text numberOfLines={1} style={styles.catchupBannerText}>
             ⏸ Paused behind live
           </Text>
@@ -625,23 +658,22 @@ export function IptvPlayerStage({
           >
             <Text style={styles.catchupLiveText}>JUMP TO LIVE</Text>
           </Pressable>
-        </View>
+        </GlassSurface>
       ) : null}
 
       {upNextPrompt && onPlayUpNext && onDismissUpNext ? (
-        <View
+        <GlassSurface
+          blurTarget={stageBlurTarget}
+          intensity={48}
           style={{
             position: "absolute",
             right: 14,
             bottom: isPlayerFullscreen ? 84 : 14,
             maxWidth: 290,
-            padding: 12,
             borderRadius: 12,
-            backgroundColor: "rgba(5, 9, 13, 0.92)",
-            borderWidth: 1,
-            borderColor: "rgba(255,255,255,0.2)",
-            gap: 8,
+            backgroundColor: "rgba(5, 9, 13, 0.62)",
           }}
+          contentStyle={{ padding: 12, gap: 8 }}
         >
           <Text style={{ color: "#ffffff", fontSize: 12, fontWeight: "800" }}>
             UP NEXT IN {upNextPrompt.secondsLeft}s
@@ -669,77 +701,87 @@ export function IptvPlayerStage({
               <Text style={[styles.controlButtonText, { fontSize: 11 }]}>Cancel</Text>
             </Pressable>
           </View>
-        </View>
+        </GlassSurface>
       ) : null}
 
       {selectedChannel && showEpgOverlay ? (
-        <View
-          accessibilityLiveRegion="polite"
-          style={[styles.epgOverlay, isPlayerFullscreen && styles.epgOverlayFullscreen]}
+        <GlassSurface
+          blurTarget={stageBlurTarget}
+          intensity={48}
+          style={[
+            styles.epgOverlay,
+            isPlayerFullscreen && styles.epgOverlayFullscreen,
+            { backgroundColor: "rgba(12, 14, 12, 0.58)" },
+          ]}
+          contentStyle={{ gap: 3 }}
         >
-          <View style={styles.epgOverlayHeader}>
-            <Text style={styles.epgOverlayTitle} numberOfLines={1}>
-              {selectedChannel.name}
-            </Text>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="Close live guide overlay"
-              accessibilityHint="Hides the programme overlay and returns to playback controls."
-              hasTVPreferredFocus={isAndroidTv && !isPlayerFullscreen}
-              onPress={() => setShowEpgOverlay(false)}
-              style={styles.epgOverlayClose}
-            >
-              <Text style={styles.epgOverlayCloseText}>×</Text>
-            </Pressable>
-          </View>
-          {programmeGuide.length > 0 ? (
-            <>
-              <Text style={styles.epgOverlaySub} numberOfLines={1}>
-                NOW: {programmeGuide[0].title} (
-                {new Date(programmeGuide[0].start).toLocaleTimeString([], {
-                  hour: "2-digit",
-                  minute: "2-digit",
-                })}
-                –
-                {new Date(programmeGuide[0].stop).toLocaleTimeString([], {
-                  hour: "2-digit",
-                  minute: "2-digit",
-                })}
-                )
+          <View accessibilityLiveRegion="polite">
+            <View style={styles.epgOverlayHeader}>
+              <Text style={styles.epgOverlayTitle} numberOfLines={1}>
+                {selectedChannel.name}
               </Text>
-              {programmeGuide[1] ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Close live guide overlay"
+                accessibilityHint="Hides the programme overlay and returns to playback controls."
+                hasTVPreferredFocus={isAndroidTv && !isPlayerFullscreen}
+                onPress={() => setShowEpgOverlay(false)}
+                style={styles.epgOverlayClose}
+              >
+                <Text style={styles.epgOverlayCloseText}>×</Text>
+              </Pressable>
+            </View>
+            {programmeGuide.length > 0 ? (
+              <>
                 <Text style={styles.epgOverlaySub} numberOfLines={1}>
-                  NEXT: {programmeGuide[1].title} (
-                  {new Date(programmeGuide[1].start).toLocaleTimeString([], {
+                  NOW: {programmeGuide[0].title} (
+                  {new Date(programmeGuide[0].start).toLocaleTimeString([], {
+                    hour: "2-digit",
+                    minute: "2-digit",
+                  })}
+                  –
+                  {new Date(programmeGuide[0].stop).toLocaleTimeString([], {
                     hour: "2-digit",
                     minute: "2-digit",
                   })}
                   )
                 </Text>
-              ) : null}
-            </>
-          ) : (
-            <Text style={styles.epgOverlaySub}>
-              No EPG programme matches this channel.
-            </Text>
-          )}
-        </View>
+                {programmeGuide[1] ? (
+                  <Text style={styles.epgOverlaySub} numberOfLines={1}>
+                    NEXT: {programmeGuide[1].title} (
+                    {new Date(programmeGuide[1].start).toLocaleTimeString([], {
+                      hour: "2-digit",
+                      minute: "2-digit",
+                    })}
+                    )
+                  </Text>
+                ) : null}
+              </>
+            ) : (
+              <Text style={styles.epgOverlaySub}>
+                No EPG programme matches this channel.
+              </Text>
+            )}
+          </View>
+        </GlassSurface>
       ) : null}
 
       {selectedChannel && isPlayerFullscreen && fullscreenDrawerOpen && surfChannels && onSelectChannel ? (
-        <View
+        <GlassSurface
+          blurTarget={stageBlurTarget}
+          intensity={58}
           style={{
             position: "absolute",
             top: 0,
             bottom: 0,
             left: 0,
             width: 280,
-            backgroundColor: "rgba(6, 10, 15, 0.94)",
+            backgroundColor: "rgba(6, 10, 15, 0.70)",
+            borderWidth: 0,
             borderRightWidth: 1,
-            borderColor: "rgba(255,255,255,0.16)",
-            padding: 12,
             zIndex: 20,
           }}
+          contentStyle={{ flex: 1, padding: 12 }}
         >
           <View style={styles.modalHeading}>
             <Text style={styles.tvHudTitle}>Quick Channels</Text>
@@ -779,11 +821,12 @@ export function IptvPlayerStage({
               </Pressable>
             ))}
           </ScrollView>
-        </View>
+        </GlassSurface>
       ) : null}
 
       {selectedChannel && isPlayerFullscreen ? (
         <IptvTvHud
+          blurTarget={stageBlurTarget}
           styles={styles}
           isAndroidTv={isAndroidTv}
           isPlayerFullscreen={isPlayerFullscreen}

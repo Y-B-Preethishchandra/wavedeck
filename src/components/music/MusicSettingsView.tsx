@@ -1,7 +1,7 @@
-import React from 'react';
+import React, { type ComponentRef, type RefObject } from 'react';
 import { Platform, ScrollView, Text, View } from 'react-native';
 import { type PlayerThemeId } from '../../constants/music';
-import { type ThemeColors, type ThemeMode } from '../../constants/theme';
+import { PLAYER_THEME_SPECS, type ThemeColors, type ThemeMode } from '../../constants/theme';
 import { type UseAppUpdateResult } from '../../hooks/useAppUpdate';
 import { type MusicStyles } from '../../styles/music/musicStyles';
 import { type Track } from '../../types/music';
@@ -14,6 +14,7 @@ import { MusicSettingsImportCard } from './MusicSettingsImportCard';
 import { MusicSettingsUpdateCard } from './MusicSettingsUpdateCard';
 
 interface MusicSettingsViewProps {
+  ambientBlurTarget?: RefObject<ComponentRef<typeof View> | null>;
   theme: ThemeMode;
   isLightTheme: boolean;
   themeReady: boolean;
@@ -98,6 +99,7 @@ interface MusicSettingsViewProps {
 }
 
 export function MusicSettingsView({
+  ambientBlurTarget,
   theme,
   isLightTheme,
   themeReady,
@@ -220,6 +222,7 @@ export function MusicSettingsView({
       </View>
       {isTvDevice && iptvMiniState && (
         <IptvMiniPlayerBar
+          blurTarget={ambientBlurTarget}
           miniState={iptvMiniState}
           isLightTheme={isLightTheme}
           accentColor={colors.accent}
@@ -233,6 +236,7 @@ export function MusicSettingsView({
       )}
       {notice.length > 0 && (
         <GlassSurface
+          blurTarget={ambientBlurTarget}
           light={isLightTheme}
           contentStyle={styles.notice}
           intensity={28}
@@ -245,6 +249,7 @@ export function MusicSettingsView({
         </GlassSurface>
       )}
       <GlassSurface
+        blurTarget={ambientBlurTarget}
         light={isLightTheme}
         contentStyle={styles.settingsCardContent}
         intensity={28}
@@ -267,6 +272,56 @@ export function MusicSettingsView({
             <Text style={styles.themeToggleIcon}>{isLightTheme ? '☾' : '☼'}</Text>
             <Text style={styles.themeToggleText}>{isLightTheme ? 'LIGHT' : 'DARK'}</Text>
           </Pressable>
+        </View>
+        <View style={styles.settingRow}>
+          <View style={styles.settingCopy}>
+            <Text style={styles.settingTitle}>Player theme</Text>
+            <Text style={styles.settingDescription}>Color theme and backdrop for player screens.</Text>
+          </View>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.filterChips}>
+            {(Object.keys(PLAYER_THEME_SPECS) as PlayerThemeId[]).map((themeName) => {
+              const spec = PLAYER_THEME_SPECS[themeName];
+              const selected = playerTheme === themeName;
+              return (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={`${spec.label} player theme`}
+                  accessibilityState={{ selected }}
+                  key={themeName}
+                  onPress={() => onPlayerThemeChange(themeName)}
+                  style={[
+                    styles.filterChip,
+                    { flexDirection: 'row', gap: 6 },
+                    selected && {
+                      backgroundColor: spec[isLightTheme ? 'light' : 'dark'].selectedSurface,
+                      borderColor: spec[isLightTheme ? 'light' : 'dark'].selectedBorder,
+                    },
+                  ]}
+                >
+                  <View
+                    style={{
+                      width: 12,
+                      height: 12,
+                      borderRadius: 6,
+                      backgroundColor: spec.swatch,
+                      borderWidth: 1,
+                      borderColor: 'rgba(0,0,0,0.2)',
+                    }}
+                  />
+                  <Text
+                    style={[
+                      styles.filterChipText,
+                      selected && {
+                        color: spec[isLightTheme ? 'light' : 'dark'].accent,
+                      },
+                    ]}
+                  >
+                    {spec.label}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </ScrollView>
         </View>
         <View style={styles.settingsDivider} />
         <Text style={styles.eyebrow}>FEATURES</Text>
@@ -432,30 +487,6 @@ export function MusicSettingsView({
             </Pressable>
           </View>
         )}
-        <View style={styles.settingRow}>
-          <View style={styles.settingCopy}>
-            <Text style={styles.settingTitle}>Player theme</Text>
-            <Text style={styles.settingDescription}>Choose an accent for the now-playing screen.</Text>
-          </View>
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.filterChips}>
-            {([
-              ['lime', '#D6F36A'],
-              ['violet', '#A99AE8'],
-              ['sunset', '#E39C76'],
-              ['ocean', '#7FC9B9'],
-            ] as const).map(([themeName, color]) => (
-              <Pressable
-                accessibilityRole="button"
-                accessibilityState={{ selected: playerTheme === themeName }}
-                key={themeName}
-                onPress={() => onPlayerThemeChange(themeName)}
-                style={[styles.themeSwatch, { backgroundColor: color }, playerTheme === themeName && styles.themeSwatchSelected]}
-              >
-                <Text style={styles.themeSwatchText}>{playerTheme === themeName ? '✓' : ''}</Text>
-              </Pressable>
-            ))}
-          </ScrollView>
-        </View>
         {Platform.OS !== 'web' && (
           <View style={styles.settingRow}>
             <View style={styles.settingCopy}>
@@ -533,6 +564,7 @@ export function MusicSettingsView({
         />
       </GlassSurface>
       <GlassSurface
+        blurTarget={ambientBlurTarget}
         light={isLightTheme}
         contentStyle={styles.settingsCardContent}
         intensity={28}
@@ -603,6 +635,7 @@ export function MusicSettingsView({
         </Text>
       </GlassSurface>
       <MusicSettingsImportCard
+        ambientBlurTarget={ambientBlurTarget}
         notice={notice}
         isLightTheme={isLightTheme}
         isImporting={isImporting}
@@ -624,6 +657,7 @@ export function MusicSettingsView({
         onResetIgnoredDropSources={onResetIgnoredDropSources}
       />
       <MusicSettingsUpdateCard
+        ambientBlurTarget={ambientBlurTarget}
         isLightTheme={isLightTheme}
         colors={colors}
         styles={styles}

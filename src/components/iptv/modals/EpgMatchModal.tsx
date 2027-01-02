@@ -1,10 +1,11 @@
 import { useMemo, useState } from "react";
-import { Modal, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import { Modal, ScrollView, Text, TextInput, View } from "react-native";
 
 import type { IPTVColors, LoadedGuide } from "../../../constants/iptv";
 import { suggestGuideChannelMatches } from "../../../services/iptvAi/epgMatcherAi";
 import type { IPTVStyles } from "../../../styles/iptv/iptvStyles";
 import type { Channel } from "../../../utils/iptv/playlist";
+import { GlassSheetFrame } from "../../common/GlassSurface";
 import Pressable from "../../common/TVFocusablePressable";
 
 export function EpgMatchModal({
@@ -13,6 +14,7 @@ export function EpgMatchModal({
   currentOverrideKey,
   colors,
   styles,
+  isLightTheme = false,
   isTvDevice,
   isAndroidTv,
   aiEnabled = true,
@@ -25,6 +27,7 @@ export function EpgMatchModal({
   currentOverrideKey?: string;
   colors: IPTVColors;
   styles: IPTVStyles;
+  isLightTheme?: boolean;
   isTvDevice: boolean;
   isAndroidTv: boolean;
   aiEnabled?: boolean;
@@ -68,17 +71,20 @@ export function EpgMatchModal({
 
   return (
     <Modal visible transparent animationType="fade" onRequestClose={onClose}>
-      <View style={styles.filterModalBackdrop}>
-        <Pressable
-          accessible={!isTvDevice}
-          focusable={!isTvDevice}
-          importantForAccessibility={isTvDevice ? "no" : "auto"}
-          accessibilityRole="button"
-          accessibilityLabel="Close EPG mapper"
-          onPress={onClose}
-          style={StyleSheet.absoluteFill}
-        />
-        <View accessibilityViewIsModal style={styles.filterModalCard}>
+      <GlassSheetFrame
+        accentGlowColor={colors.accentDark}
+        accessibilityViewIsModal
+        backdropAccessible={!isTvDevice}
+        backdropFocusable={!isTvDevice}
+        backdropImportantForAccessibility={isTvDevice ? "no" : "auto"}
+        backdropLabel="Close EPG mapper"
+        backdropStyle={styles.filterModalBackdrop}
+        contentStyle={{ padding: 20 }}
+        intensity={68}
+        light={isLightTheme}
+        onBackdropPress={onClose}
+        sheetStyle={[styles.filterModalCard, { padding: 0 }]}
+      >
           <View style={styles.modalHeading}>
             <View style={{ flex: 1, paddingRight: 10 }}>
               <Text style={styles.sectionEyebrow}>MANUAL EPG LINKING</Text>
@@ -213,8 +219,7 @@ export function EpgMatchModal({
               </Text>
             )}
           </ScrollView>
-        </View>
-      </View>
+      </GlassSheetFrame>
     </Modal>
   );
 }

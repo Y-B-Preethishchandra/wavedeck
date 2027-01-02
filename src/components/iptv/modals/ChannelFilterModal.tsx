@@ -1,14 +1,17 @@
-import { Modal, ScrollView, StyleSheet, Text, View } from "react-native";
+import { Modal, ScrollView, Text, View } from "react-native";
 
 import type { ChannelFilterPicker, LoadedSource } from "../../../constants/iptv";
 import type { PlayerSettings } from "../../../services/storage/iptvStorage";
 import type { IPTVStyles } from "../../../styles/iptv/iptvStyles";
 import type { PlaylistSource } from "../../../utils/iptv/playlist";
+import { GlassSheetFrame } from "../../common/GlassSurface";
 import Pressable from "../../common/TVFocusablePressable";
 
 export function ChannelFilterModal({
   filterPicker,
   styles,
+  isLightTheme = false,
+  accentGlowColor,
   isTvDevice,
   isAndroidTv,
   isParentalLocked,
@@ -29,6 +32,8 @@ export function ChannelFilterModal({
 }: {
   filterPicker: ChannelFilterPicker | null;
   styles: IPTVStyles;
+  isLightTheme?: boolean;
+  accentGlowColor?: string;
   isTvDevice: boolean;
   isAndroidTv: boolean;
   isParentalLocked: boolean;
@@ -58,17 +63,20 @@ export function ChannelFilterModal({
 
   return (
     <Modal visible transparent animationType="fade" onRequestClose={onClose}>
-      <View style={styles.filterModalBackdrop}>
-        <Pressable
-          accessible={!isTvDevice}
-          focusable={!isTvDevice}
-          importantForAccessibility={isTvDevice ? "no" : "auto"}
-          accessibilityRole="button"
-          accessibilityLabel="Close filter options"
-          onPress={onClose}
-          style={StyleSheet.absoluteFill}
-        />
-        <View accessibilityViewIsModal style={styles.filterModalCard}>
+      <GlassSheetFrame
+        accentGlowColor={accentGlowColor}
+        accessibilityViewIsModal
+        backdropAccessible={!isTvDevice}
+        backdropFocusable={!isTvDevice}
+        backdropImportantForAccessibility={isTvDevice ? "no" : "auto"}
+        backdropLabel="Close filter options"
+        backdropStyle={styles.filterModalBackdrop}
+        contentStyle={{ padding: 20 }}
+        intensity={68}
+        light={isLightTheme}
+        onBackdropPress={onClose}
+        sheetStyle={[styles.filterModalCard, { padding: 0 }]}
+      >
           <View style={styles.modalHeading}>
             <View>
               <Text style={styles.sectionEyebrow}>CHANNEL FILTER</Text>
@@ -253,8 +261,7 @@ export function ChannelFilterModal({
               </>
             )}
           </ScrollView>
-        </View>
-      </View>
+      </GlassSheetFrame>
     </Modal>
   );
 }

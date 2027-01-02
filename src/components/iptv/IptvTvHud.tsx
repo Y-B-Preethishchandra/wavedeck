@@ -1,12 +1,15 @@
+import type { ComponentRef, RefObject } from "react";
 import { Text, View } from "react-native";
 
 import type { PlayerSettings } from "../../services/storage/iptvStorage";
 import type { IPTVStyles } from "../../styles/iptv/iptvStyles";
 import type { Programme } from "../../utils/iptv/guide";
 import type { Channel } from "../../utils/iptv/playlist";
+import GlassSurface from "../common/GlassSurface";
 import Pressable from "../common/TVFocusablePressable";
 
 export function IptvTvHud({
+  blurTarget,
   styles,
   isAndroidTv,
   isPlayerFullscreen,
@@ -39,6 +42,7 @@ export function IptvTvHud({
   isRecording,
   onToggleRecording,
 }: {
+  blurTarget?: RefObject<ComponentRef<typeof View> | null>;
   styles: IPTVStyles;
   isAndroidTv: boolean;
   isPlayerFullscreen: boolean;
@@ -79,35 +83,52 @@ export function IptvTvHud({
   if (!showTvOverlayControls) {
     return (
       <View accessibilityRole="toolbar" style={styles.tvHudCollapsedRow}>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="Show fullscreen controls"
-          accessibilityHint="Expands the fullscreen playback control bar."
-          hasTVPreferredFocus={isAndroidTv && isPlayerFullscreen}
-          onPress={() => setShowTvOverlayControls(true)}
-          style={({ pressed }) => [styles.tvHudPill, pressed && styles.pressed]}
+        <GlassSurface
+          blurTarget={blurTarget}
+          intensity={44}
+          style={[styles.tvHudPill, { paddingHorizontal: 0, backgroundColor: "rgba(10, 12, 14, 0.56)" }]}
         >
-          <Text style={styles.controlButtonText}>Controls</Text>
-        </Pressable>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="Exit fullscreen"
-          accessibilityHint="Returns to split guide and channel list view."
-          onPress={onToggleFullscreen}
-          style={({ pressed }) => [
-            styles.tvHudPill,
-            styles.controlButtonActive,
-            pressed && styles.pressed,
-          ]}
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Show fullscreen controls"
+            accessibilityHint="Expands the fullscreen playback control bar."
+            hasTVPreferredFocus={isAndroidTv && isPlayerFullscreen}
+            onPress={() => setShowTvOverlayControls(true)}
+            style={({ pressed }) => [{ paddingHorizontal: 14, minHeight: isAndroidTv ? 44 : 36, justifyContent: "center" }, pressed && styles.pressed]}
+          >
+            <Text style={styles.controlButtonText}>Controls</Text>
+          </Pressable>
+        </GlassSurface>
+        <GlassSurface
+          blurTarget={blurTarget}
+          intensity={44}
+          style={[styles.tvHudPill, styles.controlButtonActive, { paddingHorizontal: 0 }]}
         >
-          <Text style={styles.controlButtonText}>⛶ Exit</Text>
-        </Pressable>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Exit fullscreen"
+            accessibilityHint="Returns to split guide and channel list view."
+            onPress={onToggleFullscreen}
+            style={({ pressed }) => [
+              { paddingHorizontal: 14, minHeight: isAndroidTv ? 44 : 36, justifyContent: "center" },
+              pressed && styles.pressed,
+            ]}
+          >
+            <Text style={styles.controlButtonText}>⛶ Exit</Text>
+          </Pressable>
+        </GlassSurface>
       </View>
     );
   }
 
   return (
-    <View accessibilityRole="toolbar" style={styles.tvHudBar}>
+    <GlassSurface
+      blurTarget={blurTarget}
+      intensity={52}
+      style={[styles.tvHudBar, { padding: 0, backgroundColor: "rgba(10, 12, 14, 0.62)" }]}
+      contentStyle={{ padding: isAndroidTv ? 16 : 12, gap: 10 }}
+    >
+      <View accessibilityRole="toolbar" style={{ gap: 10 }}>
       <View style={styles.tvHudHeader}>
         <View style={styles.tvHudInfo}>
           <Text style={styles.tvHudTitle} numberOfLines={1}>
@@ -330,6 +351,7 @@ export function IptvTvHud({
           <Text style={styles.controlButtonText}>⛶ Exit</Text>
         </Pressable>
       </View>
-    </View>
+      </View>
+    </GlassSurface>
   );
 }

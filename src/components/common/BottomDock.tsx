@@ -60,6 +60,7 @@ export function BottomDock({
   playback,
   isLight,
   colors,
+  playerColors,
   styles,
   blurTarget,
   browseMenuOpen,
@@ -96,6 +97,12 @@ export function BottomDock({
     secondaryText: string;
     dockText: string;
     dockSelectedText: string;
+  };
+  playerColors?: {
+    ink: string;
+    accent: string;
+    border?: string;
+    selectedBorder?: string;
   };
   styles: BottomDockStyles;
   blurTarget: Parameters<typeof GlassSurface>[0]['blurTarget'];
@@ -153,6 +160,17 @@ export function BottomDock({
     [onNext, onOpenPlayer, onPrevious],
   );
 
+  const miniStyles = useMemo(() => {
+    if (!playerColors) return styles;
+    return {
+      ...styles,
+      progressFill: {
+        ...styles.progressFill,
+        backgroundColor: playerColors.accent,
+      },
+    };
+  }, [playerColors, styles]);
+
   return (
     <View style={styles.bottomDock}>
       <View
@@ -168,7 +186,10 @@ export function BottomDock({
             light={isLight}
             contentStyle={styles.miniPlayerContent}
             intensity={35}
-            style={styles.miniPlayerGlass}
+            style={[
+              styles.miniPlayerGlass,
+              playerColors?.selectedBorder ? { borderColor: playerColors.selectedBorder } : null,
+            ]}
           >
             <Pressable
               accessibilityRole="button"
@@ -194,7 +215,7 @@ export function BottomDock({
                   currentTime={playback.currentTime}
                   duration={playback.duration}
                   onSeek={onSeek}
-                  styles={styles}
+                  styles={miniStyles}
                 />
               </View>
               <Pressable
@@ -215,11 +236,14 @@ export function BottomDock({
                 accessibilityLabel={playback.playing ? 'Pause' : 'Play'}
                 onPress={onTogglePlayback}
                 hitSlop={12}
-                style={styles.miniPlayButton}
+                style={[
+                  styles.miniPlayButton,
+                  playerColors ? { backgroundColor: playerColors.accent } : null,
+                ]}
               >
                 <DockIcon
                   name={playback.playing ? 'pause' : 'play'}
-                  color={colors.ink}
+                  color={playerColors?.ink ?? colors.ink}
                 />
               </Pressable>
               <Pressable

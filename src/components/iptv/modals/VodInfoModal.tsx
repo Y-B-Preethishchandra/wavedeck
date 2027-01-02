@@ -1,10 +1,11 @@
-import { ActivityIndicator, Image, Linking, Modal, ScrollView, StyleSheet, Text, View } from "react-native";
+import { ActivityIndicator, Image, Linking, Modal, ScrollView, Text, View } from "react-native";
 
 import type { IPTVColors } from "../../../constants/iptv";
 import type { IPTVStyles } from "../../../styles/iptv/iptvStyles";
 import type { Channel } from "../../../utils/iptv/playlist";
 import { formatPlaybackTime } from "../../../utils/iptv/videoSource";
 import type { XtreamVodInfo } from "../../../utils/iptv/xtream";
+import { GlassSheetFrame } from "../../common/GlassSurface";
 import Pressable from "../../common/TVFocusablePressable";
 
 export function VodInfoModal({
@@ -12,6 +13,7 @@ export function VodInfoModal({
   resumeSeconds,
   colors,
   styles,
+  isLightTheme = false,
   isTvDevice,
   isAndroidTv,
   onPlay,
@@ -21,6 +23,7 @@ export function VodInfoModal({
   resumeSeconds?: number;
   colors: IPTVColors;
   styles: IPTVStyles;
+  isLightTheme?: boolean;
   isTvDevice: boolean;
   isAndroidTv: boolean;
   onPlay: (channelId: string) => void;
@@ -32,17 +35,20 @@ export function VodInfoModal({
 
   return (
     <Modal visible transparent animationType="fade" onRequestClose={onClose}>
-      <View style={styles.filterModalBackdrop}>
-        <Pressable
-          accessible={!isTvDevice}
-          focusable={!isTvDevice}
-          importantForAccessibility={isTvDevice ? "no" : "auto"}
-          accessibilityRole="button"
-          accessibilityLabel="Close movie details"
-          onPress={onClose}
-          style={StyleSheet.absoluteFill}
-        />
-        <View accessibilityViewIsModal style={styles.filterModalCard}>
+      <GlassSheetFrame
+        accentGlowColor={colors.accentDark}
+        accessibilityViewIsModal
+        backdropAccessible={!isTvDevice}
+        backdropFocusable={!isTvDevice}
+        backdropImportantForAccessibility={isTvDevice ? "no" : "auto"}
+        backdropLabel="Close movie details"
+        backdropStyle={styles.filterModalBackdrop}
+        contentStyle={{ padding: 20 }}
+        intensity={68}
+        light={isLightTheme}
+        onBackdropPress={onClose}
+        sheetStyle={[styles.filterModalCard, { padding: 0 }]}
+      >
           <View style={styles.modalHeading}>
             <View style={{ flex: 1, paddingRight: 10 }}>
               <Text style={styles.sectionEyebrow}>VOD DETAILS</Text>
@@ -142,8 +148,7 @@ export function VodInfoModal({
               ) : null}
             </View>
           </ScrollView>
-        </View>
-      </View>
+      </GlassSheetFrame>
     </Modal>
   );
 }

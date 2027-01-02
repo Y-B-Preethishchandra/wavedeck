@@ -2,7 +2,7 @@ import * as DocumentPicker from "expo-document-picker";
 import { File } from "expo-file-system";
 import * as Network from "expo-network";
 import { StatusBar } from "expo-status-bar";
-import { type MutableRefObject, useCallback, useEffect, useMemo, useRef } from "react";
+import { type ComponentRef, type MutableRefObject, useCallback, useEffect, useMemo, useRef } from "react";
 import { Platform, ScrollView, Text, useWindowDimensions, View } from "react-native";
 
 import {
@@ -34,6 +34,7 @@ import { fetchHlsSidecarSubtitles, parseSubtitleText } from "../../utils/iptv/su
 import { isNativePlayerUrl, resolveChannelHeaders } from "../../utils/iptv/videoSource";
 import { fetchXtreamSeriesEpisodes, type XtreamEpisodeItem } from "../../utils/iptv/xtream";
 import { isPickerCancelled } from "../../utils/music/musicUtils";
+import GlassSurface, { GlassAmbientBackdrop } from "../common/GlassSurface";
 import { IptvHeader } from "./IptvHeader";
 import { IptvMainWorkspace } from "./IptvMainWorkspace";
 import { IptvModals } from "./modals/IptvModals";
@@ -73,6 +74,8 @@ export default function IPTVScreen({
   }, [settings]);
 
   const ui = useIptvUiState();
+  const iptvAmbientBlurTarget = useRef<ComponentRef<typeof View> | null>(null);
+  const isLightTheme = theme === "light";
   const stopCastRef = useRef<(() => void) | null>(null);
   const allChannelsRef = useRef<Channel[]>([]);
   const sourcesRefBridge = useRef<PlaylistSource[]>([]);
@@ -685,7 +688,13 @@ export default function IPTVScreen({
   }, [selections.accessibleChannels, ui]);
 
   return (
-    <View style={styles.app}>
+    <View style={[styles.app, { backgroundColor: "transparent" }]}>
+      <GlassAmbientBackdrop
+        targetRef={iptvAmbientBlurTarget}
+        backgroundColor={colors.bg}
+        primaryGlowColor={colors.accentDark}
+        secondaryGlowColor={colors.panelRaised}
+      />
       {active && <StatusBar style={theme === "dark" ? "light" : "dark"} hidden={ui.isPlayerFullscreen} />}
       <ScrollView
         contentContainerStyle={[
@@ -726,6 +735,8 @@ export default function IPTVScreen({
           <IptvMainWorkspace
             colors={colors}
             styles={styles}
+            isLightTheme={isLightTheme}
+            ambientBlurTarget={iptvAmbientBlurTarget}
             active={active}
             windowHeight={windowHeight}
             isTvDevice={isTvDevice}
@@ -804,11 +815,30 @@ export default function IPTVScreen({
           {!ui.isPlayerFullscreen ? (
             <>
               {ui.error ? (
-                <Text accessibilityRole="alert" style={styles.errorBanner}>
-                  {ui.error}
-                </Text>
+                <GlassSurface
+                  blurTarget={iptvAmbientBlurTarget}
+                  light={isLightTheme}
+                  intensity={32}
+                  style={{ borderRadius: 10, marginTop: 12, borderColor: colors.danger }}
+                >
+                  <Text
+                    accessibilityRole="alert"
+                    style={[styles.errorBanner, { marginTop: 0 }]}
+                  >
+                    {ui.error}
+                  </Text>
+                </GlassSurface>
               ) : null}
-              {ui.notice ? <Text style={styles.noticeBanner}>{ui.notice}</Text> : null}
+              {ui.notice ? (
+                <GlassSurface
+                  blurTarget={iptvAmbientBlurTarget}
+                  light={isLightTheme}
+                  intensity={32}
+                  style={{ borderRadius: 10, marginTop: 12, borderColor: colors.accentBorder }}
+                >
+                  <Text style={[styles.noticeBanner, { marginTop: 0 }]}>{ui.notice}</Text>
+                </GlassSurface>
+              ) : null}
               <Text style={styles.footer}>
                 Use playlists and streams you have permission to access.
               </Text>
@@ -820,6 +850,7 @@ export default function IPTVScreen({
       <IptvModals
         colors={colors}
         styles={styles}
+        isLightTheme={isLightTheme}
         isTvDevice={isTvDevice}
         isAndroidTv={isAndroidTv}
         isParentalLocked={isParentalLocked}

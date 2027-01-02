@@ -34,6 +34,7 @@ type UiState = ReturnType<typeof useIptvUiState>;
 export function IptvModals({
   colors,
   styles,
+  isLightTheme = false,
   isTvDevice,
   isAndroidTv,
   isParentalLocked,
@@ -85,6 +86,7 @@ export function IptvModals({
 }: {
   colors: IPTVColors;
   styles: IPTVStyles;
+  isLightTheme?: boolean;
   isTvDevice: boolean;
   isAndroidTv: boolean;
   isParentalLocked: boolean;
@@ -140,6 +142,7 @@ export function IptvModals({
         visible={ui.sourceModalOpen}
         colors={colors}
         styles={styles}
+        isLightTheme={isLightTheme}
         isAndroidTv={isAndroidTv}
         sourceType={ui.sourceType}
         setSourceType={ui.setSourceType}
@@ -219,6 +222,7 @@ export function IptvModals({
         loadedGuides={loadedGuides}
         reminders={reminders}
         channelEpgOverrides={settings.channelEpgOverrides}
+        isLightTheme={isLightTheme}
         isTvDevice={isTvDevice}
         isAndroidTv={isAndroidTv}
         colors={colors}
@@ -232,6 +236,8 @@ export function IptvModals({
         modal={ui.seriesEpisodesModal}
         vodResumePositions={settings.vodResumePositions}
         styles={styles}
+        isLightTheme={isLightTheme}
+        accentGlowColor={colors.accentDark}
         isTvDevice={isTvDevice}
         isAndroidTv={isAndroidTv}
         onClose={() => ui.setSeriesEpisodesModal(null)}
@@ -250,6 +256,7 @@ export function IptvModals({
         }
         colors={colors}
         styles={styles}
+        isLightTheme={isLightTheme}
         isTvDevice={isTvDevice}
         isAndroidTv={isAndroidTv}
         onPlay={onSelectChannel}
@@ -266,6 +273,7 @@ export function IptvModals({
         }
         colors={colors}
         styles={styles}
+        isLightTheme={isLightTheme}
         isTvDevice={isTvDevice}
         isAndroidTv={isAndroidTv}
         aiEnabled={settings.aiEnabled !== false && settings.aiSmartEpgEnabled !== false}
@@ -297,6 +305,7 @@ export function IptvModals({
         customGroups={settings.customGroups ?? []}
         colors={colors}
         styles={styles}
+        isLightTheme={isLightTheme}
         isTvDevice={isTvDevice}
         isAndroidTv={isAndroidTv}
         onSaveOverride={(channelId, next) => {
@@ -324,6 +333,8 @@ export function IptvModals({
       <ChannelFilterModal
         filterPicker={ui.filterPicker}
         styles={styles}
+        isLightTheme={isLightTheme}
+        accentGlowColor={colors.accentDark}
         isTvDevice={isTvDevice}
         isAndroidTv={isAndroidTv}
         isParentalLocked={isParentalLocked}
@@ -347,6 +358,7 @@ export function IptvModals({
         visible={ui.utilityModal === "whatsOn"}
         colors={colors}
         styles={styles}
+        isLightTheme={isLightTheme}
         isTvDevice={isTvDevice}
         isAndroidTv={isAndroidTv}
         aiEnabled={settings.aiEnabled !== false}
@@ -374,6 +386,7 @@ export function IptvModals({
         visible={ui.utilityModal === "tools"}
         colors={colors}
         styles={styles}
+        isLightTheme={isLightTheme}
         isTvDevice={isTvDevice}
         isAndroidTv={isAndroidTv}
         settings={settings}

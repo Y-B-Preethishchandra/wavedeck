@@ -1,10 +1,11 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState, type ComponentRef } from 'react';
 import { Modal, Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { type ThemeColors } from '../../../constants/theme';
 import { type MusicStyles } from '../../../styles/music/musicStyles';
 import { type Playlist, type Track } from '../../../types/music';
 import { formatTime } from '../../../utils/music/musicUtils';
+import GlassSurface, { GlassAmbientBackdrop } from '../../common/GlassSurface';
 import Pressable from '../../common/TVFocusablePressable';
 
 interface DrivingModeModalProps {
@@ -43,6 +44,7 @@ export function DrivingModeModal({
   onPlayPlaylist,
 }: DrivingModeModalProps) {
   const [wakeLockActive, setWakeLockActive] = useState(false);
+  const drivingBackdropRef = useRef<ComponentRef<typeof View> | null>(null);
 
   useEffect(() => {
     if (!visible || Platform.OS !== 'web' || typeof navigator === 'undefined') {
@@ -102,7 +104,15 @@ export function DrivingModeModal({
       presentationStyle="fullScreen"
       visible={visible}
     >
-      <SafeAreaView style={[drivingStyles.container, { backgroundColor: '#0B0C0E' }]}>
+      <View style={[StyleSheet.absoluteFill, { backgroundColor: '#0B0C0E' }]}>
+        <GlassAmbientBackdrop
+          targetRef={drivingBackdropRef}
+          backgroundColor="#0B0C0E"
+          primaryGlowColor={colors.selectedSurface}
+          secondaryGlowColor={colors.controlSurface}
+        />
+      </View>
+      <SafeAreaView style={[drivingStyles.container, { backgroundColor: 'transparent' }]}>
         <View style={drivingStyles.header}>
           <View>
             <Text style={[styles.eyebrow, { color: colors.accent }]}>DRIVING MODE</Text>
@@ -122,7 +132,12 @@ export function DrivingModeModal({
           </Pressable>
         </View>
 
-        <View style={drivingStyles.trackBox}>
+        <GlassSurface
+          blurTarget={drivingBackdropRef}
+          intensity={28}
+          style={{ borderRadius: 22 }}
+          contentStyle={[drivingStyles.trackBox, { padding: 18 }]}
+        >
           <Text numberOfLines={2} style={drivingStyles.title}>
             {track ? track.title : 'Nothing playing'}
           </Text>
@@ -141,9 +156,14 @@ export function DrivingModeModal({
             <Text style={drivingStyles.timeText}>{formatTime(playback.currentTime)}</Text>
             <Text style={drivingStyles.timeText}>{formatTime(playback.duration)}</Text>
           </View>
-        </View>
+        </GlassSurface>
 
-        <View style={drivingStyles.primaryControls}>
+        <GlassSurface
+          blurTarget={drivingBackdropRef}
+          intensity={32}
+          style={{ borderRadius: 28 }}
+          contentStyle={[drivingStyles.primaryControls, { padding: 12 }]}
+        >
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="Previous track"
@@ -170,7 +190,7 @@ export function DrivingModeModal({
           >
             <Text style={drivingStyles.bigSecondaryGlyph}>▶|</Text>
           </Pressable>
-        </View>
+        </GlassSurface>
 
         <View style={drivingStyles.secondaryControls}>
           <Pressable

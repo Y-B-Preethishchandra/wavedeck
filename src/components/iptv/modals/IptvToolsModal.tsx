@@ -1,5 +1,5 @@
 import type { MutableRefObject } from "react";
-import { Modal, Platform, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import { Modal, Platform, ScrollView, Text, TextInput, View } from "react-native";
 
 import type { IPTVColors } from "../../../constants/iptv";
 import {
@@ -14,12 +14,14 @@ import {
 import type { IPTVStyles } from "../../../styles/iptv/iptvStyles";
 import type { Channel, PlaylistSource } from "../../../utils/iptv/playlist";
 import { formatPlaybackTime } from "../../../utils/iptv/videoSource";
+import { GlassSheetFrame } from "../../common/GlassSurface";
 import Pressable from "../../common/TVFocusablePressable";
 
 export function IptvToolsModal({
   visible,
   colors,
   styles,
+  isLightTheme = false,
   isTvDevice,
   isAndroidTv,
   settings,
@@ -55,6 +57,7 @@ export function IptvToolsModal({
   visible: boolean;
   colors: IPTVColors;
   styles: IPTVStyles;
+  isLightTheme?: boolean;
   isTvDevice: boolean;
   isAndroidTv: boolean;
   settings: PlayerSettings;
@@ -91,17 +94,20 @@ export function IptvToolsModal({
 
   return (
     <Modal visible transparent animationType="fade" onRequestClose={onClose}>
-      <View style={styles.filterModalBackdrop}>
-        <Pressable
-          accessible={!isTvDevice}
-          focusable={!isTvDevice}
-          importantForAccessibility={isTvDevice ? "no" : "auto"}
-          accessibilityRole="button"
-          accessibilityLabel="Close IPTV panel"
-          onPress={onClose}
-          style={StyleSheet.absoluteFill}
-        />
-        <View accessibilityViewIsModal style={styles.filterModalCard}>
+      <GlassSheetFrame
+        accentGlowColor={colors.accentDark}
+        accessibilityViewIsModal
+        backdropAccessible={!isTvDevice}
+        backdropFocusable={!isTvDevice}
+        backdropImportantForAccessibility={isTvDevice ? "no" : "auto"}
+        backdropLabel="Close IPTV panel"
+        backdropStyle={styles.filterModalBackdrop}
+        contentStyle={{ padding: 20 }}
+        intensity={68}
+        light={isLightTheme}
+        onBackdropPress={onClose}
+        sheetStyle={[styles.filterModalCard, { padding: 0 }]}
+      >
           <View style={styles.modalHeading}>
             <View>
               <Text style={styles.sectionEyebrow}>IPTV SETTINGS & TOOLS</Text>
@@ -891,8 +897,7 @@ export function IptvToolsModal({
               </Text>
             )}
           </ScrollView>
-        </View>
-      </View>
+      </GlassSheetFrame>
     </Modal>
   );
 }

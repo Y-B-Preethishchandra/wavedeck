@@ -1,3 +1,4 @@
+import type { ComponentRef, RefObject } from "react";
 import { ActivityIndicator, Platform, Text, View } from "react-native";
 
 import type { IPTVColors } from "../../constants/iptv";
@@ -5,11 +6,14 @@ import type { ProgrammeReminder } from "../../services/storage/iptvStorage";
 import type { IPTVStyles } from "../../styles/iptv/iptvStyles";
 import type { GuideSource, Programme } from "../../utils/iptv/guide";
 import type { Channel } from "../../utils/iptv/playlist";
+import GlassSurface from "../common/GlassSurface";
 import Pressable from "../common/TVFocusablePressable";
 
 export function IptvProgrammeSection({
   colors,
   styles,
+  isLightTheme = false,
+  ambientBlurTarget,
   nowMs,
   selectedChannel,
   isRetrying,
@@ -32,6 +36,8 @@ export function IptvProgrammeSection({
 }: {
   colors: IPTVColors;
   styles: IPTVStyles;
+  isLightTheme?: boolean;
+  ambientBlurTarget?: RefObject<ComponentRef<typeof View> | null>;
   nowMs: number;
   selectedChannel: Channel | null;
   isRetrying: boolean;
@@ -86,24 +92,32 @@ export function IptvProgrammeSection({
       ) : null}
 
       {selectedChannel && !selectedChannel.streamError && (recoveryMessage || isOffline) ? (
-        <View accessibilityLiveRegion="polite" style={styles.recoveryPanel}>
-          <Text style={styles.recoveryText}>
-            {isOffline
-              ? "No internet connection. Playback will retry when you reconnect."
-              : recoveryMessage}
-          </Text>
-          {(status === "error" || Boolean(vlcError)) && !isOffline && Platform.OS !== "web" ? (
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="Retry channel stream now"
-              accessibilityHint="Attempts to reconnect the current live stream."
-              onPress={onRetryPlayback}
-              style={styles.retryButton}
-            >
-              <Text style={styles.retryButtonText}>Retry now</Text>
-            </Pressable>
-          ) : null}
-        </View>
+        <GlassSurface
+          blurTarget={ambientBlurTarget}
+          light={isLightTheme}
+          intensity={32}
+          style={[styles.recoveryPanel, { padding: 0, borderColor: colors.accentBorder }]}
+          contentStyle={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 12, padding: 12 }}
+        >
+          <View accessibilityLiveRegion="polite" style={{ flex: 1, flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 12 }}>
+            <Text style={styles.recoveryText}>
+              {isOffline
+                ? "No internet connection. Playback will retry when you reconnect."
+                : recoveryMessage}
+            </Text>
+            {(status === "error" || Boolean(vlcError)) && !isOffline && Platform.OS !== "web" ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Retry channel stream now"
+                accessibilityHint="Attempts to reconnect the current live stream."
+                onPress={onRetryPlayback}
+                style={styles.retryButton}
+              >
+                <Text style={styles.retryButtonText}>Retry now</Text>
+              </Pressable>
+            ) : null}
+          </View>
+        </GlassSurface>
       ) : null}
 
       <View style={styles.guideHeader}>
@@ -143,7 +157,13 @@ export function IptvProgrammeSection({
         </Text>
       ) : null}
       {programmeGuide.length > 0 ? (
-        <View style={styles.programmeList}>
+        <GlassSurface
+          blurTarget={ambientBlurTarget}
+          light={isLightTheme}
+          intensity={28}
+          style={[styles.programmeList, { paddingHorizontal: 0, backgroundColor: "transparent" }]}
+          contentStyle={{ paddingHorizontal: 14 }}
+        >
           {programmeGuide.map((programme) => {
             const current = programme.start <= nowMs && programme.stop > nowMs;
             const isReminded = reminders.some((r) => r.programmeId === programme.id);
@@ -201,7 +221,7 @@ export function IptvProgrammeSection({
               </View>
             );
           })}
-        </View>
+        </GlassSurface>
       ) : (
         <Text style={styles.guideEmpty}>
           {guideSources.length === 0

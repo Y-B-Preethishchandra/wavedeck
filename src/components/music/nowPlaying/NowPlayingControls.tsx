@@ -1,4 +1,5 @@
-import { ScrollView, Text, type ViewStyle } from 'react-native';
+import { type ComponentRef, type RefObject } from 'react';
+import { ScrollView, Text, type View, type ViewStyle } from 'react-native';
 
 import GlassSurface from '../../common/GlassSurface';
 import Pressable from '../../common/TVFocusablePressable';
@@ -304,6 +305,7 @@ export function NowPlayingStopButton({
 }
 
 export function NowPlayingTransport({
+  blurTarget,
   isLight,
   palette,
   styles,
@@ -327,6 +329,7 @@ export function NowPlayingTransport({
   onRepeatChange,
   onStopPlayback,
 }: {
+  blurTarget?: RefObject<ComponentRef<typeof View> | null>;
   isLight: boolean;
   palette: ThemeColors;
   styles: NowPlayingStyles;
@@ -370,6 +373,7 @@ export function NowPlayingTransport({
   return (
     <>
       <GlassSurface
+        blurTarget={blurTarget}
         light={isLight}
         contentStyle={[
           styles.controls,

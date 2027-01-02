@@ -1,11 +1,12 @@
 import { VideoView, useVideoPlayer } from "expo-video";
 import { useEffect, useRef, useState } from "react";
-import { Modal, ScrollView, StyleSheet, Text, View } from "react-native";
+import { Modal, ScrollView, Text, View } from "react-native";
 
 import type { IPTVColors } from "../../constants/iptv";
 import type { IPTVStyles } from "../../styles/iptv/iptvStyles";
 import type { Channel, PlaylistSource } from "../../utils/iptv/playlist";
 import { buildVideoSource, isNativePlayerUrl } from "../../utils/iptv/videoSource";
+import { GlassSheetFrame } from "../common/GlassSurface";
 import Pressable from "../common/TVFocusablePressable";
 
 function MultiViewPane({
@@ -155,6 +156,7 @@ export function MultiViewStage({
   defaultUserAgent,
   colors,
   styles,
+  isLightTheme = false,
   onExpandChannel,
   onExitMultiView,
 }: {
@@ -169,6 +171,7 @@ export function MultiViewStage({
   defaultUserAgent?: string;
   colors: IPTVColors;
   styles: IPTVStyles;
+  isLightTheme?: boolean;
   onExpandChannel: (channelId: string) => void;
   onExitMultiView: () => void;
 }) {
@@ -254,14 +257,18 @@ export function MultiViewStage({
           animationType="fade"
           onRequestClose={() => setPickingSlot(null)}
         >
-          <View style={styles.filterModalBackdrop}>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="Close slot channel picker"
-              onPress={() => setPickingSlot(null)}
-              style={StyleSheet.absoluteFill}
-            />
-            <View accessibilityViewIsModal style={styles.filterModalCard}>
+          <GlassSheetFrame
+            accentGlowColor={colors.accentDark}
+            accessibilityViewIsModal
+            backdropAccessible
+            backdropLabel="Close slot channel picker"
+            backdropStyle={styles.filterModalBackdrop}
+            contentStyle={{ padding: 20 }}
+            intensity={68}
+            light={isLightTheme}
+            onBackdropPress={() => setPickingSlot(null)}
+            sheetStyle={[styles.filterModalCard, { padding: 0 }]}
+          >
               <View style={styles.modalHeading}>
                 <Text style={styles.modalTitle}>Select Slot {pickingSlot + 1}</Text>
                 <Pressable
@@ -297,8 +304,7 @@ export function MultiViewStage({
                     </Pressable>
                   ))}
               </ScrollView>
-            </View>
-          </View>
+          </GlassSheetFrame>
         </Modal>
       ) : null}
     </View>

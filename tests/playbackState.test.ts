@@ -21,7 +21,10 @@ import {
 import {
   computeNowPlayingLayout,
   computeSpectrumBars,
+  SPECTRUM_BAR_COUNT,
 } from '../src/utils/music/nowPlayingLayout';
+import { getPlayerThemePalette } from '../src/constants/theme';
+import type { PlayerThemeId } from '../src/constants/music';
 import type { Track } from '../src/types/music';
 
 const makeTrack = (
@@ -500,4 +503,44 @@ test('computeSpectrumBars maps quiet musical FFT bins responsively and stays fla
   const minBar = Math.min(...activeResult.bars);
   assert.ok(maxBar >= 0.8, `expected vibrant peak bar, got ${maxBar}`);
   assert.ok(maxBar - minBar >= 0.4, 'expected dynamic range across frequency bands');
+
+  // Low background noise should stay near the resting baseline rather than jumping high.
+  const noiseFloor = new Uint8Array(1024).fill(10);
+  const noiseResult = computeSpectrumBars(noiseFloor, SPECTRUM_BAR_COUNT, 0);
+  assert.equal(noiseResult.bars.length, SPECTRUM_BAR_COUNT);
+  assert.ok(
+    Math.max(...noiseResult.bars) < 0.25,
+    `expected noise floor below 0.25, got ${Math.max(...noiseResult.bars)}`,
+  );
+
+  // Full 2048-FFT (1024-bin) musical balance should keep bass, mids, and treble distinct.
+  const balancedTrack = new Uint8Array(1024);
+  for (let i = 2; i < 650; i += 1) {
+    if (i < 12) balancedTrack[i] = 210; // bass
+    else if (i < 160) balancedTrack[i] = 145; // mids / vocals
+    else balancedTrack[i] = 90; // highs
+  }
+  const balancedResult = computeSpectrumBars(balancedTrack, SPECTRUM_BAR_COUNT, 0);
+  const bassAvg =
+    balancedResult.bars.slice(0, 5).reduce((sum, v) => sum + v, 0) / 5;
+  const midAvg =
+    balancedResult.bars.slice(8, 16).reduce((sum, v) => sum + v, 0) / 8;
+  const highAvg =
+    balancedResult.bars.slice(18, 24).reduce((sum, v) => sum + v, 0) / 6;
+  assert.ok(bassAvg > 0.7 && bassAvg <= 1, `unexpected bass level ${bassAvg}`);
+  assert.ok(midAvg > 0.45 && midAvg < bassAvg, `unexpected mid level ${midAvg}`);
+  assert.ok(highAvg > 0.25 && highAvg <= midAvg + 0.05, `unexpected high level ${highAvg}`);
+});
+
+test('getPlayerThemePalette returns distinct themed palettes for dark and light modes', () => {
+  const themeIds: PlayerThemeId[] = ['lime', 'violet', 'sunset', 'ocean'];
+  for (const mode of ['dark', 'light'] as const) {
+    const palettes = themeIds.map((id) => getPlayerThemePalette(id, mode));
+    const accents = new Set(palettes.map((p) => p.accent));
+    const backgrounds = new Set(palettes.map((p) => p.background));
+    const selectedBorders = new Set(palettes.map((p) => p.selectedBorder));
+    assert.equal(accents.size, 4);
+    assert.equal(backgrounds.size, 4);
+    assert.equal(selectedBorders.size, 4);
+  }
 });

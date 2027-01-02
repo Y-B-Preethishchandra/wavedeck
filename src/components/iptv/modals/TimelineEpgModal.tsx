@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useRef, useState, type ComponentRef } from "react";
-import { Modal, ScrollView, StyleSheet, Text, View } from "react-native";
+import { Modal, ScrollView, Text, View } from "react-native";
 
 import type { ProgrammeReminder } from "../../../services/storage/iptvStorage";
 import type { GuideChannel, Programme } from "../../../utils/iptv/guide";
 import { findGuideChannelMatches } from "../../../utils/iptv/guide";
 import type { Channel, PlaylistSource } from "../../../utils/iptv/playlist";
 import { buildCatchupUrl } from "../../../utils/iptv/xtream";
+import { GlassSheetFrame } from "../../common/GlassSurface";
 import Pressable from "../../common/TVFocusablePressable";
 import { TimelineEpgGrid } from "./TimelineEpgGrid";
 import {
@@ -28,6 +29,7 @@ export function TimelineEpgModal({
   loadedGuides,
   reminders,
   channelEpgOverrides,
+  isLightTheme = false,
   isTvDevice,
   isAndroidTv,
   colors,
@@ -43,6 +45,7 @@ export function TimelineEpgModal({
   loadedGuides: { channels: GuideChannel[]; programmes: Programme[] }[];
   reminders: readonly ProgrammeReminder[];
   channelEpgOverrides?: Readonly<Record<string, string>>;
+  isLightTheme?: boolean;
   isTvDevice: boolean;
   isAndroidTv: boolean;
   colors: TimelineEpgColors;
@@ -183,23 +186,18 @@ export function TimelineEpgModal({
 
   return (
     <Modal visible={visible} transparent animationType="fade" onRequestClose={handleClose}>
-      <View style={styles.backdrop}>
-        <Pressable
-          accessible={!isTvDevice}
-          focusable={!isTvDevice}
-          importantForAccessibility={isTvDevice ? "no" : "auto"}
-          accessibilityRole="button"
-          accessibilityLabel="Close TV EPG timeline grid"
-          onPress={handleClose}
-          style={StyleSheet.absoluteFill}
-        />
-        <View
-          accessibilityViewIsModal
-          style={[
-            styles.card,
-            { backgroundColor: colors.panel, borderColor: colors.line },
-          ]}
-        >
+      <GlassSheetFrame
+        accessibilityViewIsModal
+        backdropAccessible={!isTvDevice}
+        backdropFocusable={!isTvDevice}
+        backdropImportantForAccessibility={isTvDevice ? "no" : "auto"}
+        backdropLabel="Close TV EPG timeline grid"
+        backdropStyle={styles.backdrop}
+        intensity={68}
+        light={isLightTheme}
+        onBackdropPress={handleClose}
+        sheetStyle={[styles.card, { borderColor: colors.line }]}
+      >
           <View style={styles.header}>
             <View>
               <Text style={[styles.eyebrow, { color: colors.accent }]}>
@@ -308,8 +306,7 @@ export function TimelineEpgModal({
               </Pressable>
             </View>
           ) : null}
-        </View>
-      </View>
+      </GlassSheetFrame>
     </Modal>
   );
 }

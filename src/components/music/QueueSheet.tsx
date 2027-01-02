@@ -4,7 +4,6 @@ import {
   Modal,
   Platform,
   ScrollView,
-  StyleSheet,
   Text,
   View,
   type TextStyle,
@@ -12,6 +11,7 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
+import { GlassSheetFrame } from '../common/GlassSurface';
 import Pressable from '../common/TVFocusablePressable';
 import type { Track } from '../../types/music';
 import { getTrackArtworkUri } from '../../utils/music/musicUtils';
@@ -69,6 +69,8 @@ export function QueueSheet({
   canUndoQueueChange = false,
   onSmoothOrderQueue,
   onSaveAsPlaylist,
+  isLightTheme = false,
+  accentGlowColor,
 }: {
   visible: boolean;
   tracks: Track[];
@@ -90,6 +92,8 @@ export function QueueSheet({
   canUndoQueueChange?: boolean;
   onSmoothOrderQueue?: () => void;
   onSaveAsPlaylist?: () => void;
+  isLightTheme?: boolean;
+  accentGlowColor?: string;
 }) {
   const availableTracks = tracks.filter(
     (track) =>
@@ -123,13 +127,15 @@ export function QueueSheet({
       transparent
       visible={visible}
     >
-      <View style={styles.detailsBackdrop}>
-        <Pressable
-          accessible={false}
-          onPress={onClose}
-          style={StyleSheet.absoluteFill}
-        />
-        <SafeAreaView style={[styles.detailsSheet, styles.queueSheet]}>
+      <GlassSheetFrame
+        accentGlowColor={accentGlowColor}
+        backdropStyle={styles.detailsBackdrop}
+        intensity={68}
+        light={isLightTheme}
+        onBackdropPress={onClose}
+        sheetStyle={[styles.detailsSheet, styles.queueSheet]}
+      >
+        <SafeAreaView style={{ flex: 1 }}>
           <View style={styles.detailsHeader}>
             <View style={styles.detailsHeading}>
               <Text style={styles.eyebrow}>
@@ -309,7 +315,7 @@ export function QueueSheet({
             )}
           </ScrollView>
         </SafeAreaView>
-      </View>
+      </GlassSheetFrame>
     </Modal>
   );
 }

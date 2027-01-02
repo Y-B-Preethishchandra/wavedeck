@@ -1,4 +1,4 @@
-import React, { useRef, useState, type ComponentRef } from 'react';
+import React, { useRef, useState, type ComponentRef, type RefObject } from 'react';
 import {
   ActivityIndicator,
   FlatList,
@@ -19,6 +19,7 @@ import {
   type Track,
 } from '../../types/music';
 import { evaluateSmartPlaylist } from '../../utils/music/smartPlaylists';
+import GlassSurface from '../common/GlassSurface';
 import Pressable from '../common/TVFocusablePressable';
 import { LibraryHeader } from './LibraryHeader';
 import {
@@ -38,6 +39,7 @@ export type AdvancedFilterMode =
   | 'unavailable';
 
 interface LibraryViewProps {
+  ambientBlurTarget?: RefObject<ComponentRef<typeof View> | null>;
   libraryItems: LibraryListItem[];
   alphaIndexEntries?: { letter: string; itemIndex: number }[];
   tracks: Track[];
@@ -118,6 +120,7 @@ interface LibraryViewProps {
 }
 
 export function LibraryView({
+  ambientBlurTarget,
   libraryItems,
   alphaIndexEntries = [],
   tracks,
@@ -237,6 +240,7 @@ export function LibraryView({
   const listHeader = (
     <View>
       <LibraryHeader
+        ambientBlurTarget={ambientBlurTarget}
         browseMode={browseMode}
         selectedGroupTitle={selectedGroup?.title}
         selectedPlaylistName={selectedPlaylist?.name ?? selectedSmartPlaylist?.name}
@@ -298,18 +302,15 @@ export function LibraryView({
         </View>
       )}
       {canUndoQueueChange && onUndoQueueChange && (
-        <View
+        <GlassSurface
+          blurTarget={ambientBlurTarget}
+          light={isLightTheme}
+          intensity={32}
           style={[
-            styles.noticeContent,
-            {
-              marginBottom: 10,
-              borderRadius: 12,
-              backgroundColor: 'rgba(214,243,106,0.12)',
-              borderWidth: 1,
-              borderColor: colors.accent,
-              gap: 10,
-            },
+            styles.noticeGlass,
+            { marginBottom: 10, borderColor: colors.accent },
           ]}
+          contentStyle={[styles.noticeContent, { gap: 10 }]}
         >
           <Text style={[styles.noticeText, { fontWeight: '700' }]}>
             {undoQueueLabel === 'clear'
@@ -335,7 +336,7 @@ export function LibraryView({
               <Text style={styles.noticeClose}>×</Text>
             </Pressable>
           )}
-        </View>
+        </GlassSurface>
       )}
       {listingPlaylists && (
         <View style={styles.smartPlaylistSection}>
@@ -416,7 +417,13 @@ export function LibraryView({
   return (
     <>
       {selectionMode && (
-        <View style={styles.batchActionBar}>
+        <GlassSurface
+          blurTarget={ambientBlurTarget}
+          light={isLightTheme}
+          intensity={36}
+          style={{ borderRadius: 16, marginBottom: 8 }}
+          contentStyle={styles.batchActionBar}
+        >
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="Select all visible songs"
@@ -465,7 +472,7 @@ export function LibraryView({
           >
             <Text style={[styles.batchButtonText, { color: '#E86A6A' }]}>✕</Text>
           </Pressable>
-        </View>
+        </GlassSurface>
       )}
       <FlatList
         ref={flatListRef}

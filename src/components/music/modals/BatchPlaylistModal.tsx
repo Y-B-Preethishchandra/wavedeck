@@ -1,8 +1,9 @@
 import React from 'react';
-import { Modal, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Modal, ScrollView, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { type MusicStyles } from '../../../styles/music/musicStyles';
 import { type Playlist } from '../../../types/music';
+import { GlassSheetFrame } from '../../common/GlassSurface';
 import Pressable from '../../common/TVFocusablePressable';
 
 interface BatchPlaylistModalProps {
@@ -10,6 +11,8 @@ interface BatchPlaylistModalProps {
   selectedCount: number;
   playlists: Playlist[];
   styles: MusicStyles;
+  isLightTheme?: boolean;
+  accentGlowColor?: string;
   onClose: () => void;
   onCreateNewFromSelection: () => void;
   onAddToPlaylist: (playlist: Playlist) => void;
@@ -20,6 +23,8 @@ export function BatchPlaylistModal({
   selectedCount,
   playlists,
   styles,
+  isLightTheme = false,
+  accentGlowColor,
   onClose,
   onCreateNewFromSelection,
   onAddToPlaylist,
@@ -33,13 +38,15 @@ export function BatchPlaylistModal({
       transparent
       visible={visible}
     >
-      <View style={styles.detailsBackdrop}>
-        <Pressable
-          accessible={false}
-          onPress={onClose}
-          style={StyleSheet.absoluteFill}
-        />
-        <SafeAreaView style={styles.detailsSheet}>
+      <GlassSheetFrame
+        accentGlowColor={accentGlowColor}
+        backdropStyle={styles.detailsBackdrop}
+        intensity={68}
+        light={isLightTheme}
+        onBackdropPress={onClose}
+        sheetStyle={styles.detailsSheet}
+      >
+        <SafeAreaView>
           <View style={styles.detailsHeader}>
             <View style={styles.detailsHeading}>
               <Text style={styles.eyebrow}>BATCH ADD TO PLAYLIST</Text>
@@ -90,7 +97,7 @@ export function BatchPlaylistModal({
             )}
           </ScrollView>
         </SafeAreaView>
-      </View>
+      </GlassSheetFrame>
     </Modal>
   );
 }

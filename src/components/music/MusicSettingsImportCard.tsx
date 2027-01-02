@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { type ComponentRef, type RefObject } from 'react';
 import { ActivityIndicator, Platform, Text, View } from 'react-native';
 import { Directory } from 'expo-file-system';
 import { type ThemeColors } from '../../constants/theme';
@@ -8,6 +8,7 @@ import GlassSurface from '../common/GlassSurface';
 import Pressable from '../common/TVFocusablePressable';
 
 interface MusicSettingsImportCardProps {
+  ambientBlurTarget?: RefObject<ComponentRef<typeof View> | null>;
   notice: string;
   isLightTheme: boolean;
   isImporting: boolean;
@@ -38,6 +39,7 @@ function getDirectoryDisplayName(uri: string): string {
 }
 
 export function MusicSettingsImportCard({
+  ambientBlurTarget,
   notice,
   isLightTheme,
   isImporting,
@@ -62,6 +64,7 @@ export function MusicSettingsImportCard({
 
   return (
     <GlassSurface
+      blurTarget={ambientBlurTarget}
       light={isLightTheme}
       contentStyle={styles.settingsCardContent}
       intensity={28}

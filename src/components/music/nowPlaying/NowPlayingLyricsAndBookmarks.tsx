@@ -1,4 +1,4 @@
-import { useEffect, useRef, type ComponentRef } from 'react';
+import { useEffect, useRef, type ComponentRef, type RefObject } from 'react';
 import { ScrollView, Text, TextInput, View, type ViewStyle } from 'react-native';
 
 import GlassSurface from '../../common/GlassSurface';
@@ -15,6 +15,7 @@ const BOOKMARK_STRIP_STYLE: ViewStyle = {
 };
 
 export function NowPlayingLyricsAndBookmarks({
+  blurTarget,
   track,
   isLight,
   accentColor,
@@ -36,6 +37,7 @@ export function NowPlayingLyricsAndBookmarks({
   onDeleteBookmark,
   onSeek,
 }: {
+  blurTarget?: RefObject<ComponentRef<typeof View> | null>;
   track: Track | null;
   isLight: boolean;
   accentColor: string;
@@ -179,6 +181,7 @@ export function NowPlayingLyricsAndBookmarks({
 
       {showLyrics && hasAnyLyrics && (
         <GlassSurface
+          blurTarget={blurTarget}
           light={isLight}
           intensity={28}
           style={[

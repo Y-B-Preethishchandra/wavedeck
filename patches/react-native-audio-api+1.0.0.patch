@@ -1,5 +1,5 @@
 diff --git a/node_modules/react-native-audio-api/android/src/main/cpp/audioapi/android/core/AndroidAudioPlayer.cpp b/node_modules/react-native-audio-api/android/src/main/cpp/audioapi/android/core/AndroidAudioPlayer.cpp
-index 7680f1f..f36f7e2 100644
+index 7680f1f..35aaeeb 100644
 --- a/node_modules/react-native-audio-api/android/src/main/cpp/audioapi/android/core/AndroidAudioPlayer.cpp
 +++ b/node_modules/react-native-audio-api/android/src/main/cpp/audioapi/android/core/AndroidAudioPlayer.cpp
 @@ -9,9 +9,11 @@
@@ -14,7 +14,7 @@ index 7680f1f..f36f7e2 100644
  #include <utility>
  
  namespace audioapi {
-@@ -51,10 +53,21 @@ AndroidAudioPlayer::AndroidAudioPlayer(
+@@ -51,10 +53,30 @@ AndroidAudioPlayer::AndroidAudioPlayer(
            latencyHint),
        outputProfile_(outputProfile) {}
  
@@ -30,15 +30,24 @@ index 7680f1f..f36f7e2 100644
 +      ? SharingMode::Exclusive
 +      : SharingMode::Shared;
 +
-+  if (audioApi != oboe::AudioApi::Unspecified) {
-+    builder.setAudioApi(audioApi);
++  // Non-interactive media playback (Balanced/Playback) routes via OpenSLES (AudioTrack /
++  // STREAM_MUSIC) by default so cold-start speaker output avoids AAudio HAL mute/stall
++  // quirks while preserving AAudio for Interactive low-latency graphs and fallback.
++  const oboe::AudioApi targetApi = audioApi != oboe::AudioApi::Unspecified
++      ? audioApi
++      : (latencyHint_ == AudioContextLatencyHint::INTERACTIVE
++             ? oboe::AudioApi::Unspecified
++             : oboe::AudioApi::OpenSLES);
++
++  if (targetApi != oboe::AudioApi::Unspecified) {
++    builder.setAudioApi(targetApi);
 +  }
 +
 +  builder.setSharingMode(sharingMode)
        ->setFormat(AudioFormat::Float)
        ->setFormatConversionAllowed(true)
        ->setPerformanceMode(performanceModeFor(latencyHint_))
-@@ -67,6 +80,8 @@ bool AndroidAudioPlayer::openAudioStreamLocked() {
+@@ -67,6 +89,8 @@ bool AndroidAudioPlayer::openAudioStreamLocked() {
  
    if (outputProfile_ == AndroidOutputProfile::VoiceCommunication) {
      builder.setUsage(Usage::VoiceCommunication)->setContentType(ContentType::Speech);
@@ -47,7 +56,7 @@ index 7680f1f..f36f7e2 100644
    }
  
    auto result = builder.openStream(mStream_);
-@@ -83,17 +98,128 @@ bool AndroidAudioPlayer::openAudioStreamLocked() {
+@@ -83,25 +107,144 @@ bool AndroidAudioPlayer::openAudioStreamLocked() {
    return true;
  }
  
@@ -160,17 +169,25 @@ index 7680f1f..f36f7e2 100644
 +}
 +
 +bool AndroidAudioPlayer::startWithRecoveryLocked() {
-+  if (startStreamLocked()) {
++  if (mStream_ != nullptr && startStreamLocked()) {
 +    return true;
 +  }
 +
-+  const bool wasAAudio =
-+      mStream_ != nullptr && mStream_->getAudioApi() == oboe::AudioApi::AAudio;
-+  if (rebuildStreamLocked(oboe::AudioApi::Unspecified) && startStreamLocked()) {
++  const oboe::AudioApi previousApi =
++      mStream_ != nullptr ? mStream_->getAudioApi() : oboe::AudioApi::Unspecified;
++  const oboe::AudioApi primaryApi = latencyHint_ == AudioContextLatencyHint::INTERACTIVE
++      ? oboe::AudioApi::Unspecified
++      : oboe::AudioApi::OpenSLES;
++
++  if (rebuildStreamLocked(primaryApi) && startStreamLocked()) {
 +    return true;
 +  }
 +
-+  if (wasAAudio && rebuildStreamLocked(oboe::AudioApi::OpenSLES) && startStreamLocked()) {
++  const oboe::AudioApi fallbackApi =
++      (previousApi == oboe::AudioApi::OpenSLES || primaryApi == oboe::AudioApi::OpenSLES)
++      ? oboe::AudioApi::AAudio
++      : oboe::AudioApi::OpenSLES;
++  if (rebuildStreamLocked(fallbackApi) && startStreamLocked()) {
 +    return true;
 +  }
 +
@@ -180,8 +197,10 @@ index 7680f1f..f36f7e2 100644
  bool AndroidAudioPlayer::start() {
    std::scoped_lock lock(streamMutex_);
  
-@@ -101,7 +227,7 @@ bool AndroidAudioPlayer::start() {
-     return false;
+-  if ((!isInitialized_.load(std::memory_order_acquire)) && (!openAudioStreamLocked())) {
+-    return false;
++  if (!isInitialized_.load(std::memory_order_acquire)) {
++    (void)openAudioStreamLocked();
    }
  
 -  return startStreamLocked();
@@ -189,14 +208,20 @@ index 7680f1f..f36f7e2 100644
  }
  
  void AndroidAudioPlayer::stop() {
-@@ -124,14 +250,7 @@ bool AndroidAudioPlayer::resume() {
-     return false;
+@@ -120,18 +263,11 @@ bool AndroidAudioPlayer::resume() {
    }
  
--  if (startStreamLocked()) {
--    return true;
+   // The stream may have been dropped by onErrorAfterClose while suspended.
+-  if (!isInitialized_.load(std::memory_order_acquire) && !openAudioStreamLocked()) {
+-    return false;
 -  }
 -
+-  if (startStreamLocked()) {
+-    return true;
++  if (!isInitialized_.load(std::memory_order_acquire)) {
++    (void)openAudioStreamLocked();
+   }
+ 
 -  // Oboe reports a disconnect only through the callback thread, which a paused
 -  // stream does not have. Thus it is impossible to observe, such a change.
 -  // Because of that we attempt to rebuild the stream and start it again, and if that fails, we return false.
@@ -225,7 +250,7 @@ index 2142735..f7bf2eb 100644
    [[nodiscard]] bool isRunningLocked() const;
  };
 diff --git a/node_modules/react-native-audio-api/android/src/main/java/com/swmansion/audioapi/system/AudioFocusListener.kt b/node_modules/react-native-audio-api/android/src/main/java/com/swmansion/audioapi/system/AudioFocusListener.kt
-index a375169..77ec8f2 100644
+index a375169..37b29f2 100644
 --- a/node_modules/react-native-audio-api/android/src/main/java/com/swmansion/audioapi/system/AudioFocusListener.kt
 +++ b/node_modules/react-native-audio-api/android/src/main/java/com/swmansion/audioapi/system/AudioFocusListener.kt
 @@ -19,6 +19,8 @@ class AudioFocusListener(
@@ -261,12 +286,22 @@ index a375169..77ec8f2 100644
          val body =
            HashMap<String, Any>().apply {
              put("type", "ended")
-@@ -74,19 +79,33 @@ class AudioFocusListener(
+@@ -74,19 +79,43 @@ class AudioFocusListener(
      if (communicationFocusRequest != null) {
        return
      }
 +    if (hasMediaFocus && currentMediaFocusType == focus) {
-+      return
++      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && focusRequest != null) {
++        val result = audioManager.get()?.requestAudioFocus(focusRequest!!)
++        hasMediaFocus = result == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
++        return
++      }
++      if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
++        val result = audioManager.get()?.requestAudioFocus(this, AudioManager.STREAM_MUSIC, focus)
++        hasLegacyFocusRequest = result == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
++        hasMediaFocus = hasLegacyFocusRequest
++        return
++      }
 +    }
      abandonAudioFocus()
      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -298,7 +333,7 @@ index a375169..77ec8f2 100644
      }
    }
  
-@@ -94,6 +113,8 @@ class AudioFocusListener(
+@@ -94,6 +123,8 @@ class AudioFocusListener(
      if (communicationFocusRequest != null) {
        return
      }

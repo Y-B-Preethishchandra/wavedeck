@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Modal, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import { Modal, ScrollView, Text, TextInput, View } from "react-native";
 
 import type { IPTVColors } from "../../../constants/iptv";
 import type {
@@ -9,6 +9,7 @@ import type {
 import type { IPTVStyles } from "../../../styles/iptv/iptvStyles";
 import type { Channel } from "../../../utils/iptv/playlist";
 import { createIptvId } from "../../../utils/iptv/videoSource";
+import { GlassSheetFrame } from "../../common/GlassSurface";
 import Pressable from "../../common/TVFocusablePressable";
 
 type ChannelEditProps = {
@@ -17,6 +18,7 @@ type ChannelEditProps = {
   customGroups: CustomChannelGroup[];
   colors: IPTVColors;
   styles: IPTVStyles;
+  isLightTheme?: boolean;
   isTvDevice: boolean;
   isAndroidTv: boolean;
   onSaveOverride: (channelId: string, next: ChannelOverride) => void;
@@ -39,6 +41,7 @@ function ChannelEditForm({
   customGroups,
   colors,
   styles,
+  isLightTheme = false,
   isTvDevice,
   isAndroidTv,
   onSaveOverride,
@@ -81,17 +84,20 @@ function ChannelEditForm({
 
   return (
     <Modal visible transparent animationType="fade" onRequestClose={onClose}>
-      <View style={styles.filterModalBackdrop}>
-        <Pressable
-          accessible={!isTvDevice}
-          focusable={!isTvDevice}
-          importantForAccessibility={isTvDevice ? "no" : "auto"}
-          accessibilityRole="button"
-          accessibilityLabel="Close channel editor"
-          onPress={onClose}
-          style={StyleSheet.absoluteFill}
-        />
-        <View accessibilityViewIsModal style={styles.filterModalCard}>
+      <GlassSheetFrame
+        accentGlowColor={colors.accentDark}
+        accessibilityViewIsModal
+        backdropAccessible={!isTvDevice}
+        backdropFocusable={!isTvDevice}
+        backdropImportantForAccessibility={isTvDevice ? "no" : "auto"}
+        backdropLabel="Close channel editor"
+        backdropStyle={styles.filterModalBackdrop}
+        contentStyle={{ padding: 20 }}
+        intensity={68}
+        light={isLightTheme}
+        onBackdropPress={onClose}
+        sheetStyle={[styles.filterModalCard, { padding: 0 }]}
+      >
           <View style={styles.modalHeading}>
             <View style={{ flex: 1, paddingRight: 10 }}>
               <Text style={styles.sectionEyebrow}>CUSTOMIZE CHANNEL</Text>
@@ -251,8 +257,7 @@ function ChannelEditForm({
               <Text style={styles.modalSubmitText}>Save Changes</Text>
             </Pressable>
           </ScrollView>
-        </View>
-      </View>
+      </GlassSheetFrame>
     </Modal>
   );
 }

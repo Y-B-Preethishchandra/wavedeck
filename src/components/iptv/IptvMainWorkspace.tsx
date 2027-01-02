@@ -1,4 +1,4 @@
-import type { MutableRefObject } from "react";
+import type { ComponentRef, MutableRefObject, RefObject } from "react";
 import { View } from "react-native";
 
 import type {
@@ -25,6 +25,8 @@ import { MultiViewStage } from "./MultiViewStage";
 export function IptvMainWorkspace({
   colors,
   styles,
+  isLightTheme = false,
+  ambientBlurTarget,
   active,
   windowHeight,
   isTvDevice,
@@ -84,6 +86,8 @@ export function IptvMainWorkspace({
 }: {
   colors: IPTVColors;
   styles: IPTVStyles;
+  isLightTheme?: boolean;
+  ambientBlurTarget?: RefObject<ComponentRef<typeof View> | null>;
   active: boolean;
   windowHeight: number;
   isTvDevice: boolean;
@@ -173,6 +177,7 @@ export function IptvMainWorkspace({
             defaultUserAgent={settings.defaultUserAgent}
             colors={colors}
             styles={styles}
+            isLightTheme={isLightTheme}
             onExpandChannel={(channelId) => {
               ui.setMultiViewEnabled(false);
               onSelectChannel(channelId);
@@ -182,6 +187,7 @@ export function IptvMainWorkspace({
         ) : (
           <IptvPlayerStage
             styles={styles}
+            isLightTheme={isLightTheme}
             active={active}
             windowHeight={windowHeight}
             isTvDevice={isTvDevice}
@@ -263,6 +269,8 @@ export function IptvMainWorkspace({
           <IptvPlayerControls
             colors={colors}
             styles={styles}
+            isLightTheme={isLightTheme}
+            ambientBlurTarget={ambientBlurTarget}
             isTvDevice={isTvDevice}
             isAndroidTv={isAndroidTv}
             isPlayerFullscreen={ui.isPlayerFullscreen}
@@ -334,6 +342,8 @@ export function IptvMainWorkspace({
             <IptvProgrammeSection
               colors={colors}
               styles={styles}
+              isLightTheme={isLightTheme}
+              ambientBlurTarget={ambientBlurTarget}
               nowMs={view.nowMs}
               selectedChannel={selectedChannel}
               isRetrying={engine.isRetrying}
@@ -410,6 +420,8 @@ export function IptvMainWorkspace({
       {!ui.isPlayerFullscreen ? (
         <IptvSidebar
           styles={styles}
+          isLightTheme={isLightTheme}
+          ambientBlurTarget={ambientBlurTarget}
           isCompact={isCompact}
           isLoading={isLoading}
           isParentalLocked={isParentalLocked}

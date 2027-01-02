@@ -1,16 +1,19 @@
 import { useMemo, useState } from "react";
-import { Image, Modal, ScrollView, StyleSheet, Text, View } from "react-native";
+import { Image, Modal, ScrollView, Text, View } from "react-native";
 
 import type { IPTVStyles } from "../../../styles/iptv/iptvStyles";
 import type { Channel } from "../../../utils/iptv/playlist";
 import { formatPlaybackTime } from "../../../utils/iptv/videoSource";
 import type { XtreamEpisodeItem, XtreamSeriesMetadata } from "../../../utils/iptv/xtream";
+import { GlassSheetFrame } from "../../common/GlassSurface";
 import Pressable from "../../common/TVFocusablePressable";
 
 export function SeriesEpisodesModal({
   modal,
   vodResumePositions,
   styles,
+  isLightTheme = false,
+  accentGlowColor,
   isTvDevice,
   isAndroidTv,
   onClose,
@@ -23,6 +26,8 @@ export function SeriesEpisodesModal({
   } | null;
   vodResumePositions?: Record<string, number>;
   styles: IPTVStyles;
+  isLightTheme?: boolean;
+  accentGlowColor?: string;
   isTvDevice: boolean;
   isAndroidTv: boolean;
   onClose: () => void;
@@ -51,17 +56,20 @@ export function SeriesEpisodesModal({
 
   return (
     <Modal visible transparent animationType="fade" onRequestClose={onClose}>
-      <View style={styles.filterModalBackdrop}>
-        <Pressable
-          accessible={!isTvDevice}
-          focusable={!isTvDevice}
-          importantForAccessibility={isTvDevice ? "no" : "auto"}
-          accessibilityRole="button"
-          accessibilityLabel="Close series episodes"
-          onPress={onClose}
-          style={StyleSheet.absoluteFill}
-        />
-        <View accessibilityViewIsModal style={styles.filterModalCard}>
+      <GlassSheetFrame
+        accentGlowColor={accentGlowColor}
+        accessibilityViewIsModal
+        backdropAccessible={!isTvDevice}
+        backdropFocusable={!isTvDevice}
+        backdropImportantForAccessibility={isTvDevice ? "no" : "auto"}
+        backdropLabel="Close series episodes"
+        backdropStyle={styles.filterModalBackdrop}
+        contentStyle={{ padding: 20 }}
+        intensity={68}
+        light={isLightTheme}
+        onBackdropPress={onClose}
+        sheetStyle={[styles.filterModalCard, { padding: 0 }]}
+      >
           <View style={styles.modalHeading}>
             <View style={{ flex: 1, paddingRight: 10 }}>
               <Text style={styles.sectionEyebrow}>XTREAM SERIES EPISODES</Text>
@@ -176,8 +184,7 @@ export function SeriesEpisodesModal({
               );
             })}
           </ScrollView>
-        </View>
-      </View>
+      </GlassSheetFrame>
     </Modal>
   );
 }

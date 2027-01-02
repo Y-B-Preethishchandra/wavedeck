@@ -2,7 +2,6 @@ import { useState } from 'react';
 import {
   Modal,
   ScrollView,
-  StyleSheet,
   Text,
   TextInput,
   View,
@@ -11,6 +10,7 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
+import { GlassSheetFrame } from '../common/GlassSurface';
 import Pressable from '../common/TVFocusablePressable';
 import type { Track } from '../../types/music';
 
@@ -39,6 +39,8 @@ type SheetStyles = {
 type DetailsProps = {
   track: Track | null;
   styles: SheetStyles;
+  isLightTheme?: boolean;
+  accentGlowColor?: string;
   onClose: () => void;
   formatMetadataValue: (first: string, second: string) => number;
 };
@@ -46,6 +48,8 @@ type DetailsProps = {
 export function TrackDetailsSheet({
   track,
   styles,
+  isLightTheme = false,
+  accentGlowColor,
   onClose,
   formatMetadataValue,
 }: DetailsProps) {
@@ -56,9 +60,15 @@ export function TrackDetailsSheet({
       transparent
       visible={track !== null}
     >
-      <View style={styles.detailsBackdrop}>
-        <Pressable accessible={false} onPress={onClose} style={StyleSheet.absoluteFill} />
-        <SafeAreaView style={styles.detailsSheet}>
+      <GlassSheetFrame
+        accentGlowColor={accentGlowColor}
+        backdropStyle={styles.detailsBackdrop}
+        intensity={68}
+        light={isLightTheme}
+        onBackdropPress={onClose}
+        sheetStyle={styles.detailsSheet}
+      >
+        <SafeAreaView>
           <View style={styles.detailsHeader}>
             <View style={styles.detailsHeading}>
               <Text style={styles.eyebrow}>TRACK INFORMATION</Text>
@@ -137,7 +147,7 @@ export function TrackDetailsSheet({
             )}
           </ScrollView>
         </SafeAreaView>
-      </View>
+      </GlassSheetFrame>
     </Modal>
   );
 }
@@ -146,6 +156,8 @@ export function TrackOptionsSheet({
   track,
   playlistsReady,
   styles,
+  isLightTheme = false,
+  accentGlowColor,
   onClose,
   onRestore,
   onAddToQueue,
@@ -165,6 +177,8 @@ export function TrackOptionsSheet({
   track: Track | null;
   playlistsReady: boolean;
   styles: SheetStyles;
+  isLightTheme?: boolean;
+  accentGlowColor?: string;
   onClose: () => void;
   onRestore: () => void;
   onAddToQueue: () => void;
@@ -188,9 +202,15 @@ export function TrackOptionsSheet({
       transparent
       visible={track !== null}
     >
-      <View style={styles.detailsBackdrop}>
-        <Pressable accessible={false} onPress={onClose} style={StyleSheet.absoluteFill} />
-        <SafeAreaView style={[styles.detailsSheet, styles.trackOptionsSheet]}>
+      <GlassSheetFrame
+        accentGlowColor={accentGlowColor}
+        backdropStyle={styles.detailsBackdrop}
+        intensity={68}
+        light={isLightTheme}
+        onBackdropPress={onClose}
+        sheetStyle={[styles.detailsSheet, styles.trackOptionsSheet]}
+      >
+        <SafeAreaView>
           <View style={styles.detailsHeader}>
             <View style={styles.detailsHeading}>
               <Text style={styles.eyebrow}>SONG OPTIONS</Text>
@@ -268,7 +288,7 @@ export function TrackOptionsSheet({
             />
           </View>
         </SafeAreaView>
-      </View>
+      </GlassSheetFrame>
     </Modal>
   );
 }
@@ -317,6 +337,8 @@ export function SleepTimerSheet({
   stopAfterCurrentTrack = false,
   sleepTimerFadeOut = true,
   styles,
+  isLightTheme = false,
+  accentGlowColor,
   onClose,
   onSelect,
   onExtendTimer,
@@ -328,6 +350,8 @@ export function SleepTimerSheet({
   sleepTimerEndsAt?: number | null;
   stopAfterCurrentTrack?: boolean;
   sleepTimerFadeOut?: boolean;
+  isLightTheme?: boolean;
+  accentGlowColor?: string;
   styles: SheetStyles & {
     queueSheet: ViewStyle;
     playlistNameInput?: TextStyle;
@@ -353,9 +377,15 @@ export function SleepTimerSheet({
       transparent
       visible={visible}
     >
-      <View style={styles.detailsBackdrop}>
-        <Pressable accessible={false} onPress={onClose} style={StyleSheet.absoluteFill} />
-        <SafeAreaView style={[styles.detailsSheet, styles.trackOptionsSheet]}>
+      <GlassSheetFrame
+        accentGlowColor={accentGlowColor}
+        backdropStyle={styles.detailsBackdrop}
+        intensity={68}
+        light={isLightTheme}
+        onBackdropPress={onClose}
+        sheetStyle={[styles.detailsSheet, styles.trackOptionsSheet]}
+      >
+        <SafeAreaView>
           <View style={styles.detailsHeader}>
             <View style={styles.detailsHeading}>
               <Text style={styles.eyebrow}>PLAYBACK</Text>
@@ -452,7 +482,7 @@ export function SleepTimerSheet({
             </View>
           </View>
         </SafeAreaView>
-      </View>
+      </GlassSheetFrame>
     </Modal>
   );
 }

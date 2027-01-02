@@ -1,9 +1,9 @@
 import { useMemo, useState } from 'react';
-import { Modal, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
-import { BlurView } from 'expo-blur';
+import { Modal, Pressable, Text, View } from 'react-native';
 
-import GlassSurface from '../../common/GlassSurface';
-import { THEME_COLORS } from '../../../constants/theme';
+import { GlassSheetFrame } from '../../common/GlassSurface';
+import { type PlayerThemeId } from '../../../constants/music';
+import { getPlayerThemePalette } from '../../../constants/theme';
 import {
   EQUALIZER_BANDS,
   isEqualizerSettings,
@@ -22,6 +22,7 @@ export default function EqualizerSheet({
   onChange,
   onClose,
   light = false,
+  playerTheme = 'lime',
   customPresets = [],
   audioRouteLabel,
   onSaveCustomPreset,
@@ -33,6 +34,7 @@ export default function EqualizerSheet({
   onChange: (settings: EqualizerSettings) => void;
   onClose: () => void;
   light?: boolean;
+  playerTheme?: PlayerThemeId;
   customPresets?: CustomEqualizerPreset[];
   audioRouteLabel?: string;
   onSaveCustomPreset?: (name: string, routeName?: string) => void;
@@ -51,7 +53,7 @@ export default function EqualizerSheet({
   const editingPresetName = visible && editingState.openSession ? editingState.name : '';
 
   const COLORS = useMemo(() => {
-    const palette = THEME_COLORS[light ? 'light' : 'dark'];
+    const palette = getPlayerThemePalette(playerTheme, light ? 'light' : 'dark');
     return {
       raised: palette.surfaceRaised,
       text: palette.primaryText,
@@ -66,7 +68,7 @@ export default function EqualizerSheet({
       selectedBorder: palette.selectedBorder,
       backdrop: palette.backdrop,
     };
-  }, [light]);
+  }, [light, playerTheme]);
   const styles = useMemo(() => createEqualizerStyles(COLORS), [COLORS]);
 
   return (
@@ -76,21 +78,17 @@ export default function EqualizerSheet({
       transparent
       visible={visible}
     >
-      <View style={styles.overlay}>
-        <BlurView
-          blurMethod={Platform.OS === 'android' ? 'dimezisBlurViewSdk31Plus' : undefined}
-          intensity={24}
-          pointerEvents="none"
-          style={StyleSheet.absoluteFill}
-          tint={light ? 'light' : 'dark'}
-        />
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="Close equalizer"
-          onPress={onClose}
-          style={StyleSheet.absoluteFill}
-        />
-        <GlassSurface light={light} contentStyle={styles.sheetContent} intensity={72} style={styles.sheet}>
+      <GlassSheetFrame
+        accentGlowColor={COLORS.selectedSurface}
+        backdropAccessible
+        backdropLabel="Close equalizer"
+        backdropStyle={styles.overlay}
+        contentStyle={styles.sheetContent}
+        intensity={72}
+        light={light}
+        onBackdropPress={onClose}
+        sheetStyle={styles.sheet}
+      >
           <View style={styles.handle} />
           <View style={styles.header}>
             <View>
@@ -162,8 +160,7 @@ export default function EqualizerSheet({
           >
             <Text style={styles.doneText}>DONE</Text>
           </Pressable>
-        </GlassSurface>
-      </View>
+      </GlassSheetFrame>
     </Modal>
   );
 }

@@ -1,3 +1,4 @@
+import type { ComponentRef, RefObject } from "react";
 import { Text, View } from "react-native";
 
 import type { LoadedGuide, LoadedSource } from "../../constants/iptv";
@@ -5,10 +6,13 @@ import type { PlayerSettings } from "../../services/storage/iptvStorage";
 import type { IPTVStyles } from "../../styles/iptv/iptvStyles";
 import type { GuideSource } from "../../utils/iptv/guide";
 import type { PlaylistSource } from "../../utils/iptv/playlist";
+import GlassSurface from "../common/GlassSurface";
 import Pressable from "../common/TVFocusablePressable";
 
 export function IptvSidebar({
   styles,
+  isLightTheme = false,
+  ambientBlurTarget,
   isCompact,
   isLoading,
   isParentalLocked,
@@ -27,6 +31,8 @@ export function IptvSidebar({
   onExportM3u,
 }: {
   styles: IPTVStyles;
+  isLightTheme?: boolean;
+  ambientBlurTarget?: RefObject<ComponentRef<typeof View> | null>;
   isCompact: boolean;
   isLoading: boolean;
   isParentalLocked: boolean;
@@ -45,7 +51,13 @@ export function IptvSidebar({
   onExportM3u?: () => void;
 }) {
   return (
-    <View style={[styles.sidebar, isCompact && styles.sidebarCompact]}>
+    <GlassSurface
+      blurTarget={ambientBlurTarget}
+      light={isLightTheme}
+      intensity={30}
+      style={[styles.sidebar, isCompact && styles.sidebarCompact, { padding: 0, backgroundColor: "transparent" }]}
+      contentStyle={{ padding: isCompact ? 18 : 20 }}
+    >
       <View style={styles.sidebarHeader}>
         <View>
           <Text style={styles.sectionEyebrow}>SOURCES</Text>
@@ -213,6 +225,6 @@ export function IptvSidebar({
         Playback depends on your stream provider and device. Some streams may not be
         available in every region.
       </Text>
-    </View>
+    </GlassSurface>
   );
 }

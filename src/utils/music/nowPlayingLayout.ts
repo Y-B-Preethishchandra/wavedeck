@@ -1,5 +1,7 @@
 export type NowPlayingLayoutTier = 'compact' | 'medium' | 'regular';
 
+export const SPECTRUM_BAR_COUNT = 24;
+
 export type NowPlayingLayoutParams = {
   availableHeight: number;
   screenWidth: number;
@@ -73,7 +75,7 @@ const TIER_SPECS: Record<NowPlayingLayoutTier, TierSpec> = {
     controlButtonSize: 48,
     mainPlayButtonSize: 52,
     chipHeight: 32,
-    spectrumHeight: 44,
+    spectrumHeight: 54,
     upNextPaddingVertical: 8,
     stopPaddingVertical: 8,
     lyricsMaxHeightBase: 148,
@@ -99,7 +101,7 @@ const TIER_SPECS: Record<NowPlayingLayoutTier, TierSpec> = {
     controlButtonSize: 44,
     mainPlayButtonSize: 46,
     chipHeight: 28,
-    spectrumHeight: 38,
+    spectrumHeight: 46,
     upNextPaddingVertical: 6,
     stopPaddingVertical: 7,
     lyricsMaxHeightBase: 116,
@@ -125,7 +127,7 @@ const TIER_SPECS: Record<NowPlayingLayoutTier, TierSpec> = {
     controlButtonSize: 38,
     mainPlayButtonSize: 42,
     chipHeight: 26,
-    spectrumHeight: 34,
+    spectrumHeight: 38,
     upNextPaddingVertical: 5,
     stopPaddingVertical: 5,
     lyricsMaxHeightBase: 88,
@@ -219,6 +221,10 @@ function buildMetricsForTier(
     Math.min(maxWidthArtwork, Math.floor(remainingForArtwork)),
   );
   const showArtwork = artworkSize >= 56;
+  const spectrumHeight =
+    !showArtwork && params.hasVisualizer && remainingForArtwork > 0
+      ? Math.min(72, spec.spectrumHeight + Math.floor(remainingForArtwork * 0.45))
+      : spec.spectrumHeight;
 
   return {
     remainingForArtwork,
@@ -245,7 +251,7 @@ function buildMetricsForTier(
       controlButtonSize: spec.controlButtonSize,
       mainPlayButtonSize: spec.mainPlayButtonSize,
       chipHeight: spec.chipHeight,
-      spectrumHeight: spec.spectrumHeight,
+      spectrumHeight,
       upNextPaddingVertical: spec.upNextPaddingVertical,
       stopPaddingVertical: spec.stopPaddingVertical,
       lyricsMaxHeight,
@@ -276,12 +282,13 @@ export function computeNowPlayingLayout(
 
 /**
  * Maps raw FFT frequency-bin bytes into `barCount` logarithmically spaced
- * visual bars in `[0.06, 1]` with adaptive peak/floor scaling so quiet tracks
- * and lower system volumes still produce responsive visualizer motion.
+ * visual bars in `[0.06, 1]` with perceptual tilt compensation, noise-floor
+ * gating, and adaptive peak tracking so quiet tracks and lower system volumes
+ * still produce accurate, balanced visualizer levels.
  */
 export function computeSpectrumBars(
   frequencyBins: ArrayLike<number>,
-  barCount = 16,
+  barCount = SPECTRUM_BAR_COUNT,
   previousPeak = 0,
 ): { bars: number[]; nextPeak: number } {
   const totalBins = frequencyBins.length;
@@ -289,59 +296,80 @@ export function computeSpectrumBars(
     return { bars: [], nextPeak: previousPeak };
   }
 
-  const minBin = totalBins >= 64 ? 1 : 0;
+  const minBin =
+    totalBins >= 64 ? Math.max(1, Math.round(totalBins * 0.0018)) : 0;
   const maxBin =
     totalBins >= 64
-      ? Math.min(totalBins - 1, Math.max(barCount + minBin, Math.floor(totalBins * 0.65)))
+      ? Math.min(totalBins - 1, Math.max(minBin + barCount, Math.round(totalBins * 0.62)))
       : totalBins - 1;
-  const span = Math.max(1, maxBin - minBin);
 
-  const bandValues: number[] = [];
-  let framePeak = 0;
-  let frameMin = 255;
+  const weightedBands: number[] = [];
+  let rawPeak = 0;
+  let weightedPeak = 0;
 
   for (let i = 0; i < barCount; i += 1) {
     const t0 = i / barCount;
     const t1 = (i + 1) / barCount;
-    const startBin = Math.min(
-      maxBin,
-      Math.max(minBin, Math.floor(minBin + span * ((Math.pow(12, t0) - 1) / 11))),
-    );
-    const endBin = Math.min(
-      maxBin,
-      Math.max(startBin, Math.floor(minBin + span * ((Math.pow(12, t1) - 1) / 11))),
-    );
+    const rawStart =
+      minBin > 0
+        ? minBin * Math.pow(maxBin / minBin, t0)
+        : Math.pow(1 + maxBin, t0) - 1;
+    const rawEnd =
+      minBin > 0
+        ? minBin * Math.pow(maxBin / minBin, t1)
+        : Math.pow(1 + maxBin, t1) - 1;
 
-    let sum = 0;
-    let maxVal = 0;
-    let count = 0;
-    for (let bin = startBin; bin <= endBin; bin += 1) {
-      const value = frequencyBins[bin] ?? 0;
-      sum += value;
-      if (value > maxVal) maxVal = value;
-      count += 1;
+    const startBin = Math.min(maxBin, Math.max(minBin, Math.floor(rawStart)));
+    const endBin = Math.min(maxBin, Math.max(startBin, Math.floor(rawEnd)));
+
+    let rawEnergy = 0;
+    if (endBin === startBin) {
+      const center = Math.min(maxBin, Math.max(minBin, (rawStart + rawEnd) * 0.5));
+      const lo = Math.floor(center);
+      const hi = Math.min(maxBin, lo + 1);
+      const frac = center - lo;
+      const vLo = frequencyBins[lo] ?? 0;
+      const vHi = frequencyBins[hi] ?? vLo;
+      rawEnergy = vLo + (vHi - vLo) * frac;
+    } else {
+      let sum = 0;
+      let maxVal = 0;
+      let count = 0;
+      for (let bin = startBin; bin <= endBin; bin += 1) {
+        const value = frequencyBins[bin] ?? 0;
+        sum += value;
+        if (value > maxVal) maxVal = value;
+        count += 1;
+      }
+      const avgVal = count > 0 ? sum / count : 0;
+      rawEnergy = 0.45 * maxVal + 0.55 * avgVal;
     }
-    const avgVal = count > 0 ? sum / count : 0;
-    const energy = 0.7 * maxVal + 0.3 * avgVal;
-    bandValues.push(energy);
-    if (energy > framePeak) framePeak = energy;
-    if (energy < frameMin) frameMin = energy;
+
+    if (rawEnergy > rawPeak) rawPeak = rawEnergy;
+
+    // Gentle upward tilt (~+3.5 dB from sub-bass to treble) compensates for the
+    // natural musical rolloff so vocals and cymbals register alongside bass.
+    const progress = barCount > 1 ? i / (barCount - 1) : 0;
+    const tilt = 0.84 + 0.42 * progress;
+    const weighted = rawEnergy * tilt;
+    weightedBands.push(weighted);
+    if (weighted > weightedPeak) weightedPeak = weighted;
   }
 
-  if (framePeak <= 2) {
+  if (rawPeak <= 4) {
     return {
       bars: Array.from({ length: barCount }, () => 0.06),
       nextPeak: previousPeak * 0.9,
     };
   }
 
-  const nextPeak = Math.max(framePeak, previousPeak * 0.94, 48);
-  const floor = frameMin * 0.35;
+  const nextPeak = Math.max(weightedPeak, previousPeak * 0.94, 48);
+  const floor = Math.min(16, Math.max(6, weightedPeak * 0.14));
   const denom = Math.max(24, nextPeak - floor);
-  const bars = bandValues.map((value) => {
-    const normalized = Math.max(0, (value - floor) / denom);
-    const shaped = Math.pow(Math.min(1, normalized), 0.72);
-    return Math.min(1, Math.max(0.08, 0.08 + shaped * 0.92));
+  const bars = weightedBands.map((value) => {
+    const normalized = Math.max(0, Math.min(1, (value - floor) / denom));
+    const shaped = Math.pow(normalized, 1.12);
+    return Math.min(1, Math.max(0.06, 0.06 + shaped * 0.94));
   });
 
   return { bars, nextPeak };

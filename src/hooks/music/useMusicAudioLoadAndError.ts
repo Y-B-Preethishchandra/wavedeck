@@ -235,6 +235,13 @@ export function useMusicAudioLoadAndError({
             if (Platform.OS === 'android') {
               AudioManager.observeAudioInterruptions(true);
             }
+            if (isActiveSlot) {
+              updateNotification(
+                'playing',
+                getPlaybackSnapshot().currentTime,
+                getCurrentTrack(),
+              );
+            }
             await resumeAndPlayWithAudioContext({
               audioContext,
               isResumablePlatform: true,
@@ -276,6 +283,9 @@ export function useMusicAudioLoadAndError({
               },
             });
           } catch (error) {
+            if (isActiveSlot && getCurrentTrackId() === trackId) {
+              updateNotification('paused', getPlaybackSnapshot().currentTime, getCurrentTrack());
+            }
             setNotice(`Could not start audio playback: ${errorMessage(error)}`);
           }
         })();

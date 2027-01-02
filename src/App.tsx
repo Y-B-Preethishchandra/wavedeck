@@ -218,6 +218,7 @@ function MusicPlayer() {
         colors={colors}
         styles={styles}
         isLightTheme={isLightTheme}
+        playerTheme={prefs.playerTheme}
         tracks={persistence.tracks}
         playlists={persistence.playlists}
         playlistsReady={persistence.playlistsReady}
